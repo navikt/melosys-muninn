@@ -73,6 +73,7 @@ every check against that digest. The deploy uses the same reference.
 | Ownership | The image's own user (65532) can write any path under `/app`. |
 | Embedding | The model does not return a 384-dimensional vector with no network, a read-only root filesystem and UID 1069. |
 | Answer scanner | `/app/nais-skanner/build/svar-skanner.ts` does not load with no network, a read-only root filesystem and UID 1069, or does not pass clean text and a synthetic organisasjonsnummer, or does not refuse a synthetic fødselsnummer with a reason that leaves out its first six digits. |
+| Fag wiki search | `scripts/wiki-sok-bildesjekk.sh`: with a read-only root filesystem, no network, UID 1069 and a tmpfs root seeded with synthetic pages, `/app/nais-skanner/build/wiki-sok.ts` does not list its two tools, does not refuse `../../../app/nais-entrypoint.ts` and `/app/nais-entrypoint.ts`, does not read a seeded page, or serves the root without `WIKI_MODEL_ROOTS`. When `bots/melosys/.mcp.json` names the server, it must also start through muninn's `connectToServer` with the shipped `command`, `args` and `env`; until then that part prints that it skipped. |
 | Entrypoint | With no reachable database, the container exits with anything but 2, or without `build/nais-entrypoint.ts`'s own refusal line. |
 | Trivy | Any Critical, any High with a fixed version, a scanner error, or a report with no OS detected. |
 

@@ -19,3 +19,36 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: navikt/fnr-guard@614292a675257b039a29a02d0ba92df0d6dc4aa1 # v1.1.0
+
+  # The repo's own tests, on every pull request. Bun from setup-bun, not the
+  # team's dhi-bun image: that registry needs a login this job does not have.
+  # Runs as the runner's non-root user with jq and bash, so the tests that
+  # skip without them, or as root, run here. Exactly one test may skip (it
+  # compares against a muninn checkout, which CI does not have); any other
+  # skip fails the job, read from the junit report.
+  #
+  # macOS, not Ubuntu: the publish script's tests were written on macOS. On
+  # ubuntu-latest three fail (measured): /usr/bin holds a gcloud, which the
+  # "no gcloud on PATH" test assumes it does not, and two NFD/NFC file name
+  # tests rely on APFS treating both spellings as one file.
+  bun-test:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - name: The runner is non-root and has jq and bash
+        run: |
+          [ "$(id -u)" -ne 0 ] || { echo "::error::the job runs as root, so the test that needs a non-root user would skip"; exit 1; }
+          command -v jq >/dev/null || { echo "::error::jq is missing"; exit 1; }
+          command -v bash >/dev/null || { echo "::error::bash is missing"; exit 1; }
+      - name: bun test build/ scripts/
+        run: |
+          rc=0
+          bun test --reporter=junit --reporter-outfile="$RUNNER_TEMP/junit.xml" build/ scripts/ || rc=$?
+          bun scripts/hoppede-tester.ts "$RUNNER_TEMP/junit.xml"
+          exit "$rc"
