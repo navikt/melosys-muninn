@@ -282,7 +282,7 @@ describe("svarets størrelse", () => {
   test("fagwiki_les kutter en lang linje uten å dele et tegn", () => {
     const rot = path.join(tmp, "les-emoji");
     lagFixtur(rot, 10);
-    writeFileSync(path.join(rot, "begreper", "Side 001.md"), `${"x".repeat(3999)}😀${"y".repeat(5000)}\n`);
+    writeFileSync(path.join(rot, "begreper", "Side 001.md"), `${"x".repeat(3999)}👍🏽${"y".repeat(5000)}\n`);
     const svar = les(rot, env(rot), { relPath: "begreper/Side 001.md" });
     expect(svar.tekst).toContain("[linjen er kuttet");
     expect(svar.tekst.isWellFormed()).toBe(true);
@@ -320,7 +320,7 @@ describe("svarets størrelse", () => {
   };
 
   test("fagwiki_sok deler ikke en emoji når linjen kuttes", () => {
-    const linje = grafemLinje(path.join(tmp, "grafem-emoji"), "😀");
+    const linje = grafemLinje(path.join(tmp, "grafem-emoji"), "👍🏽");
     expect(linje.isWellFormed()).toBe(true);
     expect(linje.endsWith("x…")).toBe(true);
   });

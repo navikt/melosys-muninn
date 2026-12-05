@@ -12,7 +12,7 @@ import "./wiki-sok-env.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { les, søk, VERKTØY, type Verktøysvar } from "./wiki-sok-kjerne.ts";
+import { kallVerktøy, VERKTØY } from "./wiki-sok-kjerne.ts";
 
 // En uhåndtert feil skal verken skrive til stderr eller drepe prosessen:
 // muninn starter den ikke igjen.
@@ -28,15 +28,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 }));
 
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
-  let svar: Verktøysvar;
-  try {
-    const args = (req.params.arguments ?? {}) as Record<string, unknown>;
-    if (req.params.name === "fagwiki_sok") svar = søk(rot, process.env, args);
-    else if (req.params.name === "fagwiki_les") svar = les(rot, process.env, args);
-    else svar = { tekst: `Ukjent verktøy: ${req.params.name}`, feil: true };
-  } catch {
-    svar = { tekst: "Verktøyet feilet uventet. Prøv igjen.", feil: true };
-  }
+  const svar = kallVerktøy(rot, process.env, req.params.name, req.params.arguments);
   return { content: [{ type: "text" as const, text: svar.tekst }], isError: svar.feil };
 });
 

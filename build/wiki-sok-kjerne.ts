@@ -18,10 +18,10 @@ export const MAKS_TREFF = 50;
 export const STANDARD_TREFF = 20;
 export const MAKS_LINJELENGDE = 300;
 export const MAKS_LINJER = 400;
-/** muninn tar vare på 16 KB verktøyutdata i sporene (TOOL_OUTPUT_MAX_BYTES); svaret holdes under det. */
+/** muninn tar vare på 16 KB verktøyutdata i sporene (TOOL_OUTPUT_MAX_BYTES); hvert svar kuttes til dette i `kallVerktøy`. */
 export const MAKS_SVAR_BYTE = 15_000;
-/** Lengste linje fagwiki_les viser hel: høyst 12 000 byte, så den får plass i svaret.
- *  Den lengste i fagwikien er 3 948 tegn (målt desember 2026). */
+/** Lengste linje fagwiki_les viser hel. Den lengste i fagwikien er 3 948 tegn (målt desember 2026).
+ *  Alle tegngrenser teller kodepunkter, som er høyst 4 byte hver. */
 export const MAKS_LESELINJE = 4_000;
 export const MAKS_EKKO = 100;
 export const LASTET_ANDEL = 0.9;
@@ -34,6 +34,7 @@ export const AVVIST_STI = "Avvist: stien ligger utenfor fagwikien. Oppgi en sti 
 export const AVVIST_ROT = "Fagwikien er ikke tilgjengelig: roten er ikke godkjent for lesing (den må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS).";
 export const IKKE_SIDE = "Ikke en wikiside: fagwiki_les leser bare .md-sider, slik fagwiki_sok viser dem.";
 export const LASTES = "Wikien lastes ennå, så søket kan ikke svare nå. Prøv igjen om et minutt.";
+export const KUTTET_SVAR = `\n\n[Svaret er kuttet ved ${MAKS_SVAR_BYTE} byte.]`;
 
 export interface Verktøysvar {
   tekst: string;
@@ -292,19 +293,53 @@ function lesFil(ekteR: string, rel: string): Lest {
 const grafemer = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const byte = (s: string) => Buffer.byteLength(s, "utf8");
 
-/** Kutter `tekst` til høyst `maks` UTF-16-enheter på en grafemgrense, så
- *  verken en emoji eller en bokstav med aksent deles, og legger til `merke`. */
-export function kutt(tekst: string, maks: number, merke = "…"): string {
-  if (tekst.length <= maks) return tekst.toWellFormed();
-  let slutt = 0;
-  for (const { index, segment } of grafemer.segment(tekst)) {
-    if (index + segment.length > maks) break;
-    slutt = index + segment.length;
-  }
-  return `${tekst.slice(0, slutt).toWellFormed()}${merke}`;
+/** Antall kodepunkter, enheten for «tegn» i grensene og kuttemerkene. */
+export function tegn(s: string): number {
+  let n = 0;
+  for (const _ of s) n++;
+  return n;
 }
 
-const ekko = (tekst: string) => kutt(tekst, MAKS_EKKO);
+/** Kutter `tekst` til høyst `maks` tegn og, med merket, høyst `maksByte` byte UTF-8,
+ *  på en grafemgrense, så verken en emoji eller en bokstav med aksent deles. */
+export function kutt(tekst: string, maks: number, merke = "…", maksByte = Infinity): string {
+  const hel = tekst.toWellFormed();
+  if ((hel.length <= maks || tegn(hel) <= maks) && byte(hel) <= maksByte) return hel;
+  const plass = maksByte - byte(merke);
+  let slutt = 0;
+  let n = 0;
+  let b = 0;
+  for (const { segment } of grafemer.segment(hel)) {
+    n += tegn(segment);
+    b += byte(segment);
+    if (n > maks || b > plass) break;
+    slutt += segment.length;
+  }
+  return `${hel.slice(0, slutt)}${merke}`;
+}
+
+export const ekko = (tekst: string) => kutt(tekst, MAKS_EKKO);
+
+type Verktøy = (rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>) => Verktøysvar;
+
+/** Kaller verktøyet `navn` og kutter svaret, også feilmeldinger, til MAKS_SVAR_BYTE. Kaster aldri. */
+export function kallVerktøy(
+  rot: string | undefined,
+  env: Record<string, string | undefined>,
+  navn: unknown,
+  args: unknown,
+  verktøy: Record<string, Verktøy> = { fagwiki_sok: søk, fagwiki_les: les },
+): Verktøysvar {
+  let svar: Verktøysvar;
+  try {
+    const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+    const v = typeof navn === "string" && Object.hasOwn(verktøy, navn) ? verktøy[navn]! : null;
+    svar = v ? v(rot, env, a) : { tekst: `Ukjent verktøy: ${ekko(String(navn))}`, feil: true };
+  } catch {
+    svar = { tekst: "Verktøyet feilet uventet. Prøv igjen.", feil: true };
+  }
+  return { tekst: kutt(svar.tekst, Infinity, KUTTET_SVAR, MAKS_SVAR_BYTE), feil: svar.feil };
+}
 
 export function søk(rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>): Verktøysvar {
   if (!rot || !rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
@@ -382,14 +417,14 @@ export function les(rot: string | undefined, env: Record<string, string | undefi
   }
   if (!innhold.ok) {
     if (innhold.grunn === "utenfor") return { tekst: AVVIST_STI, feil: true };
-    if (innhold.grunn === "for-stor") return { tekst: `«${relPath}» er for stor til å leses: fagwiki_les leser bare sider på høyst 4 MB.`, feil: true };
-    return { tekst: `Fant ingen side «${relPath}» i fagwikien. Bruk fagwiki_sok for å finne riktig sti.`, feil: true };
+    if (innhold.grunn === "for-stor") return { tekst: `«${ekko(relPath)}» er for stor til å leses: fagwiki_les leser bare sider på høyst 4 MB.`, feil: true };
+    return { tekst: `Fant ingen side «${ekko(relPath)}» i fagwikien. Bruk fagwiki_sok for å finne riktig sti.`, feil: true };
   }
   const linjer = innhold.tekst.split(/\r?\n/);
   if (linjer.length > 1 && linjer[linjer.length - 1] === "") linjer.pop();
   const fra = heltall(args.fra, 1, 1, Number.MAX_SAFE_INTEGER);
   const antall = heltall(args.antall, MAKS_LINJER, 1, MAKS_LINJER);
-  if (fra > linjer.length) return { tekst: `«${relPath}» har bare ${linjer.length} linjer.`, feil: true };
+  if (fra > linjer.length) return { tekst: `«${ekko(relPath)}» har bare ${linjer.length} linjer.`, feil: true };
   const sisteMulige = Math.min(linjer.length, fra + antall - 1);
   const bredde = String(sisteMulige).length;
   const hode = (til: number) => `${relPath} (linje ${fra}–${til} av ${linjer.length})\nlenke: ${sideLenke(relPath)}\n\n`;
@@ -401,8 +436,10 @@ export function les(rot: string | undefined, env: Record<string, string | undefi
   let til = fra - 1;
   while (til < sisteMulige) {
     const l = linjer[til]!;
-    const vist = l.length > MAKS_LESELINJE ? kutt(l, MAKS_LESELINJE, ` … [linjen er kuttet, ${l.length} tegn]`) : l;
-    const linje = `${String(til + 1).padStart(bredde)}: ${vist}`;
+    const nr = `${String(til + 1).padStart(bredde)}: `;
+    // Den første linjen vises alltid, kuttet til plassen som er igjen, så fra=N alltid går framover.
+    const plass = kropp.length === 0 ? MAKS_SVAR_BYTE - brukt - byte(nr) - 1 : Infinity;
+    const linje = `${nr}${kutt(l, MAKS_LESELINJE, ` … [linjen er kuttet, ${tegn(l)} tegn]`, plass)}`;
     const størrelse = byte(linje) + 1;
     if (kropp.length > 0 && brukt + størrelse > MAKS_SVAR_BYTE) break;
     kropp.push(linje);
