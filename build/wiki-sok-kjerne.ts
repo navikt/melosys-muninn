@@ -6,11 +6,11 @@
  * sjekker alt på nytt og kaster aldri:
  *   1. stien holdes innenfor roten (leksikalsk og etter realpath),
  *   2. roten må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS,
- *   3. wikien må være lastet: index.md finnes, og minst 90 % av sidene den
- *      lenker til finnes. Ellers svarer verktøyet at wikien lastes, aldri
- *      «ingen treff».
+ *   3. wikien må være lastet: index.md finnes, lenker til minst én side, og
+ *      minst 90 % av sidene den lenker til finnes. Ellers svarer verktøyet at
+ *      wikien lastes, aldri «ingen treff».
  */
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 export const WIKI_NAVN = "melosys-fagwiki";
@@ -25,6 +25,7 @@ export const MAKS_SVAR_BYTE = 15_000;
 export const MAKS_LESELINJE = 4_000;
 export const MAKS_EKKO = 100;
 export const LASTET_ANDEL = 0.9;
+/** Grensene verner prosessen mot en wiki som vokser ut av proporsjoner; søket sier fra når de slår inn. */
 const MAKS_FILER = 20_000;
 const MAKS_DYBDE = 20;
 const MAKS_FILSTØRRELSE = 4 * 1024 * 1024;
@@ -121,7 +122,7 @@ function ekteNærmeste(p: string): string | null {
   }
 }
 
-type Avgrenset = { ok: true; abs: string; relPath: string } | { ok: false; svar: Verktøysvar };
+type Avgrenset = { ok: true; relPath: string } | { ok: false; svar: Verktøysvar };
 
 /** Holder `relPath` innenfor roten. Kjøres før alt annet, så en avvisning aldri skjules bak «lastes». */
 export function avgrens(rot: string, relPath: unknown): Avgrenset {
@@ -131,24 +132,37 @@ export function avgrens(rot: string, relPath: unknown): Avgrenset {
   const rotAbs = path.resolve(rot);
   const abs = path.resolve(rotAbs, relPath);
   if (abs === rotAbs || !innenfor(rotAbs, abs)) return avvist;
+  // Uten roten kan realpath ikke sjekkes; da lastes wikien, og ingenting leses.
   const ekteR = ekteRot(rotAbs);
-  if (ekteR) {
-    const ekte = ekteNærmeste(abs);
-    if (ekte === null || !innenfor(ekteR, ekte)) return avvist;
-  }
+  if (!ekteR) return { ok: false, svar: { tekst: LASTES, feil: false } };
+  const ekte = ekteNærmeste(abs);
+  if (ekte === null || !innenfor(ekteR, ekte)) return avvist;
   const rel = path.relative(rotAbs, abs).split(path.sep).join("/");
   if (rel.split("/").some((del) => del.startsWith(".")) || !/\.md$/i.test(rel)) {
     return { ok: false, svar: { tekst: IKKE_SIDE, feil: true } };
   }
-  return { ok: true, abs, relPath: rel };
+  return { ok: true, relPath: rel };
+}
+
+interface Sideliste {
+  sider: string[];
+  /** Mapper under MAKS_DYBDE som ikke ble gått gjennom. */
+  dypeMapper: number;
+  /** Gjennomgangen stoppet ved MAKS_FILER. */
+  forMange: boolean;
 }
 
 /** Alle .md- og .mdx-filer under roten, sortert. Hopper over punktum-navn
  *  (speilets markør, lås og midlertidige filer) og symlenker. */
-export function finnSider(ekteR: string): string[] {
+export function finnSider(ekteR: string): Sideliste {
   const sider: string[] = [];
+  let dypeMapper = 0;
   const gå = (dir: string, dybde: number) => {
-    if (dybde > MAKS_DYBDE || sider.length >= MAKS_FILER) return;
+    if (dybde > MAKS_DYBDE) {
+      dypeMapper++;
+      return;
+    }
+    if (sider.length >= MAKS_FILER) return;
     let oppføringer;
     try {
       oppføringer = readdirSync(path.join(ekteR, dir), { withFileTypes: true });
@@ -164,7 +178,7 @@ export function finnSider(ekteR: string): string[] {
     }
   };
   gå("", 0);
-  return sider.sort();
+  return { sider: sider.sort(), dypeMapper, forMange: sider.length >= MAKS_FILER };
 }
 
 /** `[[mål]]`- og `[[mål|tekst]]`-lenker uten linjeskift, samme form som muninns
@@ -214,30 +228,25 @@ export function lagLøser(sider: string[]): (mål: string) => boolean {
   };
 }
 
-type Lastet = { lastet: true; ekteR: string; sider: string[] } | { lastet: false; svar: Verktøysvar };
+type Lastet = ({ lastet: true; ekteR: string } & Sideliste) | { lastet: false; svar: Verktøysvar };
 
-/** Lastet betyr at index.md finnes og at minst 90 % av sidene den lenker til finnes. */
+/** Lastet betyr at index.md finnes og at minst 90 % av sidene den lenker til finnes.
+ *  En index.md uten lenker kan ikke vise det, så den regnes som under lasting. */
 export function lastestatus(rot: string): Lastet {
   const lastes = { lastet: false as const, svar: { tekst: LASTES, feil: false } };
   const ekteR = ekteRot(path.resolve(rot));
   if (!ekteR) return lastes;
-  const indeks = path.join(ekteR, "index.md");
-  let indeksTekst: string;
-  try {
-    const st = lstatSync(indeks);
-    if (!st.isFile() || st.size > MAKS_FILSTØRRELSE) return lastes;
-    indeksTekst = readFileSync(indeks, "utf8");
-  } catch {
-    return lastes;
-  }
-  const sider = finnSider(ekteR);
-  const lenker = wikilenker(indeksTekst);
-  const løs = lagLøser(sider);
+  const indeks = lesFil(ekteR, "index.md");
+  if (!indeks.ok) return lastes;
+  const liste = finnSider(ekteR);
+  const lenker = wikilenker(indeks.tekst);
+  if (lenker.length === 0) return lastes;
+  const løs = lagLøser(liste.sider);
   const funnet = lenker.filter(løs).length;
   if (funnet < Math.ceil(lenker.length * LASTET_ANDEL)) {
     return { lastet: false, svar: { tekst: `${LASTES} (${funnet} av ${lenker.length} sider i index.md er på plass.)`, feil: false } };
   }
-  return { lastet: true, ekteR, sider };
+  return { lastet: true, ekteR, ...liste };
 }
 
 function heltall(verdi: unknown, standard: number, min: number, maks: number): number {
@@ -246,13 +255,37 @@ function heltall(verdi: unknown, standard: number, min: number, maks: number): n
   return Math.min(maks, Math.max(min, Math.trunc(n)));
 }
 
-function lesFil(abs: string): string | null {
+type Lest = { ok: true; tekst: string } | { ok: false; grunn: "mangler" | "for-stor" | "utenfor" };
+
+/** Leser `rel` under den realpath-sjekkede roten `ekteR`. Filen åpnes først og
+ *  sjekkes etterpå gjennom håndtaket, så speilet ikke kan bytte den mellom sjekk
+ *  og lesing: O_NOFOLLOW avviser en symlenke i siste ledd, og realpath av stien
+ *  må ligge innenfor roten og være samme fil (enhet og inode) som den åpnede, så
+ *  en mappe byttet mot en symlenke ut avvises. O_NONBLOCK hindrer at en FIFO henger. */
+function lesFil(ekteR: string, rel: string): Lest {
+  const sti = path.join(ekteR, rel);
+  let fd: number;
   try {
-    const st = lstatSync(abs);
-    if (!st.isFile() || st.size > MAKS_FILSTØRRELSE) return null;
-    return readFileSync(abs, "utf8");
+    fd = openSync(sti, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch {
-    return null;
+    return { ok: false, grunn: "mangler" };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return { ok: false, grunn: "mangler" };
+    const ekte = realpathSync(sti);
+    const ekteSt = statSync(ekte);
+    if (!innenfor(ekteR, ekte) || ekteSt.dev !== st.dev || ekteSt.ino !== st.ino) return { ok: false, grunn: "utenfor" };
+    if (st.size > MAKS_FILSTØRRELSE) return { ok: false, grunn: "for-stor" };
+    // Høyst st.size byte, så en fil som vokser etter fstat heller ikke leses forbi grensen.
+    const buf = Buffer.alloc(st.size);
+    let lest = 0;
+    for (let n; lest < buf.length && (n = readSync(fd, buf, lest, buf.length - lest, null)) > 0; ) lest += n;
+    return { ok: true, tekst: buf.toString("utf8", 0, lest) };
+  } catch {
+    return { ok: false, grunn: "mangler" };
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -283,15 +316,19 @@ export function søk(rot: string | undefined, env: Record<string, string | undef
   const nål = tekst.toLowerCase();
   // Plass til hode og hale med et tall på inntil 12 sifre.
   const tall = "9".repeat(12);
-  let brukt = byte(hode(tall, tekst)) + byte(søkHale(tall));
+  let brukt = byte(hode(tall, tekst)) + byte(søkHale(tall)) + byte(grensemerknad(Number(tall), Number(tall), true));
   let fullt = false;
   const treff: string[] = [];
   let totalt = 0;
+  let store = 0;
   for (const rel of status.sider) {
     if (!/\.md$/i.test(rel)) continue;
-    const innhold = lesFil(path.join(status.ekteR, rel));
-    if (innhold === null) continue;
-    const linjer = innhold.split(/\r?\n/);
+    const innhold = lesFil(status.ekteR, rel);
+    if (!innhold.ok) {
+      if (innhold.grunn === "for-stor") store++;
+      continue;
+    }
+    const linjer = innhold.tekst.split(/\r?\n/);
     for (let i = 0; i < linjer.length; i++) {
       if (!linjer[i]!.normalize("NFC").toLowerCase().includes(nål)) continue;
       totalt++;
@@ -305,9 +342,19 @@ export function søk(rot: string | undefined, env: Record<string, string | undef
       }
     }
   }
-  if (totalt === 0) return { tekst: `Ingen treff for «${ekko(tekst)}» i fagwikien.`, feil: false };
+  const merknad = grensemerknad(store, status.dypeMapper, status.forMange);
+  if (totalt === 0) return { tekst: `Ingen treff for «${ekko(tekst)}» i fagwikien.${merknad}`, feil: false };
   const flere = totalt - treff.length;
-  return { tekst: `${hode(String(totalt), tekst)}${treff.join("\n")}${flere > 0 ? søkHale(String(flere)) : ""}`, feil: false };
+  return { tekst: `${hode(String(totalt), tekst)}${treff.join("\n")}${flere > 0 ? søkHale(String(flere)) : ""}${merknad}`, feil: false };
+}
+
+/** Sier hvilke sider grensene holdt utenfor søket; tom når ingen ble holdt utenfor. */
+function grensemerknad(store: number, dypeMapper: number, forMange: boolean): string {
+  const deler: string[] = [];
+  if (store > 0) deler.push(`${store} ${store === 1 ? "side" : "sider"} over 4 MB ble ikke søkt i.`);
+  if (dypeMapper > 0) deler.push(`${dypeMapper} ${dypeMapper === 1 ? "mappe" : "mapper"} dypere enn ${MAKS_DYBDE} mapper ble ikke søkt i.`);
+  if (forMange) deler.push(`Søket stoppet etter 20 000 sider; resten ble ikke søkt i.`);
+  return deler.length > 0 ? `\n\nMerk: ${deler.join(" ")}` : "";
 }
 
 const hode = (totalt: string, tekst: string) => `${totalt} treff for «${ekko(tekst)}» i fagwikien:\n\n`;
@@ -320,9 +367,13 @@ export function les(rot: string | undefined, env: Record<string, string | undefi
   if (!rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
   const status = lastestatus(rot);
   if (!status.lastet) return status.svar;
-  const innhold = lesFil(sti.abs);
-  if (innhold === null) return { tekst: `Fant ingen side «${sti.relPath}» i fagwikien. Bruk fagwiki_sok for å finne riktig sti.`, feil: true };
-  const linjer = innhold.split(/\r?\n/);
+  const innhold = lesFil(status.ekteR, sti.relPath);
+  if (!innhold.ok) {
+    if (innhold.grunn === "utenfor") return { tekst: AVVIST_STI, feil: true };
+    if (innhold.grunn === "for-stor") return { tekst: `«${sti.relPath}» er for stor til å leses: fagwiki_les leser bare sider på høyst 4 MB.`, feil: true };
+    return { tekst: `Fant ingen side «${sti.relPath}» i fagwikien. Bruk fagwiki_sok for å finne riktig sti.`, feil: true };
+  }
+  const linjer = innhold.tekst.split(/\r?\n/);
   if (linjer.length > 1 && linjer[linjer.length - 1] === "") linjer.pop();
   const fra = heltall(args.fra, 1, 1, Number.MAX_SAFE_INTEGER);
   const antall = heltall(args.antall, MAKS_LINJER, 1, MAKS_LINJER);
