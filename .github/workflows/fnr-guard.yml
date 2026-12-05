@@ -27,12 +27,10 @@ jobs:
   # compares against a muninn checkout, which CI does not have); any other
   # skip fails the job, read from the junit report.
   #
-  # macOS, not Ubuntu: the publish script's tests were written on macOS. On
-  # ubuntu-latest three fail (measured): /usr/bin holds a gcloud, which the
-  # "no gcloud on PATH" test assumes it does not, and two NFD/NFC file name
-  # tests rely on APFS treating both spellings as one file.
+  # Linux, like the pod, so the deploy-*-vakt tests run the deploy.yml bodies
+  # with the same GNU grep and sed the deploy job uses.
   bun-test:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
