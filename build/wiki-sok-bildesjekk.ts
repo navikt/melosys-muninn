@@ -7,7 +7,7 @@
  *   MUNINN_APP         muninn-katalogen (standard /app)
  *   WIKI_SOK_MCP_JSON  .mcp.json som leses (standard $MUNINN_APP/bots/melosys/.mcp.json)
  *   WIKI_SOK_KOBLER    modulen med connectToServer (standard $MUNINN_APP/src/ai/mcp-tool-caller.ts)
- *   WIKI_SOK_ROT       roten som fylles med syntetiske sider (standard /tmp/wikis/melosys-fagwiki)
+ *   WIKI_SOK_ROT       roten som fylles med syntetiske sider (standard en ny mappe under tmpdir())
  *   WIKI_SOK_DELER     «server», «kobling» eller begge, kommaseparert (standard begge)
  *
  * Del «server» starter serveren direkte over stdio med JSON-RPC: tools/list,
@@ -16,7 +16,8 @@
  * connectToServer med command, args og env fra .mcp.json, slik poden gjør. Står
  * det ingen wiki-sok-server der ennå, skrives det at delen hoppes over.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { lagFixtur, sideNavn, SØKEORD } from "./wiki-sok-fixtur.ts";
 import { AVVIST_ROT, AVVIST_STI } from "./wiki-sok-kjerne.ts";
@@ -25,7 +26,6 @@ const MUNINN_APP = process.env.MUNINN_APP || "/app";
 const SERVER = process.env.WIKI_SOK_SERVER || "/app/nais-skanner/build/wiki-sok.ts";
 const MCP_JSON = process.env.WIKI_SOK_MCP_JSON || path.join(MUNINN_APP, "bots/melosys/.mcp.json");
 const KOBLER = process.env.WIKI_SOK_KOBLER || path.join(MUNINN_APP, "src/ai/mcp-tool-caller.ts");
-const ROT = process.env.WIKI_SOK_ROT || "/tmp/wikis/melosys-fagwiki";
 const DELER = new Set((process.env.WIKI_SOK_DELER || "server,kobling").split(",").map((s) => s.trim()));
 const SIDE = sideNavn(25).relPath;
 
@@ -58,8 +58,8 @@ function ok(melding: string) {
 type Svar = { result?: { tools?: { name: string; inputSchema: Record<string, unknown> }[]; content?: { text: string }[] }; error?: unknown };
 
 /** En minimal JSON-RPC-klient over stdio, så delen «server» ikke trenger SDK-en. */
-async function medServer<T>(env: Record<string, string>, arbeid: (kall: (method: string, params?: unknown) => Promise<Svar>) => Promise<T>): Promise<T> {
-  const barn = Bun.spawn([process.execPath, SERVER, ROT], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+async function medServer<T>(rot: string, env: Record<string, string>, arbeid: (kall: (method: string, params?: unknown) => Promise<Svar>) => Promise<T>): Promise<T> {
+  const barn = Bun.spawn([process.execPath, SERVER, rot], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   const ventende = new Map<number, (s: Svar) => void>();
   let buffer = "";
   const leser = (async () => {
@@ -108,10 +108,10 @@ async function medServer<T>(env: Record<string, string>, arbeid: (kall: (method:
 
 const tekst = (s: Svar) => s.result?.content?.map((c) => c.text).join("\n") ?? JSON.stringify(s);
 
-async function delServer() {
+async function delServer(rot: string) {
   if (!existsSync(SERVER)) feil(`${SERVER} finnes ikke`);
-  const begge = { WIKI_MODEL_ROOTS: ROT, WIKI_READONLY_ROOTS: ROT };
-  await medServer(begge, async (kall) => {
+  const begge = { WIKI_MODEL_ROOTS: rot, WIKI_READONLY_ROOTS: rot };
+  await medServer(rot, begge, async (kall) => {
     const liste = await kall("tools/list");
     const navn = liste.result?.tools?.map((t) => t.name) ?? [];
     if (navn.join(",") !== "fagwiki_sok,fagwiki_les") feil(`tools/list ga ${JSON.stringify(navn)}`);
@@ -132,7 +132,7 @@ async function delServer() {
     if (!søkt.startsWith("4 treff")) feil(`søket ga ikke 4 treff: ${søkt.slice(0, 300)}`);
     ok("søket finner det sådde ordet");
   });
-  await medServer({ WIKI_READONLY_ROOTS: ROT }, async (kall) => {
+  await medServer(rot, { WIKI_READONLY_ROOTS: rot }, async (kall) => {
     const s = tekst(await kall("tools/call", { name: "fagwiki_sok", arguments: { tekst: SØKEORD } }));
     if (s !== AVVIST_ROT) feil(`roten ble ikke avvist uten WIKI_MODEL_ROOTS: ${s.slice(0, 300)}`);
     ok("uten WIKI_MODEL_ROOTS avvises roten");
@@ -171,8 +171,10 @@ async function delKobling() {
 if (import.meta.main) {
   try {
     if (DELER.has("server")) {
-      lagFixtur(ROT);
-      await delServer();
+      // En ny mappe fra mkdtemp, ikke en fast sti under /tmp som en annen bruker kan ha laget først.
+      const rot = process.env.WIKI_SOK_ROT || path.join(mkdtempSync(path.join(tmpdir(), "wiki-sok-bildesjekk-")), "melosys-fagwiki");
+      lagFixtur(rot);
+      await delServer(rot);
     }
     if (DELER.has("kobling")) await delKobling();
     console.log("wiki-sok-sjekken besto");
