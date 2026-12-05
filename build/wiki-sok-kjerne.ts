@@ -128,7 +128,7 @@ type Avgrenset = { ok: true; relPath: string } | { ok: false; svar: Verktøysvar
 export function avgrens(rot: string, relPath: unknown): Avgrenset {
   const avvist = { ok: false as const, svar: { tekst: AVVIST_STI, feil: true } };
   if (typeof relPath !== "string" || relPath.trim() === "" || relPath.includes("\0")) return avvist;
-  if (path.isAbsolute(relPath) || /^[a-zA-Z]:|^[\\/]/.test(relPath)) return avvist;
+  if (path.isAbsolute(relPath) || /^[\\/]/.test(relPath)) return avvist;
   const rotAbs = path.resolve(rot);
   const abs = path.resolve(rotAbs, relPath);
   if (abs === rotAbs || !innenfor(rotAbs, abs)) return avvist;
@@ -152,7 +152,7 @@ interface Sideliste {
   forMange: boolean;
 }
 
-/** Alle .md- og .mdx-filer under roten, sortert. Hopper over punktum-navn
+/** Alle .md-filer under roten, sortert; serveren leser ikke .mdx. Hopper over punktum-navn
  *  (speilets markør, lås og midlertidige filer) og symlenker. */
 export function finnSider(ekteR: string): Sideliste {
   const sider: string[] = [];
@@ -173,7 +173,7 @@ export function finnSider(ekteR: string): Sideliste {
       if (e.name.startsWith(".") || e.isSymbolicLink()) continue;
       const rel = dir ? `${dir}/${e.name}` : e.name;
       if (e.isDirectory()) gå(rel, dybde + 1);
-      else if (e.isFile() && /\.mdx?$/i.test(e.name)) sider.push(rel);
+      else if (e.isFile() && /\.md$/i.test(e.name)) sider.push(rel);
       if (sider.length >= MAKS_FILER) return;
     }
   };
@@ -211,20 +211,20 @@ export function wikilenker(tekst: string): string[] {
 const nøkkel = (s: string) => s.normalize("NFC").toLowerCase();
 
 /** Løser et lenkemål som muninns `resolve` gjør for filnavn og stier: uten `/`
- *  mot sidens filnavn uten endelse, med `/` som sti fra roten (`.md` først,
- *  så `.mdx`, når endelsen mangler). Tittel og alias løses ikke. */
+ *  mot sidens filnavn uten endelse, med `/` som sti fra roten (med `.md` når
+ *  endelsen mangler). Bare .md-sider teller. Tittel og alias løses ikke. */
 export function lagLøser(sider: string[]): (mål: string) => boolean {
   const navn = new Set<string>();
   const stier = new Set<string>();
   for (const s of sider) {
     stier.add(nøkkel(path.posix.normalize(s)));
-    navn.add(nøkkel(path.posix.basename(s).replace(/\.mdx?$/i, "")));
+    navn.add(nøkkel(path.posix.basename(s).replace(/\.md$/i, "")));
   }
   return (mål) => {
     const t = nøkkel(mål.trim());
     if (!t.includes("/")) return navn.has(t);
     if (/\.mdx?$/.test(t)) return stier.has(path.posix.normalize(t));
-    return stier.has(path.posix.normalize(`${t}.md`)) || stier.has(path.posix.normalize(`${t}.mdx`));
+    return stier.has(path.posix.normalize(`${t}.md`));
   };
 }
 
@@ -367,20 +367,32 @@ export function les(rot: string | undefined, env: Record<string, string | undefi
   if (!rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
   const status = lastestatus(rot);
   if (!status.lastet) return status.svar;
-  const innhold = lesFil(status.ekteR, sti.relPath);
+  let relPath = sti.relPath;
+  let innhold = lesFil(status.ekteR, relPath);
+  // Speilets filnavn er NFC; en sti i NFD finner dem ikke på Linux. Eksakt stavemåte først.
+  const nfc = relPath.normalize("NFC");
+  if (!innhold.ok && innhold.grunn === "mangler" && nfc !== relPath) {
+    const nfcSti = avgrens(rot, nfc);
+    if (!nfcSti.ok) return nfcSti.svar;
+    const nfcInnhold = lesFil(status.ekteR, nfcSti.relPath);
+    if (nfcInnhold.ok || nfcInnhold.grunn !== "mangler") {
+      innhold = nfcInnhold;
+      relPath = nfcSti.relPath;
+    }
+  }
   if (!innhold.ok) {
     if (innhold.grunn === "utenfor") return { tekst: AVVIST_STI, feil: true };
-    if (innhold.grunn === "for-stor") return { tekst: `«${sti.relPath}» er for stor til å leses: fagwiki_les leser bare sider på høyst 4 MB.`, feil: true };
-    return { tekst: `Fant ingen side «${sti.relPath}» i fagwikien. Bruk fagwiki_sok for å finne riktig sti.`, feil: true };
+    if (innhold.grunn === "for-stor") return { tekst: `«${relPath}» er for stor til å leses: fagwiki_les leser bare sider på høyst 4 MB.`, feil: true };
+    return { tekst: `Fant ingen side «${relPath}» i fagwikien. Bruk fagwiki_sok for å finne riktig sti.`, feil: true };
   }
   const linjer = innhold.tekst.split(/\r?\n/);
   if (linjer.length > 1 && linjer[linjer.length - 1] === "") linjer.pop();
   const fra = heltall(args.fra, 1, 1, Number.MAX_SAFE_INTEGER);
   const antall = heltall(args.antall, MAKS_LINJER, 1, MAKS_LINJER);
-  if (fra > linjer.length) return { tekst: `«${sti.relPath}» har bare ${linjer.length} linjer.`, feil: true };
+  if (fra > linjer.length) return { tekst: `«${relPath}» har bare ${linjer.length} linjer.`, feil: true };
   const sisteMulige = Math.min(linjer.length, fra + antall - 1);
   const bredde = String(sisteMulige).length;
-  const hode = (til: number) => `${sti.relPath} (linje ${fra}–${til} av ${linjer.length})\nlenke: ${sideLenke(sti.relPath)}\n\n`;
+  const hode = (til: number) => `${relPath} (linje ${fra}–${til} av ${linjer.length})\nlenke: ${sideLenke(relPath)}\n\n`;
   const hale = (til: number) => (til < linjer.length ? `\n\nSiden fortsetter: les videre med fra=${til + 1}.` : "");
   // Hode og hale med det største linjenummeret er like lange eller lengre enn de som blir brukt.
   const ramme = byte(hode(sisteMulige)) + byte(hale(sisteMulige - 1));

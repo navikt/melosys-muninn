@@ -12,6 +12,7 @@ import {
   MAKS_LINJER,
   MAKS_TREFF,
   VERKTØY,
+  finnSider,
   les,
   sideLenke,
   søk,
@@ -327,5 +328,46 @@ describe("svarets størrelse", () => {
   test("fagwiki_sok skiller ikke en aksent fra bokstaven når linjen kuttes", () => {
     const linje = grafemLinje(path.join(tmp, "grafem-aksent"), "e\u0301");
     expect(linje.endsWith("x…")).toBe(true);
+  });
+});
+
+describe("sidenavn slik speilet på Linux har dem", () => {
+  test("et navn som begynner med bokstav og kolon, er en vanlig side inne i roten", () => {
+    const rot = path.join(tmp, "kolon");
+    lagFixtur(rot, 10);
+    writeFileSync(path.join(rot, "A: x.md"), "kolonside\n");
+    const svar = les(rot, env(rot), { relPath: "A: x.md" });
+    expect(svar.feil).toBe(false);
+    expect(svar.tekst).toContain("1: kolonside");
+  });
+  test("en sti stavet i NFD leser NFC-filen, og svaret viser NFC-stien", () => {
+    const side = sideNavn(10);
+    const nfd = side.relPath.normalize("NFD");
+    expect(nfd).not.toBe(side.relPath);
+    const svar = les(ROT, env(ROT), { relPath: nfd });
+    expect(svar.feil).toBe(false);
+    expect(svar.tekst.normalize("NFC")).toStartWith(`${side.relPath} (linje 1–14 av 14)`);
+    // APFS åpner også NFD-stavemåten og viser den; på Linux, som poden, finnes bare NFC-navnet.
+    if (process.platform === "linux") {
+      expect(svar.tekst).toStartWith(`${side.relPath} (linje 1–14 av 14)`);
+      expect(svar.tekst).toContain(`lenke: ${sideLenke(side.relPath)}`);
+    }
+  });
+  test("finnes den eksakte stavemåten, leses den først", () => {
+    const rot = path.join(tmp, "nfd-fil");
+    lagFixtur(rot, 10);
+    const nfd = "begreper/Åpen side på tvers.md".normalize("NFD");
+    expect(nfd).not.toBe(nfd.normalize("NFC"));
+    writeFileSync(path.join(rot, nfd), "nfd på disk\n");
+    const svar = les(rot, env(rot), { relPath: nfd });
+    expect(svar.feil).toBe(false);
+    expect(svar.tekst).toContain("1: nfd på disk");
+  });
+  test(".mdx-sider teller ikke som til stede i lastesjekken og samles ikke", () => {
+    const rot = path.join(tmp, "mdx");
+    lagFixtur(rot, 10, new Set([3, 4]));
+    for (const i of [3, 4]) writeFileSync(path.join(rot, sideNavn(i).relPath.replace(/\.md$/, ".mdx")), "mdx\n");
+    expect(søk(rot, env(rot), { tekst: "Avsnitt" }).tekst).toStartWith(`${LASTES} (8 av 10`);
+    expect(finnSider(realpathSync(rot)).sider.filter((s) => s.endsWith(".mdx"))).toEqual([]);
   });
 });
