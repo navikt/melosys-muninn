@@ -163,11 +163,11 @@ describe("fagwiki_sok", () => {
     expect(søk(ROT, env(ROT), { tekst: "Avsnitt .*" }).tekst).toContain("Ingen treff");
     expect(søk(ROT, env(ROT), { tekst: "Avsnitt 1:" }).feil).toBe(false);
   });
-  test(`gir høyst ${MAKS_TREFF} treff og sier hvor mange flere det var`, () => {
+  test(`gir 20 treff som standard, høyst ${MAKS_TREFF}, og sier hvor mange flere det var`, () => {
     const svar = søk(ROT, env(ROT), { tekst: "Avsnitt" });
     expect(svar.tekst).toStartWith("1200 treff");
-    expect(svar.tekst.match(/\n {2}lenke: /g)?.length).toBe(MAKS_TREFF);
-    expect(svar.tekst).toContain(`og ${1200 - MAKS_TREFF} treff til`);
+    expect(svar.tekst.match(/\n {2}lenke: /g)?.length).toBe(20);
+    expect(svar.tekst).toContain(`og ${1200 - 20} treff til`);
     expect(søk(ROT, env(ROT), { tekst: "Avsnitt", maks: 3 }).tekst.match(/\n {2}lenke: /g)?.length).toBe(3);
     expect(søk(ROT, env(ROT), { tekst: "Avsnitt", maks: 999 }).tekst.match(/\n {2}lenke: /g)?.length).toBe(MAKS_TREFF);
   });
@@ -236,4 +236,96 @@ test("miljøvasken lar bare de to rotlistene stå igjen", () => {
   });
   expect(r.exitCode).toBe(0);
   expect(JSON.parse(r.stdout.toString())).toEqual(["WIKI_MODEL_ROOTS", "WIKI_READONLY_ROOTS"]);
+});
+
+describe("svarets størrelse", () => {
+  // muninn tar vare på høyst 16 KB verktøyutdata i sporene.
+  const GRENSE = 16 * 1024;
+  const byte = (s: string) => Buffer.byteLength(s, "utf8");
+
+  test("fagwiki_les holder svaret under 16 KB, kutter lange linjer synlig og peker til neste fra", () => {
+    const rot = path.join(tmp, "svaer-side");
+    lagFixtur(rot, 10);
+    const linjer = Array.from({ length: 400 }, (_, i) => `linje ${i + 1} ${"x".repeat(10_000)}`);
+    writeFileSync(path.join(rot, "begreper", "Side 001.md"), linjer.join("\n"));
+    const svar = les(rot, env(rot), { relPath: "begreper/Side 001.md" });
+    expect(svar.feil).toBe(false);
+    expect(byte(svar.tekst)).toBeLessThanOrEqual(GRENSE);
+    expect(svar.tekst).toContain("[linjen er kuttet");
+    const neste = Number(/les videre med fra=(\d+)\./.exec(svar.tekst)?.[1]);
+    expect(neste).toBeGreaterThan(1);
+    expect(svar.tekst).toContain(`(linje 1–${neste - 1} av 400)`);
+    const videre = les(rot, env(rot), { relPath: "begreper/Side 001.md", fra: neste });
+    expect(videre.tekst).toContain(`(linje ${neste}–`);
+    expect(videre.tekst).toContain(`: linje ${neste} xxx`);
+    expect(byte(videre.tekst)).toBeLessThanOrEqual(GRENSE);
+  });
+
+  test("fagwiki_les leser en hel side i biter under 16 KB uten å miste linjer", () => {
+    const rot = path.join(tmp, "lange-linjer");
+    lagFixtur(rot, 10);
+    const linjer = Array.from({ length: 400 }, (_, i) => `linje ${i + 1} ${"æ".repeat(1000)}`);
+    writeFileSync(path.join(rot, "begreper", "Side 001.md"), linjer.join("\n"));
+    const sett: string[] = [];
+    let fra: number | undefined = 1;
+    for (let runde = 0; fra !== undefined && runde < 100; runde++) {
+      const svar = les(rot, env(rot), { relPath: "begreper/Side 001.md", fra });
+      expect(byte(svar.tekst)).toBeLessThanOrEqual(GRENSE);
+      for (const m of svar.tekst.matchAll(/^ *\d+: (linje .*)$/gm)) sett.push(m[1]!);
+      const neste = /les videre med fra=(\d+)\./.exec(svar.tekst)?.[1];
+      fra = neste === undefined ? undefined : Number(neste);
+    }
+    expect(sett).toEqual(linjer);
+  });
+
+  test("fagwiki_les kutter en lang linje uten å dele et tegn", () => {
+    const rot = path.join(tmp, "les-emoji");
+    lagFixtur(rot, 10);
+    writeFileSync(path.join(rot, "begreper", "Side 001.md"), `${"x".repeat(1999)}😀${"y".repeat(5000)}\n`);
+    const svar = les(rot, env(rot), { relPath: "begreper/Side 001.md" });
+    expect(svar.tekst).toContain("[linjen er kuttet");
+    expect(svar.tekst.isWellFormed()).toBe(true);
+    expect(svar.tekst).toEndWith(`\n1: ${"x".repeat(1999)} … [linjen er kuttet, 7001 tegn]`);
+  });
+
+  test("fagwiki_sok holder svaret under 16 KB og teller treffene det ikke viser", () => {
+    const rot = path.join(tmp, "mange-lange-treff");
+    lagFixtur(rot, 10);
+    writeFileSync(path.join(rot, "begreper", "Side 001.md"), Array.from({ length: 60 }, () => `treffer ${"ø".repeat(400)}`).join("\n"));
+    const svar = søk(rot, env(rot), { tekst: "treffer", maks: 50 });
+    expect(byte(svar.tekst)).toBeLessThanOrEqual(GRENSE);
+    expect(svar.tekst).toStartWith("60 treff");
+    const vist = svar.tekst.match(/\n {2}lenke: /g)?.length ?? 0;
+    expect(vist).toBeGreaterThan(0);
+    expect(vist).toBeLessThan(50);
+    expect(svar.tekst).toContain(`og ${60 - vist} treff til`);
+  });
+
+  test("søketeksten gjentas med høyst 100 tegn", () => {
+    const ingen = søk(ROT, env(ROT), { tekst: "q".repeat(200_000) });
+    expect(ingen.tekst).toBe(`Ingen treff for «${"q".repeat(100)}…» i fagwikien.`);
+    const rot = path.join(tmp, "lang-nål");
+    lagFixtur(rot, 10);
+    writeFileSync(path.join(rot, "begreper", "Side 001.md"), `${"w".repeat(500)}\n`);
+    const funnet = søk(rot, env(rot), { tekst: "w".repeat(500) });
+    expect(funnet.tekst.split("\n")[0]).toBe(`1 treff for «${"w".repeat(100)}…» i fagwikien:`);
+  });
+
+  const grafemLinje = (rot: string, slutt: string) => {
+    lagFixtur(rot, 10);
+    writeFileSync(path.join(rot, "begreper", "Side 001.md"), `start ${"x".repeat(MAKS_LINJELENGDE - 7)}${slutt}zzz\n`);
+    const svar = søk(rot, env(rot), { tekst: "start x" });
+    return svar.tekst.split("\n").find((l) => l.startsWith("begreper/Side 001.md:1: "))!;
+  };
+
+  test("fagwiki_sok deler ikke en emoji når linjen kuttes", () => {
+    const linje = grafemLinje(path.join(tmp, "grafem-emoji"), "😀");
+    expect(linje.isWellFormed()).toBe(true);
+    expect(linje.endsWith("x…")).toBe(true);
+  });
+
+  test("fagwiki_sok skiller ikke en aksent fra bokstaven når linjen kuttes", () => {
+    const linje = grafemLinje(path.join(tmp, "grafem-aksent"), "e\u0301");
+    expect(linje.endsWith("x…")).toBe(true);
+  });
 });

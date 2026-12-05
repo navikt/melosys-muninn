@@ -15,8 +15,14 @@ import path from "node:path";
 
 export const WIKI_NAVN = "melosys-fagwiki";
 export const MAKS_TREFF = 50;
+export const STANDARD_TREFF = 20;
 export const MAKS_LINJELENGDE = 300;
 export const MAKS_LINJER = 400;
+/** muninn tar vare på 16 KB verktøyutdata i sporene (TOOL_OUTPUT_MAX_BYTES); svaret holdes under det. */
+export const MAKS_SVAR_BYTE = 15_000;
+/** Lengste linje fagwiki_les viser hel. Den lengste i fagwikien er 1 047 tegn. */
+export const MAKS_LESELINJE = 2_000;
+export const MAKS_EKKO = 100;
 export const LASTET_ANDEL = 0.9;
 const MAKS_FILER = 20_000;
 const MAKS_DYBDE = 20;
@@ -45,14 +51,16 @@ export const VERKTØY = [
       type: "object",
       properties: {
         tekst: { type: "string", description: "Teksten det søkes etter, for eksempel et fagbegrep." },
-        maks: { type: "integer", description: `Høyst så mange treff (1–${MAKS_TREFF}, standard ${MAKS_TREFF}).` },
+        maks: { type: "integer", description: `Høyst så mange treff (1–${MAKS_TREFF}, standard ${STANDARD_TREFF}).` },
       },
       required: ["tekst"],
     },
   },
   {
     name: "fagwiki_les",
-    description: `Leser én side i fagwikien med linjenummer, høyst ${MAKS_LINJER} linjer om gangen.`,
+    description:
+      `Leser én side i fagwikien med linjenummer, høyst ${MAKS_LINJER} linjer om gangen. ` +
+      "Blir svaret for langt, stopper det tidligere og sier hvilken linje du leser videre fra.",
     inputSchema: {
       type: "object",
       properties: {
@@ -247,18 +255,35 @@ function lesFil(abs: string): string | null {
   }
 }
 
-function kutt(linje: string): string {
-  return linje.length > MAKS_LINJELENGDE ? `${linje.slice(0, MAKS_LINJELENGDE)}…` : linje;
+const grafemer = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const byte = (s: string) => Buffer.byteLength(s, "utf8");
+
+/** Kutter `tekst` til høyst `maks` UTF-16-enheter på en grafemgrense, så
+ *  verken en emoji eller en bokstav med aksent deles, og legger til `merke`. */
+export function kutt(tekst: string, maks: number, merke = "…"): string {
+  if (tekst.length <= maks) return tekst.toWellFormed();
+  let slutt = 0;
+  for (const { index, segment } of grafemer.segment(tekst)) {
+    if (index + segment.length > maks) break;
+    slutt = index + segment.length;
+  }
+  return `${tekst.slice(0, slutt).toWellFormed()}${merke}`;
 }
+
+const ekko = (tekst: string) => kutt(tekst, MAKS_EKKO);
 
 export function søk(rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>): Verktøysvar {
   if (!rot || !rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
   const tekst = typeof args.tekst === "string" ? args.tekst.normalize("NFC") : "";
   if (tekst.trim() === "") return { tekst: "Oppgi en tekst å søke etter.", feil: true };
-  const maks = heltall(args.maks, MAKS_TREFF, 1, MAKS_TREFF);
+  const maks = heltall(args.maks, STANDARD_TREFF, 1, MAKS_TREFF);
   const status = lastestatus(rot);
   if (!status.lastet) return status.svar;
   const nål = tekst.toLowerCase();
+  // Plass til hode og hale med et tall på inntil 12 sifre.
+  const tall = "9".repeat(12);
+  let brukt = byte(hode(tall, tekst)) + byte(søkHale(tall));
+  let fullt = false;
   const treff: string[] = [];
   let totalt = 0;
   for (const rel of status.sider) {
@@ -269,14 +294,23 @@ export function søk(rot: string | undefined, env: Record<string, string | undef
     for (let i = 0; i < linjer.length; i++) {
       if (!linjer[i]!.normalize("NFC").toLowerCase().includes(nål)) continue;
       totalt++;
-      if (treff.length < maks) treff.push(`${rel}:${i + 1}: ${kutt(linjer[i]!.trim())}\n  lenke: ${sideLenke(rel)}`);
+      if (fullt || treff.length >= maks) continue;
+      const linje = `${rel}:${i + 1}: ${kutt(linjer[i]!.trim(), MAKS_LINJELENGDE)}\n  lenke: ${sideLenke(rel)}`;
+      const størrelse = byte(linje) + 1;
+      if (brukt + størrelse > MAKS_SVAR_BYTE) fullt = true;
+      else {
+        treff.push(linje);
+        brukt += størrelse;
+      }
     }
   }
-  if (totalt === 0) return { tekst: `Ingen treff for «${tekst}» i fagwikien.`, feil: false };
+  if (totalt === 0) return { tekst: `Ingen treff for «${ekko(tekst)}» i fagwikien.`, feil: false };
   const flere = totalt - treff.length;
-  const hale = flere > 0 ? `\n\n…og ${flere} treff til. Søk mer presist for å se dem.` : "";
-  return { tekst: `${totalt} treff for «${tekst}» i fagwikien:\n\n${treff.join("\n")}${hale}`, feil: false };
+  return { tekst: `${hode(String(totalt), tekst)}${treff.join("\n")}${flere > 0 ? søkHale(String(flere)) : ""}`, feil: false };
 }
+
+const hode = (totalt: string, tekst: string) => `${totalt} treff for «${ekko(tekst)}» i fagwikien:\n\n`;
+const søkHale = (flere: string) => `\n\n…og ${flere} treff til. Søk mer presist for å se dem.`;
 
 export function les(rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>): Verktøysvar {
   if (!rot) return { tekst: AVVIST_ROT, feil: true };
@@ -292,13 +326,24 @@ export function les(rot: string | undefined, env: Record<string, string | undefi
   const fra = heltall(args.fra, 1, 1, Number.MAX_SAFE_INTEGER);
   const antall = heltall(args.antall, MAKS_LINJER, 1, MAKS_LINJER);
   if (fra > linjer.length) return { tekst: `«${sti.relPath}» har bare ${linjer.length} linjer.`, feil: true };
-  const til = Math.min(linjer.length, fra + antall - 1);
-  const bredde = String(til).length;
-  const kropp = linjer
-    .slice(fra - 1, til)
-    .map((l, i) => `${String(fra + i).padStart(bredde)}: ${l}`)
-    .join("\n");
-  const hode = `${sti.relPath} (linje ${fra}–${til} av ${linjer.length})\nlenke: ${sideLenke(sti.relPath)}`;
-  const hale = til < linjer.length ? `\n\nSiden fortsetter: les videre med fra=${til + 1}.` : "";
-  return { tekst: `${hode}\n\n${kropp}${hale}`, feil: false };
+  const sisteMulige = Math.min(linjer.length, fra + antall - 1);
+  const bredde = String(sisteMulige).length;
+  const hode = (til: number) => `${sti.relPath} (linje ${fra}–${til} av ${linjer.length})\nlenke: ${sideLenke(sti.relPath)}\n\n`;
+  const hale = (til: number) => (til < linjer.length ? `\n\nSiden fortsetter: les videre med fra=${til + 1}.` : "");
+  // Hode og hale med det største linjenummeret er like lange eller lengre enn de som blir brukt.
+  const ramme = byte(hode(sisteMulige)) + byte(hale(sisteMulige - 1));
+  const kropp: string[] = [];
+  let brukt = ramme;
+  let til = fra - 1;
+  while (til < sisteMulige) {
+    const l = linjer[til]!;
+    const vist = l.length > MAKS_LESELINJE ? kutt(l, MAKS_LESELINJE, ` … [linjen er kuttet, ${l.length} tegn]`) : l;
+    const linje = `${String(til + 1).padStart(bredde)}: ${vist}`;
+    const størrelse = byte(linje) + 1;
+    if (kropp.length > 0 && brukt + størrelse > MAKS_SVAR_BYTE) break;
+    kropp.push(linje);
+    brukt += størrelse;
+    til++;
+  }
+  return { tekst: `${hode(til)}${kropp.join("\n")}${hale(til)}`, feil: false };
 }
