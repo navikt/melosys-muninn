@@ -1,0 +1,304 @@
+/**
+ * Søk og lesing i fagwikien for MCP-serveren i wiki-sok.ts. Bare innebygde
+ * moduler, så `bun test build/` kjører den i dette repoet uten muninn.
+ *
+ * muninn starter serveren én gang og starter den aldri på nytt, så hvert kall
+ * sjekker alt på nytt og kaster aldri:
+ *   1. stien holdes innenfor roten (leksikalsk og etter realpath),
+ *   2. roten må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS,
+ *   3. wikien må være lastet: index.md finnes, og minst 90 % av sidene den
+ *      lenker til finnes. Ellers svarer verktøyet at wikien lastes, aldri
+ *      «ingen treff».
+ */
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+
+export const WIKI_NAVN = "melosys-fagwiki";
+export const MAKS_TREFF = 50;
+export const MAKS_LINJELENGDE = 300;
+export const MAKS_LINJER = 400;
+export const LASTET_ANDEL = 0.9;
+const MAKS_FILER = 20_000;
+const MAKS_DYBDE = 20;
+const MAKS_FILSTØRRELSE = 4 * 1024 * 1024;
+
+export const AVVIST_STI = "Avvist: stien ligger utenfor fagwikien. Oppgi en sti relativt til wikiens rot, slik fagwiki_sok viser den.";
+export const AVVIST_ROT = "Fagwikien er ikke tilgjengelig: roten er ikke godkjent for lesing (den må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS).";
+export const IKKE_SIDE = "Ikke en wikiside: fagwiki_les leser bare .md-sider, slik fagwiki_sok viser dem.";
+export const LASTES = "Wikien lastes ennå, så søket kan ikke svare nå. Prøv igjen om et minutt.";
+
+export interface Verktøysvar {
+  tekst: string;
+  feil: boolean;
+}
+
+/** Skjemaene er skrevet for hånd med bare `type`, `properties` og `required`:
+ *  et skjema laget fra zod har `$schema` og `additionalProperties`, som Gemini
+ *  sine funksjonsdeklarasjoner kan avvise. */
+export const VERKTØY = [
+  {
+    name: "fagwiki_sok",
+    description:
+      "Søker etter en tekst i fagwikien for Melosys (bokstavelig, uten regex, uavhengig av store og små bokstaver). " +
+      `Gir sti, linjenummer, linjen og lenke til siden, høyst ${MAKS_TREFF} treff.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        tekst: { type: "string", description: "Teksten det søkes etter, for eksempel et fagbegrep." },
+        maks: { type: "integer", description: `Høyst så mange treff (1–${MAKS_TREFF}, standard ${MAKS_TREFF}).` },
+      },
+      required: ["tekst"],
+    },
+  },
+  {
+    name: "fagwiki_les",
+    description: `Leser én side i fagwikien med linjenummer, høyst ${MAKS_LINJER} linjer om gangen.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        relPath: { type: "string", description: "Sidens sti relativt til wikiens rot, slik fagwiki_sok viser den." },
+        fra: { type: "integer", description: "Første linje som leses (standard 1)." },
+        antall: { type: "integer", description: `Antall linjer (1–${MAKS_LINJER}, standard ${MAKS_LINJER}).` },
+      },
+      required: ["relPath"],
+    },
+  },
+] as const;
+
+export function sideLenke(relPath: string): string {
+  return `/wiki?wiki=${WIKI_NAVN}&relPath=${encodeURIComponent(relPath)}`;
+}
+
+function liste(verdi: string | undefined): string[] {
+  return (verdi ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+    .map((s) => path.resolve(s));
+}
+
+/** Roten tjenes bare når den står i begge listene, sammenlignet som eksakte stier etter path.resolve. */
+export function rotGodkjent(rot: string | undefined, env: Record<string, string | undefined>): boolean {
+  if (!rot) return false;
+  const r = path.resolve(rot);
+  return liste(env.WIKI_MODEL_ROOTS).includes(r) && liste(env.WIKI_READONLY_ROOTS).includes(r);
+}
+
+function ekteRot(rot: string): string | null {
+  try {
+    const ekte = realpathSync(rot);
+    return statSync(ekte).isDirectory() ? ekte : null;
+  } catch {
+    return null;
+  }
+}
+
+function innenfor(rot: string, p: string): boolean {
+  const rel = path.relative(rot, p);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/** Nærmeste eksisterende sti oppover fra `p`, gjennom realpath. */
+function ekteNærmeste(p: string): string | null {
+  let cur = p;
+  for (;;) {
+    try {
+      return realpathSync(cur);
+    } catch {
+      const opp = path.dirname(cur);
+      if (opp === cur) return null;
+      cur = opp;
+    }
+  }
+}
+
+type Avgrenset = { ok: true; abs: string; relPath: string } | { ok: false; svar: Verktøysvar };
+
+/** Holder `relPath` innenfor roten. Kjøres før alt annet, så en avvisning aldri skjules bak «lastes». */
+export function avgrens(rot: string, relPath: unknown): Avgrenset {
+  const avvist = { ok: false as const, svar: { tekst: AVVIST_STI, feil: true } };
+  if (typeof relPath !== "string" || relPath.trim() === "" || relPath.includes("\0")) return avvist;
+  if (path.isAbsolute(relPath) || /^[a-zA-Z]:|^[\\/]/.test(relPath)) return avvist;
+  const rotAbs = path.resolve(rot);
+  const abs = path.resolve(rotAbs, relPath);
+  if (abs === rotAbs || !innenfor(rotAbs, abs)) return avvist;
+  const ekteR = ekteRot(rotAbs);
+  if (ekteR) {
+    const ekte = ekteNærmeste(abs);
+    if (ekte === null || !innenfor(ekteR, ekte)) return avvist;
+  }
+  const rel = path.relative(rotAbs, abs).split(path.sep).join("/");
+  if (rel.split("/").some((del) => del.startsWith(".")) || !/\.md$/i.test(rel)) {
+    return { ok: false, svar: { tekst: IKKE_SIDE, feil: true } };
+  }
+  return { ok: true, abs, relPath: rel };
+}
+
+/** Alle .md- og .mdx-filer under roten, sortert. Hopper over punktum-navn
+ *  (speilets markør, lås og midlertidige filer) og symlenker. */
+export function finnSider(ekteR: string): string[] {
+  const sider: string[] = [];
+  const gå = (dir: string, dybde: number) => {
+    if (dybde > MAKS_DYBDE || sider.length >= MAKS_FILER) return;
+    let oppføringer;
+    try {
+      oppføringer = readdirSync(path.join(ekteR, dir), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of oppføringer) {
+      if (e.name.startsWith(".") || e.isSymbolicLink()) continue;
+      const rel = dir ? `${dir}/${e.name}` : e.name;
+      if (e.isDirectory()) gå(rel, dybde + 1);
+      else if (e.isFile() && /\.mdx?$/i.test(e.name)) sider.push(rel);
+      if (sider.length >= MAKS_FILER) return;
+    }
+  };
+  gå("", 0);
+  return sider.sort();
+}
+
+/** `[[mål]]`- og `[[mål|tekst]]`-lenker uten linjeskift, samme form som muninns
+ *  WIKILINK_RE, lest lineært. Escape-tegn og `#anker` fjernes som i muninns
+ *  `wikilinkTarget`; et rent `[[#anker]]` er ingen lenke. */
+export function wikilenker(tekst: string): string[] {
+  const mål = new Set<string>();
+  let i = 0;
+  while ((i = tekst.indexOf("[[", i)) !== -1) {
+    let j = i + 2;
+    while (j < tekst.length && tekst[j] !== "]" && tekst[j] !== "|" && tekst[j] !== "\n") j++;
+    const rå = tekst.slice(i + 2, j);
+    if (tekst[j] === "|") {
+      j++;
+      while (j < tekst.length && tekst[j] !== "]" && tekst[j] !== "\n") j++;
+    }
+    if (rå.length > 0 && tekst.startsWith("]]", j)) {
+      let t = rå.replace(/\\/g, "").trim();
+      const hash = t.indexOf("#");
+      if (hash > 0) t = t.slice(0, hash).trim();
+      if (hash !== 0 && t) mål.add(t);
+      i = j + 2;
+    } else {
+      i = Math.max(j, i + 2);
+    }
+  }
+  return [...mål];
+}
+
+const nøkkel = (s: string) => s.normalize("NFC").toLowerCase();
+
+/** Løser et lenkemål som muninns `resolve` gjør for filnavn og stier: uten `/`
+ *  mot sidens filnavn uten endelse, med `/` som sti fra roten (`.md` først,
+ *  så `.mdx`, når endelsen mangler). Tittel og alias løses ikke. */
+export function lagLøser(sider: string[]): (mål: string) => boolean {
+  const navn = new Set<string>();
+  const stier = new Set<string>();
+  for (const s of sider) {
+    stier.add(nøkkel(path.posix.normalize(s)));
+    navn.add(nøkkel(path.posix.basename(s).replace(/\.mdx?$/i, "")));
+  }
+  return (mål) => {
+    const t = nøkkel(mål.trim());
+    if (!t.includes("/")) return navn.has(t);
+    if (/\.mdx?$/.test(t)) return stier.has(path.posix.normalize(t));
+    return stier.has(path.posix.normalize(`${t}.md`)) || stier.has(path.posix.normalize(`${t}.mdx`));
+  };
+}
+
+type Lastet = { lastet: true; ekteR: string; sider: string[] } | { lastet: false; svar: Verktøysvar };
+
+/** Lastet betyr at index.md finnes og at minst 90 % av sidene den lenker til finnes. */
+export function lastestatus(rot: string): Lastet {
+  const lastes = { lastet: false as const, svar: { tekst: LASTES, feil: false } };
+  const ekteR = ekteRot(path.resolve(rot));
+  if (!ekteR) return lastes;
+  const indeks = path.join(ekteR, "index.md");
+  let indeksTekst: string;
+  try {
+    const st = lstatSync(indeks);
+    if (!st.isFile() || st.size > MAKS_FILSTØRRELSE) return lastes;
+    indeksTekst = readFileSync(indeks, "utf8");
+  } catch {
+    return lastes;
+  }
+  const sider = finnSider(ekteR);
+  const lenker = wikilenker(indeksTekst);
+  const løs = lagLøser(sider);
+  const funnet = lenker.filter(løs).length;
+  if (funnet < Math.ceil(lenker.length * LASTET_ANDEL)) {
+    return { lastet: false, svar: { tekst: `${LASTES} (${funnet} av ${lenker.length} sider i index.md er på plass.)`, feil: false } };
+  }
+  return { lastet: true, ekteR, sider };
+}
+
+function heltall(verdi: unknown, standard: number, min: number, maks: number): number {
+  const n = typeof verdi === "number" ? verdi : typeof verdi === "string" && verdi.trim() !== "" ? Number(verdi) : NaN;
+  if (!Number.isFinite(n)) return standard;
+  return Math.min(maks, Math.max(min, Math.trunc(n)));
+}
+
+function lesFil(abs: string): string | null {
+  try {
+    const st = lstatSync(abs);
+    if (!st.isFile() || st.size > MAKS_FILSTØRRELSE) return null;
+    return readFileSync(abs, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function kutt(linje: string): string {
+  return linje.length > MAKS_LINJELENGDE ? `${linje.slice(0, MAKS_LINJELENGDE)}…` : linje;
+}
+
+export function søk(rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>): Verktøysvar {
+  if (!rot || !rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
+  const tekst = typeof args.tekst === "string" ? args.tekst.normalize("NFC") : "";
+  if (tekst.trim() === "") return { tekst: "Oppgi en tekst å søke etter.", feil: true };
+  const maks = heltall(args.maks, MAKS_TREFF, 1, MAKS_TREFF);
+  const status = lastestatus(rot);
+  if (!status.lastet) return status.svar;
+  const nål = tekst.toLowerCase();
+  const treff: string[] = [];
+  let totalt = 0;
+  for (const rel of status.sider) {
+    if (!/\.md$/i.test(rel)) continue;
+    const innhold = lesFil(path.join(status.ekteR, rel));
+    if (innhold === null) continue;
+    const linjer = innhold.split(/\r?\n/);
+    for (let i = 0; i < linjer.length; i++) {
+      if (!linjer[i]!.normalize("NFC").toLowerCase().includes(nål)) continue;
+      totalt++;
+      if (treff.length < maks) treff.push(`${rel}:${i + 1}: ${kutt(linjer[i]!.trim())}\n  lenke: ${sideLenke(rel)}`);
+    }
+  }
+  if (totalt === 0) return { tekst: `Ingen treff for «${tekst}» i fagwikien.`, feil: false };
+  const flere = totalt - treff.length;
+  const hale = flere > 0 ? `\n\n…og ${flere} treff til. Søk mer presist for å se dem.` : "";
+  return { tekst: `${totalt} treff for «${tekst}» i fagwikien:\n\n${treff.join("\n")}${hale}`, feil: false };
+}
+
+export function les(rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>): Verktøysvar {
+  if (!rot) return { tekst: AVVIST_ROT, feil: true };
+  const sti = avgrens(rot, args.relPath);
+  if (!sti.ok) return sti.svar;
+  if (!rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
+  const status = lastestatus(rot);
+  if (!status.lastet) return status.svar;
+  const innhold = lesFil(sti.abs);
+  if (innhold === null) return { tekst: `Fant ingen side «${sti.relPath}» i fagwikien. Bruk fagwiki_sok for å finne riktig sti.`, feil: true };
+  const linjer = innhold.split(/\r?\n/);
+  if (linjer.length > 1 && linjer[linjer.length - 1] === "") linjer.pop();
+  const fra = heltall(args.fra, 1, 1, Number.MAX_SAFE_INTEGER);
+  const antall = heltall(args.antall, MAKS_LINJER, 1, MAKS_LINJER);
+  if (fra > linjer.length) return { tekst: `«${sti.relPath}» har bare ${linjer.length} linjer.`, feil: true };
+  const til = Math.min(linjer.length, fra + antall - 1);
+  const bredde = String(til).length;
+  const kropp = linjer
+    .slice(fra - 1, til)
+    .map((l, i) => `${String(fra + i).padStart(bredde)}: ${l}`)
+    .join("\n");
+  const hode = `${sti.relPath} (linje ${fra}–${til} av ${linjer.length})\nlenke: ${sideLenke(sti.relPath)}`;
+  const hale = til < linjer.length ? `\n\nSiden fortsetter: les videre med fra=${til + 1}.` : "";
+  return { tekst: `${hode}\n\n${kropp}${hale}`, feil: false };
+}

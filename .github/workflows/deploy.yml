@@ -6,7 +6,8 @@ name: deploy
 # that digest to prod-gcp. Nothing in the public repo is edited: the only things
 # this workflow changes in the checkout are `bots/` (replaced wholesale), one
 # added file (`nais-entrypoint.ts`), one added directory (`nais-skanner/`, the
-# answer scanner) and one line removed from `.dockerignore`.
+# answer scanner and the fag wiki search server) and one line removed from
+# `.dockerignore`.
 #
 # The ref is an INPUT with no default that floats. A deploy should name the
 # muninn commit it shipped, and `main` is not a name — a rollback needs to be
@@ -140,6 +141,28 @@ jobs:
             echo "::error::git rev-parse returned something that is not an object name: '$SHA'"; exit 1
           }
           echo "MUNINN_SHA=$SHA" >> "$GITHUB_ENV"
+
+      # The fag wiki search server refuses its root unless the root is in
+      # WIKI_MODEL_ROOTS. Once nais/app.yaml sets that variable, a muninn ref
+      # that does not know it would deploy a pod whose other wiki guards ignore
+      # the setting. Inert until app.yaml names it. Tested by
+      # scripts/deploy-wiki-model-roots-vakt.test.ts, which runs this body.
+      - name: WIKI_MODEL_ROOTS in app.yaml needs a muninn ref that reads it
+        run: |
+          rc=0
+          grep -Eq '^[[:space:]]*-[[:space:]]+name:[[:space:]]*["'\'']?WIKI_MODEL_ROOTS["'\'']?[[:space:]]*(#.*)?$' deploy/nais/app.yaml || rc=$?
+          case "$rc" in
+            0) ;;
+            1) echo "nais/app.yaml does not set WIKI_MODEL_ROOTS; nothing to check"; exit 0 ;;
+            *) echo "::error::could not read deploy/nais/app.yaml (grep exit $rc)"; exit 1 ;;
+          esac
+          rc=0
+          grep -qF WIKI_MODEL_ROOTS muninn/src/config.ts || rc=$?
+          case "$rc" in
+            0) echo "nais/app.yaml sets WIKI_MODEL_ROOTS and muninn's src/config.ts names it" ;;
+            1) echo "::error::nais/app.yaml sets WIKI_MODEL_ROOTS, but src/config.ts at this muninn ref does not name it — deploy a ref that reads it"; exit 1 ;;
+            *) echo "::error::could not read muninn/src/config.ts (grep exit $rc)"; exit 1 ;;
+          esac
 
       # ---------------------------------------------------------------------
       # Three steps, in this order, and the order is the whole trick:
@@ -457,6 +480,13 @@ jobs:
           cp deploy/scripts/publiser-felles-wiki.ts muninn/nais-skanner/scripts/publiser-felles-wiki.ts || {
             echo "::error::could not copy scripts/publiser-felles-wiki.ts into the build context"; exit 1
           }
+          # The fag wiki search server (an MCP server bots/melosys/.mcp.json
+          # can start), next to the answer scanner.
+          for f in wiki-sok.ts wiki-sok-env.ts wiki-sok-kjerne.ts; do
+            cp "deploy/build/$f" "muninn/nais-skanner/build/$f" || {
+              echo "::error::could not copy build/$f into the build context"; exit 1
+            }
+          done
 
           # DERIVED, not a checked-in second copy. `nais/docker-build-push`
           # reads the ignore file at the CONTEXT root (./muninn/.dockerignore),
@@ -715,6 +745,17 @@ jobs:
               && !lekker;
             process.exit(ok ? 0 : 1);
           ' || { echo "::error::/app/nais-skanner/build/svar-skanner.ts did not load, did not pass clean text and an organisasjonsnummer, or did not refuse a fødselsnummer with the number masked"; exit 1; }
+
+      # The fag wiki search server, under the pod's constraints, against a
+      # tmpfs root seeded with synthetic pages: it lists its tools, refuses
+      # paths out of the root, reads a page, and refuses the root without
+      # WIKI_MODEL_ROOTS. When bots/melosys/.mcp.json names the server, it is
+      # also started through muninn's connectToServer with the shipped
+      # command, args and env.
+      - name: The fag wiki search server works in the image
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: deploy/scripts/wiki-sok-bildesjekk.sh "$IMG"
 
       # The ENTRYPOINT itself, in the pushed artifact: with no reachable
       # database it must refuse with require-provisioned's "could not ask"
