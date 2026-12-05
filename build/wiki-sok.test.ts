@@ -281,11 +281,11 @@ describe("svarets størrelse", () => {
   test("fagwiki_les kutter en lang linje uten å dele et tegn", () => {
     const rot = path.join(tmp, "les-emoji");
     lagFixtur(rot, 10);
-    writeFileSync(path.join(rot, "begreper", "Side 001.md"), `${"x".repeat(1999)}😀${"y".repeat(5000)}\n`);
+    writeFileSync(path.join(rot, "begreper", "Side 001.md"), `${"x".repeat(3999)}😀${"y".repeat(5000)}\n`);
     const svar = les(rot, env(rot), { relPath: "begreper/Side 001.md" });
     expect(svar.tekst).toContain("[linjen er kuttet");
     expect(svar.tekst.isWellFormed()).toBe(true);
-    expect(svar.tekst).toEndWith(`\n1: ${"x".repeat(1999)} … [linjen er kuttet, 7001 tegn]`);
+    expect(svar.tekst).toEndWith(`\n1: ${"x".repeat(3999)} … [linjen er kuttet, 9001 tegn]`);
   });
 
   test("fagwiki_sok holder svaret under 16 KB og teller treffene det ikke viser", () => {

@@ -20,8 +20,9 @@ export const MAKS_LINJELENGDE = 300;
 export const MAKS_LINJER = 400;
 /** muninn tar vare på 16 KB verktøyutdata i sporene (TOOL_OUTPUT_MAX_BYTES); svaret holdes under det. */
 export const MAKS_SVAR_BYTE = 15_000;
-/** Lengste linje fagwiki_les viser hel. Den lengste i fagwikien er 1 047 tegn. */
-export const MAKS_LESELINJE = 2_000;
+/** Lengste linje fagwiki_les viser hel: høyst 12 000 byte, så den får plass i svaret.
+ *  Den lengste i fagwikien er 3 948 tegn (målt desember 2026). */
+export const MAKS_LESELINJE = 4_000;
 export const MAKS_EKKO = 100;
 export const LASTET_ANDEL = 0.9;
 const MAKS_FILER = 20_000;
