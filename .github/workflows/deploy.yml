@@ -147,14 +147,20 @@ jobs:
       # that does not know it would deploy a pod whose other wiki guards ignore
       # the setting. Inert until app.yaml names it. Tested by
       # scripts/deploy-wiki-model-roots-vakt.test.ts, which runs this body.
+      # The name as a whole token anywhere outside a YAML comment, not a match
+      # on YAML keys: flow form, `name` after `value` and a block-scalar name
+      # all set the variable, and a line match missed each of them.
       - name: WIKI_MODEL_ROOTS in app.yaml needs a muninn ref that reads it
         run: |
+          uncommented=$(sed -E 's/(^|[[:space:]])#.*$//' deploy/nais/app.yaml) || {
+            echo "::error::could not read deploy/nais/app.yaml"; exit 1
+          }
           rc=0
-          grep -Eq '^[[:space:]]*-[[:space:]]+name:[[:space:]]*["'\'']?WIKI_MODEL_ROOTS["'\'']?[[:space:]]*(#.*)?$' deploy/nais/app.yaml || rc=$?
+          grep -Eq '(^|[^[:alnum:]_])WIKI_MODEL_ROOTS([^[:alnum:]_]|$)' <<< "$uncommented" || rc=$?
           case "$rc" in
             0) ;;
             1) echo "nais/app.yaml does not set WIKI_MODEL_ROOTS; nothing to check"; exit 0 ;;
-            *) echo "::error::could not read deploy/nais/app.yaml (grep exit $rc)"; exit 1 ;;
+            *) echo "::error::could not search deploy/nais/app.yaml (grep exit $rc)"; exit 1 ;;
           esac
           rc=0
           grep -qF WIKI_MODEL_ROOTS muninn/src/config.ts || rc=$?
