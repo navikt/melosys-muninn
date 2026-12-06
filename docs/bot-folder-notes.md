@@ -89,14 +89,49 @@ Two consequences worth knowing:
   `src/research/huginn-hits.ts` exists to untangle. That is a small improvement,
   not a reason to keep huginn away.
 
-When huginn lands on nais, this file becomes one entry:
+The file will hold two entries: the fag wiki search server (`build/wiki-sok.ts`,
+see the README), started over stdio, and `research` once huginn lands on nais.
+The `research` entry is:
 
 ```json
-{ "mcpServers": { "research": { "type": "http", "url": "http://127.0.0.1:9190/mcp/melosys" } } }
+"research": { "type": "http", "url": "http://127.0.0.1:9190/mcp/melosys" }
 ```
 
 …plus a `knowledgeApiUrl` pointing at a huginn the pod can actually reach, and
 an `accessPolicy.outbound.rules` entry for it.
+
+The wiki-sok entry's `env` carries `WIKI_MODEL_ROOTS` and `WIKI_READONLY_ROOTS`.
+`WIKI_READER_BASE_URL` comes from the pod instead (below), so the `env` must
+not set it, not even to an empty string: an empty value is invalid and makes
+both tools answer with an error, as does any value that is not an `http(s)://`
+URL. Unset gives relative links, with no error.
+
+Two tasks for the step that adds the server (step 2b):
+
+- **`nais/app.yaml` sets `WIKI_READER_BASE_URL`; nobody types it.**
+  `nais/vars.json` holds the ingress once, on purpose (`_comment_ingresses`),
+  and `MUNINN_ALLOWED_ORIGINS` is derived from it in `nais/app.yaml`'s `env`.
+  A host copied by hand into `.mcp.json` is a second copy that goes stale when
+  the ingress moves. So step 2b adds, next to `MUNINN_ALLOWED_ORIGINS`:
+
+  ```yaml
+  - name: WIKI_READER_BASE_URL
+    value: "{{ ingress }}"
+  ```
+
+  muninn starts a stdio server with its own environment plus the entry's `env`
+  on top (`connectToServer` in muninn's `src/ai/mcp-tool-caller.ts`, which the
+  `openai-compat` connector uses to load the bot's tools), so the pod's value
+  reaches the server, and `build/wiki-sok-env.ts` keeps it.
+
+  An unset value gives relative links with no error, so a missing entry would
+  pass unnoticed. Step 2b therefore also adds a guard to the deploy workflow:
+  it fails when a bot's `.mcp.json` names `wiki-sok` and `nais/app.yaml` has
+  no `WIKI_READER_BASE_URL` entry.
+- **The persona tells the model to write the links as markdown links.**
+  muninn's chat makes a link only of `[text](url)` or `<url>`; a bare URL stays
+  plain text, absolute or not. The tools give a `lenke: <url>` line, so a link
+  in an answer is clickable only when the model writes it as `[title](url)`.
 
 ## 5. `model` is pinned; `baseUrl` is the one the workflow writes
 

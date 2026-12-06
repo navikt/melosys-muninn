@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { lagFixtur, sideNavn, SØKEORD } from "./wiki-sok-fixtur.ts";
 import {
+  AVVIST_LENKEBASE,
   AVVIST_ROT,
   AVVIST_STI,
   IKKE_SIDE,
@@ -13,6 +14,7 @@ import {
   MAKS_TREFF,
   VERKTØY,
   finnSider,
+  lenkebase,
   les,
   sideLenke,
   søk,
@@ -219,6 +221,82 @@ test("lenken til leseren koder en sti med æøå og mellomrom", () => {
   );
 });
 
+test("lenken koder parenteser, så chatten ikke avslutter lenken ved første )", () => {
+  const relPath = "rare/side (utkast) !'*.md";
+  for (const base of [null, "https://example.invalid"]) {
+    const lenke = sideLenke(relPath, base);
+    expect(lenke).toEndWith("relPath=rare%2Fside%20%28utkast%29%20%21%27%2A.md");
+    expect(new URL(lenke, "https://example.invalid").searchParams.get("relPath")).toBe(relPath);
+  }
+});
+
+describe("absolutte lenker fra WIKI_READER_BASE_URL", () => {
+  const side = sideNavn(10);
+  const kodet = "relPath=enheter%2F%C3%98velse%20p%C3%A5%20s%C3%A6rregler%2010.md";
+  const medBase = (base: string) => ({ ...env(ROT), WIKI_READER_BASE_URL: base });
+
+  test.each([
+    ["https://example.invalid/", "https://example.invalid"],
+    ["https://example.invalid", "https://example.invalid"],
+    ["http://127.0.0.1:3197", "http://127.0.0.1:3197"],
+    ["https://example.invalid/muninn//", "https://example.invalid/muninn"],
+    ["HTTPS://Example.Invalid:443/", "https://example.invalid"],
+    ["https://:@example.invalid", "https://example.invalid"],
+  ])("%s gir basen %s", (verdi, base) => {
+    expect(lenkebase({ WIKI_READER_BASE_URL: verdi })).toEqual({ base });
+  });
+
+  test("uten innstillingen er lenken relativ", () => {
+    expect(lenkebase({})).toEqual({ base: null });
+  });
+
+  // Hver avvist verdi står med ordene i AVVIST_LENKEBASE som sier hvorfor den avvises.
+  test.each([
+    ["", "tom"],
+    ["example.invalid", "http:// eller https://"],
+    ["/wiki", "http:// eller https://"],
+    ["ftp://example.invalid", "http:// eller https://"],
+    ["javascript:alert(1)", "http:// eller https://"],
+    ["https://example.invalid/?a=1", "?"],
+    ["https://example.invalid/?", "?"],
+    ["https://example.invalid/#top", "#"],
+    ["https:example.invalid", "http:// eller https://"],
+    ["https:\\\\example.invalid", "http:// eller https://"],
+    ["http:///example.invalid", "rett fulgt av et vertsnavn"],
+    ["https://\\example.invalid", "rett fulgt av et vertsnavn"],
+    ["https://bruker:passord@example.invalid", "brukernavn eller passord"],
+    ["https://bruker@example.invalid", "brukernavn eller passord"],
+    ["https://:pw@example.invalid", "brukernavn eller passord"],
+    ["https://example.invalid/ mellomrom", "mellomrom"],
+    ["https://melosys-muninn.ansatt.nav.no ", "heller ikke til slutt"],
+    ["https://melosys-muninn.ansatt.nav.no\n", "linjeskift"],
+    ["https://", "vertsnavn"],
+  ])("avviser %p, og feilmeldingen nevner %p", (verdi, ord) => {
+    expect(lenkebase({ WIKI_READER_BASE_URL: verdi })).toBe("ugyldig");
+    expect(AVVIST_LENKEBASE).toContain(ord);
+  });
+
+  test("fagwiki_sok og fagwiki_les gir absolutte lenker som peker tilbake til siden", () => {
+    const sok = søk(ROT, medBase("https://example.invalid/"), { tekst: "Øvelse på særregler 10" });
+    expect(sok.feil).toBe(false);
+    expect(sok.tekst).toContain(`lenke: https://example.invalid/wiki?wiki=melosys-fagwiki&${kodet}`);
+    const lest = les(ROT, medBase("http://127.0.0.1:3197"), { relPath: side.relPath });
+    expect(lest.feil).toBe(false);
+    const lenke = /^lenke: (.*)$/m.exec(lest.tekst)?.[1] ?? "";
+    expect(lenke).toBe(`http://127.0.0.1:3197/wiki?wiki=melosys-fagwiki&${kodet}`);
+    expect(new URL(lenke).searchParams.get("relPath")).toBe(side.relPath);
+  });
+
+  test("en ugyldig verdi gjør begge verktøyene utilgjengelige i stedet for å gi relative lenker", () => {
+    for (const svar of [
+      søk(ROT, medBase("example.invalid"), { tekst: SØKEORD }),
+      les(ROT, medBase("example.invalid"), { relPath: side.relPath }),
+    ]) {
+      expect(svar).toEqual({ tekst: AVVIST_LENKEBASE, feil: true });
+    }
+  });
+});
+
 test("skjemaene har bare type, properties og required, ingen $schema eller additionalProperties", () => {
   const nøkler = (o: unknown): string[] =>
     o && typeof o === "object" ? Object.entries(o).flatMap(([k, v]) => [k, ...nøkler(v)]) : [];
@@ -230,13 +308,13 @@ test("skjemaene har bare type, properties og required, ingen $schema eller addit
   expect(VERKTØY.map((v) => v.name)).toEqual(["fagwiki_sok", "fagwiki_les"]);
 });
 
-test("miljøvasken lar bare de to rotlistene stå igjen", () => {
+test("miljøvasken lar bare de to rotlistene og leserens adresse stå igjen", () => {
   const probe = `await import(${JSON.stringify(path.join(import.meta.dir, "wiki-sok-env.ts"))}); console.log(JSON.stringify(Object.keys(process.env).sort()));`;
   const r = Bun.spawnSync([process.execPath, "-e", probe], {
-    env: { ...process.env, WIKI_MODEL_ROOTS: "/a", WIKI_READONLY_ROOTS: "/b", DB_URL: "postgresql://x", HEMMELIG_NØKKEL: "y" },
+    env: { ...process.env, WIKI_MODEL_ROOTS: "/a", WIKI_READONLY_ROOTS: "/b", WIKI_READER_BASE_URL: "https://example.invalid", DB_URL: "postgresql://x", HEMMELIG_NØKKEL: "y" },
   });
   expect(r.exitCode).toBe(0);
-  expect(JSON.parse(r.stdout.toString())).toEqual(["WIKI_MODEL_ROOTS", "WIKI_READONLY_ROOTS"]);
+  expect(JSON.parse(r.stdout.toString())).toEqual(["WIKI_MODEL_ROOTS", "WIKI_READER_BASE_URL", "WIKI_READONLY_ROOTS"]);
 });
 
 describe("svarets størrelse", () => {

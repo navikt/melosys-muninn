@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { lagFixtur, SØKEORD } from "./wiki-sok-fixtur.ts";
-import { AVVIST_ROT, AVVIST_STI, IKKE_SIDE, LASTES, les, søk } from "./wiki-sok-kjerne.ts";
+import { AVVIST_ROT, AVVIST_STI, AVVIST_SYMLENKEROT, IKKE_SIDE, LASTES, les, søk } from "./wiki-sok-kjerne.ts";
 
 const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "wiki-sok-grenser-")));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -17,18 +17,15 @@ afterEach(() => {
   spioner = [];
 });
 
-/** Kjører `handling` én gang, rett etter første kall til `fs[navn]` (eller rett før, når kallet kaster). */
-function mellom(navn: "readdirSync" | "realpathSync" | "openSync", handling: () => void) {
+/** Kjører `handling` én gang, rett etter kall nummer `nr` til `fs[navn]` (også når kallet kaster). */
+function mellom(navn: "readdirSync" | "realpathSync" | "openSync", handling: () => void, nr = 1) {
   const original = fs[navn] as (...a: unknown[]) => unknown;
-  let gjort = false;
+  let kall = 0;
   const spion = spyOn(fs, navn).mockImplementation(((...a: unknown[]) => {
     try {
       return original(...a);
     } finally {
-      if (!gjort) {
-        gjort = true;
-        handling();
-      }
+      if (++kall === nr) handling();
     }
   }) as never);
   spioner.push(spion);
@@ -86,24 +83,26 @@ describe("speilet skriver en ny versjon av siden mens den leses", () => {
     expect(svar.feil).toBe(false);
     expect(svar.tekst).toMatch(/1: (ny|gammel) versjon/);
   });
-  test("realpath som gir «(deleted)» fordi siden ble byttet under kallet, gir siden, ikke «Fant ingen side»", () => {
+  test("en sti som ender på «(deleted)» fordi siden ble byttet under kallet, gir siden, ikke «Fant ingen side»", () => {
     const rot = path.join(tmp, "realpath-deleted");
     lagFixtur(rot, 10);
-    // Bun på Linux leser realpath fra /proc/self/fd; lander rename midt i kallet, får stien halen « (deleted)».
-    // Bare kallet etter at siden er åpnet; avgrens sitt kall før åpningen er urørt.
+    // Kjernen gir stien halen « (deleted)» når filen bak håndtaket er erstattet. På Linux kommer stien fra
+    // readlinkSync(/proc/self/fd/<fd>), ellers fra realpathSync. Bare kallet etter at siden er åpnet endres.
     let åpnet = false;
     etterÅpning("Side 003.md", () => (åpnet = true));
-    const original = fs.realpathSync as (...a: unknown[]) => string;
     let igjen = 1;
-    const spion = spyOn(fs, "realpathSync").mockImplementation(((...a: unknown[]) => {
-      const ekte = original(...a);
-      if (åpnet && igjen > 0 && ekte.endsWith("Side 003.md")) {
-        igjen--;
-        return `${ekte} (deleted)`;
-      }
-      return ekte;
-    }) as never);
-    spioner.push(spion);
+    for (const navn of ["realpathSync", "readlinkSync"] as const) {
+      const original = fs[navn] as (...a: unknown[]) => string;
+      const spion = spyOn(fs, navn).mockImplementation(((...a: unknown[]) => {
+        const ekte = original(...a);
+        if (åpnet && igjen > 0 && String(ekte).endsWith("Side 003.md")) {
+          igjen--;
+          return `${ekte} (deleted)`;
+        }
+        return ekte;
+      }) as never);
+      spioner.push(spion);
+    }
     const svar = les(rot, env(rot), { relPath: "begreper/Side 003.md" });
     expect(svar.tekst).toContain("1: # Side 003");
     expect(svar.feil).toBe(false);
@@ -133,6 +132,108 @@ describe("speilet skriver en ny versjon av siden mens den leses", () => {
     const svar = les(rot, env(rot), { relPath: "d/x.md" });
     expect(svar.tekst).not.toContain(HEMMELIG);
     expect(svar).toEqual({ tekst: AVVIST_STI, feil: true });
+  });
+});
+
+describe("på Linux avgjør håndtaket om filen ligger innenfor roten", () => {
+  const påLinux = process.platform === "linux";
+  function procSvarer(svar: (ekte: string) => string) {
+    const original = fs.readlinkSync as (...a: unknown[]) => string;
+    const spion = spyOn(fs, "readlinkSync").mockImplementation(((...a: unknown[]) => {
+      const ekte = original(...a);
+      return String(a[0]).startsWith("/proc/self/fd/") && String(ekte).endsWith("Side 003.md") ? svar(String(ekte)) : ekte;
+    }) as never);
+    spioner.push(spion);
+  }
+  test.skipIf(!påLinux)("en fil som /proc/self/fd viser utenfor roten, avvises selv om stien er innenfor", () => {
+    const rot = path.join(tmp, "proc-utenfor");
+    lagFixtur(rot, 10);
+    procSvarer(() => path.join(tmp, "hemmelig.md"));
+    expect(les(rot, env(rot), { relPath: "begreper/Side 003.md" })).toEqual({ tekst: AVVIST_STI, feil: true });
+  });
+  test.skipIf(!påLinux)("kan /proc/self/fd ikke leses, avvises filen", () => {
+    const rot = path.join(tmp, "proc-mangler");
+    lagFixtur(rot, 10);
+    procSvarer(() => {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    });
+    expect(les(rot, env(rot), { relPath: "begreper/Side 003.md" })).toEqual({ tekst: AVVIST_STI, feil: true });
+  });
+  test.skipIf(!påLinux)("en relativ sti fra /proc/self/fd avvises, også når arbeidsmappen er roten", () => {
+    const rot = path.join(tmp, "proc-relativ");
+    lagFixtur(rot, 10);
+    procSvarer(() => "(unreachable)/begreper/Side 003.md");
+    const før = process.cwd();
+    process.chdir(rot);
+    try {
+      expect(les(rot, env(rot), { relPath: "begreper/Side 003.md" })).toEqual({ tekst: AVVIST_STI, feil: true });
+    } finally {
+      process.chdir(før);
+    }
+  });
+});
+
+describe("på Linux følges ikke en forelder til roten som byttes mot en symlenke", () => {
+  const påLinux = process.platform === "linux";
+  const MARKØR = "UTENFOR-MARKØR";
+  /** `par/rot` er wikien; `ondpar/rot` er en komplett wiki der d/x.md har markøren. */
+  function lagForeldre(navn: string) {
+    const base = path.join(tmp, navn);
+    for (const [forelder, tekst] of [["par", "ekte side\n"], ["ondpar", `${MARKØR}\n`]] as const) {
+      const rot = path.join(base, forelder, "rot");
+      lagFixtur(rot, 10);
+      mkdirSync(path.join(rot, "d"));
+      writeFileSync(path.join(rot, "d", "x.md"), tekst);
+    }
+    const par = path.join(base, "par");
+    const ekte = path.join(base, "par-ekte");
+    return {
+      rot: path.join(par, "rot"),
+      tilSymlenke: () => {
+        renameSync(par, ekte);
+        symlinkSync(path.join(base, "ondpar"), par);
+      },
+      tilbake: () => {
+        rmSync(par);
+        renameSync(ekte, par);
+      },
+    };
+  }
+
+  test.skipIf(!påLinux)("en rot som nås gjennom en symlenke, avvises synlig", () => {
+    const f = lagForeldre("forelder-fast");
+    f.tilSymlenke();
+    try {
+      expect(les(f.rot, env(f.rot), { relPath: "d/x.md" })).toEqual({ tekst: AVVIST_SYMLENKEROT, feil: true });
+      expect(søk(f.rot, env(f.rot), { tekst: MARKØR })).toEqual({ tekst: AVVIST_SYMLENKEROT, feil: true });
+    } finally {
+      f.tilbake();
+    }
+  });
+
+  test.skipIf(!påLinux)("forelderen byttes etter hvert realpath-kall i lesingen: filen i det andre treet leses aldri", () => {
+    const f = lagForeldre("forelder-bytte");
+    const svar: string[] = [];
+    for (let k = 0; k < 12; k++) {
+      const original = fs.realpathSync as (...a: unknown[]) => unknown;
+      let kall = 0;
+      const spion = spyOn(fs, "realpathSync").mockImplementation(((...a: unknown[]) => {
+        try {
+          return original(...a);
+        } finally {
+          if (++kall === k) f.tilSymlenke();
+        }
+      }) as never);
+      try {
+        if (k === 0) f.tilSymlenke();
+        svar.push(les(f.rot, env(f.rot), { relPath: "d/x.md" }).tekst);
+      } finally {
+        spion.mockRestore();
+        if (kall >= k) f.tilbake();
+      }
+    }
+    expect(svar.filter((t) => t.includes(MARKØR))).toEqual([]);
+    expect(svar.at(-1)).toContain("1: ekte side");
   });
 });
 
@@ -181,8 +282,9 @@ describe("speilet bytter filer mellom sjekk og lesing", () => {
     lagFixtur(ferdig, 10);
     symlinkSync(utenfor, path.join(ferdig, "a"));
     const rot = path.join(tmp, "rot-a");
-    // Første realpath er avgrens sin sjekk av roten, som ennå ikke finnes; speilet legger den på plass rett etter.
-    mellom("realpathSync", () => renameSync(ferdig, rot));
+    // avgrens sin sjekk av roten er første realpath-kall, på Linux det andre etter symlenkesjekken av roten.
+    // Roten finnes ennå ikke; speilet legger den på plass rett etter.
+    mellom("realpathSync", () => renameSync(ferdig, rot), process.platform === "linux" ? 2 : 1);
     const svar = les(rot, env(rot), { relPath: "a/x.md" });
     expect(svar.tekst).not.toContain(HEMMELIG);
     expect(svar.tekst).toBe(LASTES);
@@ -206,7 +308,7 @@ describe("speilet bytter filer mellom sjekk og lesing", () => {
     expect(svar.tekst).toBe(AVVIST_STI);
   });
 
-  test("en mappe som byttes ut før åpningen og tilbake etter: den åpnede filen er en annen, og et nytt forsøk leser den ekte siden", () => {
+  test("en mappe som byttes ut før åpningen og tilbake etter: filen utenfor roten leses aldri", () => {
     const utenfor = path.join(tmp, "utenfor-c");
     mkdirSync(utenfor);
     writeFileSync(path.join(utenfor, "x.md"), `${HEMMELIG}\n`);
@@ -218,8 +320,7 @@ describe("speilet bytter filer mellom sjekk og lesing", () => {
     mellom("readdirSync", () => {
       renameSync(path.join(rot, "c"), ekte);
       symlinkSync(utenfor, path.join(rot, "c"));
-      // Første open etter dette er siden, åpnet gjennom symlenken; så legges den ekte mappen tilbake før etterkontrollen,
-      // som ser en annen fil innenfor roten og prøver én gang til.
+      // Første open etter dette er siden, åpnet gjennom symlenken; så legges den ekte mappen tilbake før etterkontrollen.
       mellom("openSync", () => {
         rmSync(path.join(rot, "c"));
         renameSync(ekte, path.join(rot, "c"));
@@ -227,7 +328,10 @@ describe("speilet bytter filer mellom sjekk og lesing", () => {
     });
     const svar = les(rot, env(rot), { relPath: "c/x.md" });
     expect(svar.tekst).not.toContain(HEMMELIG);
-    expect(svar.tekst).toContain("1: ekte side");
+    // På Linux viser håndtaket at den åpnede filen ligger utenfor roten. Stisjekken ellers ser
+    // en annen fil innenfor roten og prøver én gang til, gjennom den ekte mappen.
+    if (process.platform === "linux") expect(svar).toEqual({ tekst: AVVIST_STI, feil: true });
+    else expect(svar.tekst).toContain("1: ekte side");
   });
 });
 
