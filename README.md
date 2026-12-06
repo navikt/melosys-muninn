@@ -169,12 +169,12 @@ project owns the quota.
   instance (colleague chat content, with its backups) and the
   `melosys-felles-wiki-q2` bucket were deleted on 2026-10-12. Every page in
   the dev bucket was already in the prod one.
-- **Chat, plus one read-only wiki.** `MUNINN_PROFILE=nais` drops fourteen
+- **Chat, plus two read-only wikis.** `MUNINN_PROFILE=nais` drops fourteen
   route groups; the plans board, the capture verticals and the logs page are
   not registered. What is left is `/chat`, the operator dashboard, two health
   paths and — on a muninn ref that carries it — the read-only felles-wiki
-  prototype, mirrored from a private bucket. See `docs/PREREQUISITES.md`,
-  "Felles-wiki (prototype)".
+  prototype and the fag wiki, each mirrored from its own private bucket. See
+  `docs/PREREQUISITES.md`, "Felles-wiki (prototype)" and "Fag-wiki".
 - **One human at a time in the identity sense**: every request carries an Entra
   token, introspected through the Texas sidecar. There is no loopback bypass and
   no pinned identity in this mode.

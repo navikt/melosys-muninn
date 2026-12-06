@@ -674,7 +674,8 @@ then fix the local copy, then check the URL returns no page.
    kubectl logs -n teammelosys deploy/melosys-muninn | grep -iE "bucket[ _]mirror"
    ```
 
-   Expect `Wiki bucket mirrors started: 1, every 120000 ms …`, then
+   Expect `Wiki bucket mirrors started: 2, every 120000 ms …` (2 with the
+   fag wiki below), then
    `Wiki bucket mirror gs://… → /tmp/wikis/melosys-felles ready (…)` and, after a
    publish, `… N downloaded, M deleted, L listed`. A `refused:` line names a
    configuration mismatch. A `poll failed (Nx), local copy kept` right after
@@ -686,6 +687,73 @@ then fix the local copy, then check the URL returns no page.
 rollout, a reschedule — begins with no pages and the first poll
 after boot fills the wiki again. A container restart inside the same pod keeps
 the `emptyDir`, and the mirror adopts the files already there.
+
+## Fag-wiki
+
+A second read-only wiki, `melosys-fagwiki`, at
+`https://melosys-muninn.ansatt.nav.no/wiki?wiki=melosys-fagwiki`. It works
+like the felles wiki above, with two differences: its `<Question>` cards take
+no answers (`WIKI_ANSWER_WIKIS` names only `melosys-felles`), and it opens in
+muninn's default lens rather than the overview (`WIKI_DEFAULT_LENS` sets the
+overview only for `melosys-felles`). It has its own private bucket
+`fagwiki_bucket` (`nais/vars.json`), mirrored into `/tmp/wikis/melosys-fagwiki` as a second
+entry in `WIKI_BUCKET_MIRRORS`, `WIKI_EXTRA` and `WIKI_READONLY_ROOTS`, and
+pinned by the same `felles_wiki_project_number`, because both buckets are in
+`gcp_project`. The same rule holds: this repo holds the bucket's name and
+nothing else. The bot does not search it yet.
+
+Real pages are published through huginn-nav's `scripts/wiki/publiser-fagwiki.sh`,
+which calls `scripts/publiser-felles-wiki.ts --bucket melosys-fagwiki`, so
+every page passes the checks under "Publishing" above. Run it with its dry run
+first. Only the write proof in step 5 below calls the script directly.
+
+### Operator steps for the fag wiki, in order
+
+1. **The name was free** on 2026-12-06 (an anonymous
+   `GET https://storage.googleapis.com/melosys-fagwiki` answered 404). Check
+   again right before the first deploy; if it is taken, pick another name in
+   `vars.json` before nais tries to create it.
+2. **Deploy.** The deploy creates the bucket. Note the pod's memory use before
+   and after: the pod now holds two mirrored wikis.
+3. **Check that the bucket is ours:**
+
+   ```bash
+   kubectl get storagebucket melosys-fagwiki -n teammelosys   # READY True, UpToDate
+   gcloud storage buckets describe gs://melosys-fagwiki --raw --format='value(projectNumber)'
+   ```
+
+   The number must equal `felles_wiki_project_number`.
+4. **Give the curator write access on this bucket only**, unless the curator
+   is a project owner or editor. An owner or editor runs it (step 3 of the
+   felles-wiki steps says why):
+
+   ```bash
+   gcloud storage buckets add-iam-policy-binding gs://melosys-fagwiki \
+     --member=user:<curator e-mail> --role=roles/storage.objectUser
+   ```
+
+5. **Prove the write with a harmless page, then remove it:**
+
+   ```bash
+   mkdir -p /tmp/fagwiki-test && printf '# Test\n' > /tmp/fagwiki-test/test-side.md
+   bun scripts/publiser-felles-wiki.ts --bucket melosys-fagwiki /tmp/fagwiki-test test-side.md
+   bun scripts/publiser-felles-wiki.ts --bucket melosys-fagwiki --fjern --ja test-side.md
+   ```
+
+   The addresses the script prints always name `melosys-felles`, also under
+   `--bucket`. Before the `--fjern` line, check the page at
+   `https://melosys-muninn.ansatt.nav.no/wiki?wiki=melosys-fagwiki&relPath=test-side.md`
+   instead (the host is `ingress` in `nais/vars.json`).
+
+6. **Verify the mirror** with the same command as step 4 of the felles-wiki
+   steps:
+
+   ```bash
+   kubectl logs -n teammelosys deploy/melosys-muninn | grep -iE "bucket[ _]mirror"
+   ```
+
+   Expect `Wiki bucket mirrors started: 2, …` and
+   `Wiki bucket mirror gs://melosys-fagwiki/… → /tmp/wikis/melosys-fagwiki ready (…)`.
 
 ---
 

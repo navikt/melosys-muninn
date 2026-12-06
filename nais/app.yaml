@@ -148,6 +148,13 @@ spec:
         # No lifecycleCondition and no retentionPeriodDays, deliberately: a
         # lifecycle rule here is a DELETE rule, and the pages stay until the
         # curator removes them.
+      # The fag wiki: a second read-only wiki, set up exactly like the felles
+      # wiki above (same naiserator behaviour, same reasons for each field).
+      # Its curator binding is its own operator step; see docs/PREREQUISITES.md,
+      # "Fag-wiki".
+      - name: {{ fagwiki_bucket }}
+        cascadingDelete: false
+        publicAccessPrevention: true
     permissions:
       # Vertex AI. The pod authenticates to it with its own workload-identity
       # service account — there is no model API key anywhere in this manifest,
@@ -177,7 +184,7 @@ spec:
         # from (metadata.google.internal). It is node-local and outside
         # accessPolicy. See docs/PREREQUISITES.md §8.
         - host: {{ vertex_host }}
-        # The GCS JSON API the felles-wiki mirror polls. Measured from the pod
+        # The GCS JSON API both wiki mirrors poll. Measured from the pod
         # on 2026-09-29, BEFORE this entry existed: a list call to
         # storage.googleapis.com got a 403 from Google itself (the SA lacks
         # project-level list), so the host was already reachable. The reason
@@ -331,15 +338,19 @@ spec:
     # what makes the root browsable under the name `melosys-felles`.
     # Credentials: the app's workload-identity SA via the metadata server, the
     # same route Vertex uses — no key.
+    #
+    # The fag wiki (melosys-fagwiki) is a second comma-separated entry in each
+    # of the three, under the same rules.
     - name: WIKI_BUCKET_MIRRORS
-      value: "gs://{{ felles_wiki_bucket }}=/tmp/wikis/melosys-felles"
+      value: "gs://{{ felles_wiki_bucket }}=/tmp/wikis/melosys-felles,gs://{{ fagwiki_bucket }}=/tmp/wikis/melosys-fagwiki"
     - name: WIKI_EXTRA
-      value: "melosys-felles=/tmp/wikis/melosys-felles"
+      value: "melosys-felles=/tmp/wikis/melosys-felles,melosys-fagwiki=/tmp/wikis/melosys-fagwiki"
     - name: WIKI_READONLY_ROOTS
-      value: "/tmp/wikis/melosys-felles"
-    # The project NUMBER that must own the bucket. The mirror reads the
-    # bucket's owning project before it mirrors anything, and refuses a bucket
-    # owned by another project. The bucket name is public in this repo and
+      value: "/tmp/wikis/melosys-felles,/tmp/wikis/melosys-fagwiki"
+    # The project NUMBER that must own each mirrored bucket; both live in
+    # gcp_project. The mirror reads a bucket's owning project before it
+    # mirrors anything, and refuses one owned by another project. The bucket
+    # names are public in this repo and
     # bucket names are global, so without this check anyone who created the
     # name first (or after an accidental delete) would decide what the pod
     # shows. Not secret: it is the number of gcp_project.
