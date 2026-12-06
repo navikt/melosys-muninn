@@ -4,7 +4,8 @@
  *
  * muninn starter serveren én gang og starter den aldri på nytt, så hvert kall
  * sjekker alt på nytt og kaster aldri:
- *   1. roten må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS,
+ *   1. roten må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS, og på Linux
+ *      må den være sin egen realpath (ingen symlenke i stien, se rotGjennomSymlenke),
  *   2. stien holdes innenfor roten (leksikalsk og etter realpath) og må være en .md-side,
  *      og filen som åpnes, må ligge innenfor roten (se lesFil),
  *   3. wikien må være lastet: index.md finnes, lenker til minst én side, og
@@ -33,6 +34,8 @@ const MAKS_FILSTØRRELSE = 4 * 1024 * 1024;
 
 export const AVVIST_STI = "Avvist: stien ligger utenfor fagwikien. Oppgi en sti relativt til wikiens rot, slik fagwiki_sok viser den.";
 export const AVVIST_ROT = "Fagwikien er ikke tilgjengelig: roten er ikke godkjent for lesing (den må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS).";
+export const AVVIST_SYMLENKEROT =
+  "Fagwikien er ikke tilgjengelig: roten nås gjennom en symlenke. Oppgi den ekte stien i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS.";
 export const AVVIST_LENKEBASE =
   "Fagwikien er ikke tilgjengelig: WIKI_READER_BASE_URL er ikke en gyldig adresse (http:// eller https://, uten ? og #).";
 export const IKKE_SIDE = "Ikke en wikiside: fagwiki_les leser bare .md-sider, slik fagwiki_sok viser dem.";
@@ -79,9 +82,11 @@ export const VERKTØY = [
   },
 ] as const;
 
-/** Lenke til siden i muninns leser. Med `base` er lenken absolutt; chatten viser bare http(s)-lenker som lenker. */
+/** Lenke til siden i muninns leser. Med `base` er lenken absolutt; chatten viser bare http(s)-lenker som lenker.
+ *  `( ) ! ' *` kodes også: chatten avslutter en markdown-lenke ved første `)`. */
 export function sideLenke(relPath: string, base: string | null = null): string {
-  return `${base ?? ""}/wiki?wiki=${WIKI_NAVN}&relPath=${encodeURIComponent(relPath)}`;
+  const kodet = encodeURIComponent(relPath).replace(/[()!'*]/g, (t) => `%${t.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${base ?? ""}/wiki?wiki=${WIKI_NAVN}&relPath=${kodet}`;
 }
 
 /** Leserens adresse fra WIKI_READER_BASE_URL, uten skråstrek til slutt. Ikke satt gir `null`
@@ -116,9 +121,25 @@ export function rotGodkjent(rot: string | undefined, env: Record<string, string 
   return liste(env.WIKI_MODEL_ROOTS).includes(r) && liste(env.WIKI_READONLY_ROOTS).includes(r);
 }
 
+const LINUX = process.platform === "linux";
+
+/** På Linux godtas bare en rot uten symlenke i stien. Da er den konfigurerte stien selv
+ *  ankeret håndtaket sjekkes mot, og en forelder som byttes mot en symlenke, flytter det ikke.
+ *  macOS har symlenker i tmp-stiene (/tmp, /var), så der er ankeret realpath av roten. */
+export function rotGjennomSymlenke(rot: string): boolean {
+  if (!LINUX) return false;
+  const r = path.resolve(rot);
+  try {
+    return realpathSync(r) !== r;
+  } catch {
+    return false;
+  }
+}
+
 function ekteRot(rot: string): string | null {
   try {
     const ekte = realpathSync(rot);
+    if (LINUX && ekte !== rot) return null;
     return statSync(ekte).isDirectory() ? ekte : null;
   } catch {
     return null;
@@ -283,7 +304,7 @@ function heltall(verdi: unknown, standard: number, min: number, maks: number): n
 
 type Lest = { ok: true; tekst: string } | { ok: false; grunn: "mangler" | "for-stor" | "utenfor" | "byttet" };
 
-/** Leser `rel` under den realpath-sjekkede roten `ekteR`. Filen åpnes først med
+/** Leser `rel` under den realpath-sjekkede roten `ekteR` (på Linux den konfigurerte stien selv). Filen åpnes først med
  *  O_NOFOLLOW (ingen symlenke i siste ledd) og O_NONBLOCK (en FIFO henger ikke),
  *  og det som leses, er filen bak håndtaket.
  *  På Linux avgjøres det om filen ligger innenfor roten, av stien kjernen oppgir
@@ -304,13 +325,15 @@ const SLETTET = " (deleted)";
 
 /** Hvor den åpnede filen ligger, sett fra håndtaket på Linux og fra stien ellers. */
 function plassering(ekteR: string, sti: string, fd: number, st: { dev: number; ino: number }): "innenfor" | "utenfor" | "byttet" {
-  if (process.platform === "linux") {
+  if (LINUX) {
     let ekte: string;
     try {
       ekte = readlinkSync(`/proc/self/fd/${fd}`);
     } catch {
       return "utenfor";
     }
+    // En relativ sti ville path.relative løse mot arbeidsmappen.
+    if (!path.isAbsolute(ekte)) return "utenfor";
     if (ekte.endsWith(SLETTET)) return "byttet";
     return innenfor(ekteR, ekte) ? "innenfor" : "utenfor";
   }
@@ -405,6 +428,7 @@ export function kallVerktøy(
 
 export function søk(rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>): Verktøysvar {
   if (!rot || !rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
+  if (rotGjennomSymlenke(rot)) return { tekst: AVVIST_SYMLENKEROT, feil: true };
   const lenker = lenkebase(env);
   if (lenker === "ugyldig") return { tekst: AVVIST_LENKEBASE, feil: true };
   const tekst = typeof args.tekst === "string" ? args.tekst.normalize("NFC") : "";
@@ -461,6 +485,7 @@ const søkHale = (flere: string) => `\n\n…og ${flere} treff til. Søk mer pres
 
 export function les(rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>): Verktøysvar {
   if (!rot || !rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
+  if (rotGjennomSymlenke(rot)) return { tekst: AVVIST_SYMLENKEROT, feil: true };
   const lenker = lenkebase(env);
   if (lenker === "ugyldig") return { tekst: AVVIST_LENKEBASE, feil: true };
   const sti = avgrens(rot, args.relPath);

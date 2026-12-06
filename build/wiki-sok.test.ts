@@ -221,6 +221,15 @@ test("lenken til leseren koder en sti med æøå og mellomrom", () => {
   );
 });
 
+test("lenken koder parenteser, så chatten ikke avslutter lenken ved første )", () => {
+  const relPath = "rare/side (utkast) !'*.md";
+  for (const base of [null, "https://example.invalid"]) {
+    const lenke = sideLenke(relPath, base);
+    expect(lenke).toEndWith("relPath=rare%2Fside%20%28utkast%29%20%21%27%2A.md");
+    expect(new URL(lenke, "https://example.invalid").searchParams.get("relPath")).toBe(relPath);
+  }
+});
+
 describe("absolutte lenker fra WIKI_READER_BASE_URL", () => {
   const side = sideNavn(10);
   const kodet = "relPath=enheter%2F%C3%98velse%20p%C3%A5%20s%C3%A6rregler%2010.md";
