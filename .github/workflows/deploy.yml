@@ -205,9 +205,10 @@ jobs:
             echo "::error::vars.json still has placeholders: $UNFILLED — see docs/PREREQUISITES.md"; exit 1
           fi
 
-      # The felles-wiki values reach the manifest in three places: the bucket
-      # name as a gcp.buckets name and inside WIKI_BUCKET_MIRRORS, the project
-      # number as WIKI_BUCKET_MIRROR_PROJECT_NUMBER. Checked the same
+      # The wiki bucket values reach the manifest in three places: each bucket
+      # name (felles_wiki_bucket, fagwiki_bucket) as a gcp.buckets name and
+      # inside WIKI_BUCKET_MIRRORS, the project number as
+      # WIKI_BUCKET_MIRROR_PROJECT_NUMBER. Checked the same
       # way as the Vertex values below — in jq, the values never cross into
       # the shell, `-s` + `length == 1` against concatenated documents, `\A`/
       # `\z` because Oniguruma's `$` matches before a trailing newline. The
@@ -218,7 +219,9 @@ jobs:
       # WIKI_BUCKET_MIRROR_PROJECT_NUMBER (`^[1-9]\d{0,19}$`, muninn #616):
       # a value it refuses ("0", a leading zero) only makes the mirror warn and
       # pin nothing, so it is refused here instead.
-      - name: The felles-wiki values have a usable shape
+      # The two bucket names must differ: the same name twice would mirror one
+      # bucket into both wikis.
+      - name: The wiki bucket values have a usable shape
         run: |
           jq -e -s 'length == 1 and (.[0] | type == "object")' deploy/nais/vars.json > /dev/null || {
             echo "::error::vars.json is not exactly one JSON object (empty, unreadable, malformed, or two documents concatenated)"; exit 1
@@ -228,6 +231,12 @@ jobs:
                   and (.felles_wiki_bucket | test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z"))
                then empty
                else "felles_wiki_bucket (expected lowercase letters, digits and inner hyphens, 3-63 characters)" end),
+              (if (.fagwiki_bucket | type) == "string"
+                  and (.fagwiki_bucket | test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z"))
+               then empty
+               else "fagwiki_bucket (expected lowercase letters, digits and inner hyphens, 3-63 characters)" end),
+              (if .fagwiki_bucket == .felles_wiki_bucket
+               then "fagwiki_bucket (must differ from felles_wiki_bucket)" else empty end),
               (if (.felles_wiki_project_number | type) == "string"
                   and (.felles_wiki_project_number | test("\\A[1-9][0-9]{0,19}\\z"))
                then empty
