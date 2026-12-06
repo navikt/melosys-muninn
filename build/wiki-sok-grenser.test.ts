@@ -136,6 +136,25 @@ describe("speilet skriver en ny versjon av siden mens den leses", () => {
   });
 });
 
+describe("en FIFO i wikimappen", () => {
+  // En åpning uten O_NONBLOCK blokkerer til noen skriver til FIFO-en, og den
+  // låser hele serveren. Kjøres i en egen prosess, så en henging kan drepes.
+  test("fagwiki_les på en FIFO svarer «Fant ingen side» straks og henger ikke", () => {
+    const rot = path.join(tmp, "fifo");
+    lagFixtur(rot, 10);
+    expect(Bun.spawnSync(["mkfifo", path.join(rot, "begreper", "x.md")]).exitCode).toBe(0);
+    const skript = `import { les } from ${JSON.stringify(path.join(import.meta.dir, "wiki-sok-kjerne.ts"))};
+const rot = process.env.FIFO_ROT;
+console.log(JSON.stringify(les(rot, { WIKI_MODEL_ROOTS: rot, WIKI_READONLY_ROOTS: rot }, { relPath: "begreper/x.md" })));`;
+    const r = Bun.spawnSync([process.execPath, "-e", skript], { env: { ...process.env, FIFO_ROT: rot }, timeout: 5000 });
+    expect(r.signalCode ?? null).toBeNull();
+    expect(r.exitCode).toBe(0);
+    const svar = JSON.parse(r.stdout.toString());
+    expect(svar.tekst).toStartWith("Fant ingen side «begreper/x.md»");
+    expect(svar.feil).toBe(true);
+  }, 15_000);
+});
+
 describe("index.md uten wikilenker", () => {
   test("en tom index.md lastes, svarer ikke «ingen treff»", () => {
     const rot = path.join(tmp, "tom-indeks");

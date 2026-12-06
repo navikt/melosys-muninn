@@ -84,6 +84,8 @@ test.each([
   ["valueFrom", "    - name: WIKI_MODEL_ROOTS\n      valueFrom:\n        configMapKeyRef: { name: fagwiki, key: roots }"],
   ["etter en # inne i en verdi", '    - { value: "/wikis#1", name: WIKI_MODEL_ROOTS }'],
   ["kommentar etter navnet", "    - name: WIKI_MODEL_ROOTS # fagwiki-søket\n      value: /x"],
+  ["etter « #» i en verdi med doble anførselstegn", '    - { value: "/w #1", name: WIKI_MODEL_ROOTS }'],
+  ["etter « #» i en verdi med enkle anførselstegn", "    - { value: '/w #1', name: WIKI_MODEL_ROOTS }"],
 ])("%s i app.yaml, men ikke i config.ts: feiler", (_, oppføring) => {
   const r = vakt(env(oppføring), UTEN);
   expect(r.kode).toBe(1);
@@ -103,20 +105,34 @@ test("bare nevnt i en kommentar i app.yaml: består uten å sjekke muninn", () =
 });
 
 test("et annet navn som inneholder WIKI_MODEL_ROOTS teller ikke", () => {
-  for (const navn of ["WIKI_MODEL_ROOTS_OLD", "XWIKI_MODEL_ROOTS"]) {
+  for (const navn of ["WIKI_MODEL_ROOTS_OLD", "XWIKI_MODEL_ROOTS", "_WIKI_MODEL_ROOTS"]) {
     const r = vakt(env(`    - { name: ${navn}, value: /x }`), UTEN);
     expect(r.kode).toBe(0);
     expect(r.ut).toContain("nothing to check");
   }
 });
 
-test("en kommentar etter en annen verdi teller ikke", () => {
+// Vakten fjerner bare hele kommentarlinjer: å skille en kommentar etter en
+// verdi fra en « #» inne i en verdi krever en YAML-parser. Et navn i en
+// kommentar etter en verdi gir derfor en falsk alarm, som stopper deployen.
+test("en kommentar etter en annen verdi som nevner navnet, teller og feiler uten config.ts", () => {
   const r = vakt(env("    - name: LOG_LEVEL # ikke WIKI_MODEL_ROOTS ennå\n      value: info"), UTEN);
+  expect(r.kode).toBe(1);
+  expect(r.ut).toContain("does not name it");
+});
+
+test("en kommentarlinje i kolonne 0 teller ikke", () => {
+  const r = vakt(`# WIKI_MODEL_ROOTS kommer senere\n${env("    - name: LOG_LEVEL\n      value: info")}`, UTEN);
   expect(r.kode).toBe(0);
   expect(r.ut).toContain("nothing to check");
 });
 
+// Meldingen sjekkes også: sed og grep gir ulike feilkoder på BSD og GNU.
 test("en app.yaml eller config.ts som ikke kan leses, feiler", () => {
-  expect(vakt(null, MED).kode).toBe(1);
-  expect(vakt(appMed("    - name: WIKI_MODEL_ROOTS"), null).kode).toBe(1);
+  const utenApp = vakt(null, MED);
+  expect(utenApp.kode).toBe(1);
+  expect(utenApp.ut).toContain("could not read deploy/nais/app.yaml");
+  const utenConfig = vakt(appMed("    - name: WIKI_MODEL_ROOTS"), null);
+  expect(utenConfig.kode).toBe(1);
+  expect(utenConfig.ut).toContain("could not read muninn/src/config.ts");
 });

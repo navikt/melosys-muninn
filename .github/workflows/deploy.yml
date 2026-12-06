@@ -147,12 +147,16 @@ jobs:
       # that does not know it would deploy a pod whose other wiki guards ignore
       # the setting. Inert until app.yaml names it. Tested by
       # scripts/deploy-wiki-model-roots-vakt.test.ts, which runs this body.
-      # The name as a whole token anywhere outside a YAML comment, not a match
-      # on YAML keys: flow form, `name` after `value` and a block-scalar name
-      # all set the variable, and a line match missed each of them.
+      # The name as a whole token anywhere outside a whole-line YAML comment,
+      # not a match on YAML keys: flow form, `name` after `value` and a
+      # block-scalar name all set the variable, and a line match missed each of
+      # them. Only whole-line comments are dropped: cutting at ` #` also cut
+      # inside a quoted value (`value: "/w #1"`) and skipped the check. A name
+      # in a comment after a value therefore counts — a false alarm that stops
+      # the deploy, which is the safe side.
       - name: WIKI_MODEL_ROOTS in app.yaml needs a muninn ref that reads it
         run: |
-          uncommented=$(sed -E 's/(^|[[:space:]])#.*$//' deploy/nais/app.yaml) || {
+          uncommented=$(sed -E '/^[[:space:]]*#/d' deploy/nais/app.yaml) || {
             echo "::error::could not read deploy/nais/app.yaml"; exit 1
           }
           rc=0

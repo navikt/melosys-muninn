@@ -760,7 +760,7 @@ describe("fiksrunde 1 batch 2: HTML-fila følger diagramfila", () => {
     expect(r.ut).toContain("plans/flyt.html er ikke lastet opp: ingen diagramfil den hører til, ble lastet opp");
   });
 
-  test("5: en HTML-fil oppgitt i NFD, som siden navngir i NFC, vurderes og lastes opp én gang", () => {
+  test("5: en HTML-fil oppgitt i NFD, som siden navngir i NFC, lastes opp én gang med diagrammet", () => {
     skriv("plans/f.mdx", '# Flyt\n<Diagram src="skå.workflow.json" />\n');
     skriv("plans/skå.workflow.json", '{"nodes":[]}\n');
     skriv("plans/skå.html", "<svg></svg>\n");
@@ -769,11 +769,16 @@ describe("fiksrunde 1 batch 2: HTML-fila følger diagramfila", () => {
       expect(r.kode).toBe(0);
       expect(destinasjoner().filter((d) => d!.normalize("NFC").endsWith("skå.html"))).toHaveLength(1);
     } else {
-      // NFD-navnet er en annen fil, som ikke finnes: den avvises, og HTML-fila
-      // diagrammet viser, lastes ikke opp i stedet for den.
+      // NFD-navnet er en annen fil, som ikke finnes: den avvises, men HTML-fila
+      // i NFC som diagrammet viser, lastes likevel opp med diagrammet.
       expect(r.kode).toBe(1);
-      expect(destinasjoner().filter((d) => d!.normalize("NFC").endsWith("skå.html"))).toEqual([]);
-      expect(r.ut.normalize("NFC")).toMatch(/AVVIST  plans\/sk\u00e5\.html\n {4}avslag: .*finnes ikke/);
+      expect(destinasjoner()).toEqual([
+        "gs://felles-test/plans/f.mdx",
+        "gs://felles-test/plans/sk\u00e5.workflow.json",
+        "gs://felles-test/plans/sk\u00e5.html",
+      ]);
+      expect(r.ut).toMatch(/AVVIST  plans\/ska\u030a\.html\n {4}avslag: filen finnes ikke/);
+      expect(r.ut).toMatch(/^OK +plans\/sk\u00e5\.html$/m);
     }
   });
 });

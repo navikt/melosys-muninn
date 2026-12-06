@@ -265,8 +265,12 @@ type Lest = { ok: true; tekst: string } | { ok: false; grunn: "mangler" | "for-s
 /** Leser `rel` under den realpath-sjekkede roten `ekteR`. Filen åpnes først og
  *  sjekkes etterpå gjennom håndtaket, så speilet ikke kan bytte den mellom sjekk
  *  og lesing: O_NOFOLLOW avviser en symlenke i siste ledd, og realpath av stien
- *  må ligge innenfor roten og være samme fil (enhet og inode) som den åpnede, så
- *  en mappe byttet mot en symlenke ut avvises. O_NONBLOCK hindrer at en FIFO henger.
+ *  må ligge innenfor roten og være samme fil (enhet og inode) som den åpnede. Det
+ *  avviser en mappe som byttes mot en symlenke og blir stående slik, men ikke en som
+ *  byttes fram og tilbake mellom openSync, realpathSync og statSync: da kan en fil
+ *  utenfor roten leses (målt ~3 av 300 i en tett byttesløyfe). En sjekk på selve
+ *  håndtaket (/proc/self/fd) må på plass før boten bruker verktøyet i prod
+ *  (planens steg 2b). O_NONBLOCK hindrer at en FIFO henger.
  *  Ligger realpath innenfor roten, men er en annen fil eller finnes ikke, har speilet
  *  trolig skrevet en ny versjon med rename mellom åpning og sjekk: da prøves hele
  *  lesingen én gang til, og er filen fortsatt en annen, er grunnen «byttet». */
