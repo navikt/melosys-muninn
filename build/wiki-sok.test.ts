@@ -249,20 +249,24 @@ describe("absolutte lenker fra WIKI_READER_BASE_URL", () => {
     expect(lenkebase({})).toEqual({ base: null });
   });
 
+  // Hver avvist verdi står med ordene i AVVIST_LENKEBASE som sier hvorfor den avvises.
   test.each([
-    "",
-    "example.invalid",
-    "/wiki",
-    "ftp://example.invalid",
-    "javascript:alert(1)",
-    "https://example.invalid/?a=1",
-    "https://example.invalid/?",
-    "https://example.invalid/#top",
-    "https://bruker:passord@example.invalid",
-    "https://example.invalid/ mellomrom",
-    "https://",
-  ])("avviser %p", (verdi) => {
+    ["", "tom"],
+    ["example.invalid", "http:// eller https://"],
+    ["/wiki", "http:// eller https://"],
+    ["ftp://example.invalid", "http:// eller https://"],
+    ["javascript:alert(1)", "http:// eller https://"],
+    ["https://example.invalid/?a=1", "?"],
+    ["https://example.invalid/?", "?"],
+    ["https://example.invalid/#top", "#"],
+    ["https://bruker:passord@example.invalid", "brukernavn og passord"],
+    ["https://example.invalid/ mellomrom", "mellomrom"],
+    ["https://melosys-muninn.ansatt.nav.no ", "heller ikke til slutt"],
+    ["https://melosys-muninn.ansatt.nav.no\n", "linjeskift"],
+    ["https://", "vertsnavn"],
+  ])("avviser %p, og feilmeldingen nevner %p", (verdi, ord) => {
     expect(lenkebase({ WIKI_READER_BASE_URL: verdi })).toBe("ugyldig");
+    expect(AVVIST_LENKEBASE).toContain(ord);
   });
 
   test("fagwiki_sok og fagwiki_les gir absolutte lenker som peker tilbake til siden", () => {

@@ -37,7 +37,9 @@ export const AVVIST_ROT = "Fagwikien er ikke tilgjengelig: roten er ikke godkjen
 export const AVVIST_SYMLENKEROT =
   "Fagwikien er ikke tilgjengelig: roten nås gjennom en symlenke. Oppgi den ekte stien i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS.";
 export const AVVIST_LENKEBASE =
-  "Fagwikien er ikke tilgjengelig: WIKI_READER_BASE_URL er ikke en gyldig adresse (http:// eller https://, uten ? og #).";
+  "Fagwikien er ikke tilgjengelig: WIKI_READER_BASE_URL er ikke en gyldig adresse. Den kan ikke være tom, må begynne med " +
+  "http:// eller https:// og ha et vertsnavn, og kan ikke inneholde mellomrom eller linjeskift (heller ikke til slutt), ?, # " +
+  "eller brukernavn og passord.";
 export const IKKE_SIDE = "Ikke en wikiside: fagwiki_les leser bare .md-sider, slik fagwiki_sok viser dem.";
 export const LASTES = "Wikien lastes ennå, så søket kan ikke svare nå. Prøv igjen om et minutt.";
 export const KUTTET_SVAR = `\n\n[Svaret er kuttet ved ${MAKS_SVAR_BYTE} byte.]`;
@@ -90,8 +92,8 @@ export function sideLenke(relPath: string, base: string | null = null): string {
 }
 
 /** Leserens adresse fra WIKI_READER_BASE_URL, uten skråstrek til slutt. Ikke satt gir `null`
- *  (relative lenker); en satt verdi som ikke er en http(s)-adresse uten spørring, fragment
- *  og brukernavn, gir `ugyldig`. */
+ *  (relative lenker); en satt verdi som bryter reglene i AVVIST_LENKEBASE, gir `ugyldig`.
+ *  Mellomrom til slutt avvises i stedet for å fjernes. */
 export function lenkebase(env: Record<string, string | undefined>): { base: string | null } | "ugyldig" {
   const verdi = env.WIKI_READER_BASE_URL;
   if (verdi === undefined) return { base: null };

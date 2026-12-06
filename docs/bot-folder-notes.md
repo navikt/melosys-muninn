@@ -98,13 +98,25 @@ When huginn lands on nais, this file becomes one entry:
 …plus a `knowledgeApiUrl` pointing at a huginn the pod can actually reach, and
 an `accessPolicy.outbound.rules` entry for it.
 
-The fag wiki search server (`build/wiki-sok.ts`, see the README) will be the
-first entry, started over stdio. Its `env` carries `WIKI_MODEL_ROOTS`,
-`WIKI_READONLY_ROOTS` and `WIKI_READER_BASE_URL`, the last set to the same host
-as the `ingress` in `nais/vars.json` (`https://melosys-muninn.ansatt.nav.no`).
-Without it the links the tools return are relative, and muninn's chat shows
-only `http(s)://` links as links. A value that is not an `http(s)://` URL
-makes both tools answer with an error instead of falling back to relative links.
+The file will hold the fag wiki search server (`build/wiki-sok.ts`, see the
+README), started over stdio, plus `research` when huginn lands. Its `env`
+carries `WIKI_MODEL_ROOTS`, `WIKI_READONLY_ROOTS` and `WIKI_READER_BASE_URL`.
+A value that is not an `http(s)://` URL makes both tools answer with an error
+instead of falling back to relative links.
+
+Two tasks for the step that adds the server (step 2b):
+
+- **The deploy workflow writes `WIKI_READER_BASE_URL`; nobody types it.**
+  `nais/vars.json` holds the ingress once, on purpose (`_comment_ingresses`),
+  and `MUNINN_ALLOWED_ORIGINS` is derived from it. A host copied by hand into
+  `.mcp.json` is a second copy that goes stale when the ingress moves. So the
+  workflow sets the value from `ingress` the way it writes `config.json`'s
+  `baseUrl` (`jq` into the file in the build context, a count of files written,
+  and a failure when there are none), and the committed `.mcp.json` leaves it out.
+- **The persona tells the model to write the links as markdown links.**
+  muninn's chat makes a link only of `[text](url)` or `<url>`; a bare URL stays
+  plain text, absolute or not. The tools give a `lenke: <url>` line, so a link
+  in an answer is clickable only when the model writes it as `[title](url)`.
 
 ## 5. `model` is pinned; `baseUrl` is the one the workflow writes
 
