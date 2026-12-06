@@ -241,6 +241,7 @@ describe("absolutte lenker fra WIKI_READER_BASE_URL", () => {
     ["http://127.0.0.1:3197", "http://127.0.0.1:3197"],
     ["https://example.invalid/muninn//", "https://example.invalid/muninn"],
     ["HTTPS://Example.Invalid:443/", "https://example.invalid"],
+    ["https://:@example.invalid", "https://example.invalid"],
   ])("%s gir basen %s", (verdi, base) => {
     expect(lenkebase({ WIKI_READER_BASE_URL: verdi })).toEqual({ base });
   });
@@ -259,7 +260,13 @@ describe("absolutte lenker fra WIKI_READER_BASE_URL", () => {
     ["https://example.invalid/?a=1", "?"],
     ["https://example.invalid/?", "?"],
     ["https://example.invalid/#top", "#"],
-    ["https://bruker:passord@example.invalid", "brukernavn og passord"],
+    ["https:example.invalid", "http:// eller https://"],
+    ["https:\\\\example.invalid", "http:// eller https://"],
+    ["http:///example.invalid", "rett fulgt av et vertsnavn"],
+    ["https://\\example.invalid", "rett fulgt av et vertsnavn"],
+    ["https://bruker:passord@example.invalid", "brukernavn eller passord"],
+    ["https://bruker@example.invalid", "brukernavn eller passord"],
+    ["https://:pw@example.invalid", "brukernavn eller passord"],
     ["https://example.invalid/ mellomrom", "mellomrom"],
     ["https://melosys-muninn.ansatt.nav.no ", "heller ikke til slutt"],
     ["https://melosys-muninn.ansatt.nav.no\n", "linjeskift"],

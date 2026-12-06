@@ -5,7 +5,10 @@
  * muninn starter serveren én gang og starter den aldri på nytt, så hvert kall
  * sjekker alt på nytt og kaster aldri:
  *   1. roten må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS, og på Linux
- *      må den være sin egen realpath (ingen symlenke i stien, se rotGjennomSymlenke),
+ *      må den være sin egen realpath (ingen symlenke i stien, se rotGjennomSymlenke).
+ *      Kan realpath ikke finnes (en symlenke som peker på noe som ikke finnes ennå),
+ *      behandles roten som en rot som ikke finnes ennå: søket svarer at wikien lastes
+ *      til målet finnes, og først da avvises roten,
  *   2. stien holdes innenfor roten (leksikalsk og etter realpath) og må være en .md-side,
  *      og filen som åpnes, må ligge innenfor roten (se lesFil),
  *   3. wikien må være lastet: index.md finnes, lenker til minst én side, og
@@ -37,9 +40,9 @@ export const AVVIST_ROT = "Fagwikien er ikke tilgjengelig: roten er ikke godkjen
 export const AVVIST_SYMLENKEROT =
   "Fagwikien er ikke tilgjengelig: roten nås gjennom en symlenke. Oppgi den ekte stien i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS.";
 export const AVVIST_LENKEBASE =
-  "Fagwikien er ikke tilgjengelig: WIKI_READER_BASE_URL er ikke en gyldig adresse. Den kan ikke være tom, må begynne med " +
-  "http:// eller https:// og ha et vertsnavn, og kan ikke inneholde mellomrom eller linjeskift (heller ikke til slutt), ?, # " +
-  "eller brukernavn og passord.";
+  "Fagwikien er ikke tilgjengelig: WIKI_READER_BASE_URL er ikke en gyldig adresse. Den kan ikke være tom og må begynne med " +
+  "http:// eller https:// rett fulgt av et vertsnavn. Den kan ikke inneholde brukernavn eller passord, ?, #, mellomrom " +
+  "eller linjeskift (heller ikke til slutt).";
 export const IKKE_SIDE = "Ikke en wikiside: fagwiki_les leser bare .md-sider, slik fagwiki_sok viser dem.";
 export const LASTES = "Wikien lastes ennå, så søket kan ikke svare nå. Prøv igjen om et minutt.";
 export const KUTTET_SVAR = `\n\n[Svaret er kuttet ved ${MAKS_SVAR_BYTE} byte.]`;
@@ -84,20 +87,23 @@ export const VERKTØY = [
   },
 ] as const;
 
-/** Lenke til siden i muninns leser. Med `base` er lenken absolutt; chatten viser bare http(s)-lenker som lenker.
- *  `( ) ! ' *` kodes også: chatten avslutter en markdown-lenke ved første `)`. */
+/** Lenke til siden i muninns leser, absolutt med `base`. Chatten lager bare lenke av `[tekst](url)` eller `<url>`,
+ *  og av dem bare når url-en er http(s). `( ) ! ' *` kodes også: chatten avslutter en markdown-lenke ved første `)`. */
 export function sideLenke(relPath: string, base: string | null = null): string {
   const kodet = encodeURIComponent(relPath).replace(/[()!'*]/g, (t) => `%${t.charCodeAt(0).toString(16).toUpperCase()}`);
   return `${base ?? ""}/wiki?wiki=${WIKI_NAVN}&relPath=${kodet}`;
 }
 
 /** Leserens adresse fra WIKI_READER_BASE_URL, uten skråstrek til slutt. Ikke satt gir `null`
- *  (relative lenker); en satt verdi som bryter reglene i AVVIST_LENKEBASE, gir `ugyldig`.
- *  Mellomrom til slutt avvises i stedet for å fjernes. */
+ *  (relative lenker). En satt verdi som bryter en regel i AVVIST_LENKEBASE, gir `ugyldig`, med ett unntak:
+ *  en tom `@` eller `:@` foran vertsnavnet godtas og fjernes. `http`/`https` kan stå med store bokstaver,
+ *  og mellomrom til slutt avvises i stedet for å fjernes. Det som godtas, normaliseres av `new URL`:
+ *  vertsnavnet får små bokstaver, standardporten fjernes, og `\` i stien blir `/`. */
 export function lenkebase(env: Record<string, string | undefined>): { base: string | null } | "ugyldig" {
   const verdi = env.WIKI_READER_BASE_URL;
   if (verdi === undefined) return { base: null };
-  if (/[?#\s]/.test(verdi)) return "ugyldig";
+  // `new URL` godtar også `https:vert`, `http:///vert` og `https:\\vert` og gjør dem til `https://vert`.
+  if (/[?#\s]/.test(verdi) || !/^https?:\/\/[^/\\]/i.test(verdi)) return "ugyldig";
   let url: URL;
   try {
     url = new URL(verdi);
