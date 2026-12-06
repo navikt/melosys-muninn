@@ -84,6 +84,21 @@ function skriv(rel: string, innhold: string): string {
   return abs;
 }
 
+/**
+ * Om filsystemet under tmpdir() regner NFC- og NFD-stavingen av et navn som én
+ * fil (APFS gjør det, ext4 gjør det ikke). Der det ikke gjør det, finnes ikke
+ * en fil som er oppgitt eller vist i NFD når bare NFC-stavingen ligger på disk.
+ */
+const normaliserendeFs = (() => {
+  const d = mkdtempSync(path.join(tmpdir(), "nfc-sonde-"));
+  try {
+    writeFileSync(path.join(d, "\u00e5"), "");
+    return existsSync(path.join(d, "a\u030a"));
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+})();
+
 function kjør(args: string[], env: Record<string, string> = {}, stdin = "") {
   const r = Bun.spawnSync(["bun", SKRIPT, ...args], {
     env: { ...process.env, PATH: `${path.join(tmp, "bin")}:${process.env.PATH}`, FAKE_GCLOUD_DIR: falsk, FELLES_WIKI_BUCKET: "felles-test", ...env },
@@ -407,8 +422,11 @@ describe("--fjern", () => {
   });
 
   test("uten gcloud på PATH: planen skrives, «sletter» gjør det ikke", () => {
+    // En tom mappe, ikke /usr/bin:/bin: ubuntu-latest har /usr/bin/gcloud.
+    const tom = path.join(tmp, "tom-path");
+    mkdirSync(tom);
     const r = Bun.spawnSync([process.execPath, SKRIPT, "--fjern", "--ja", "a.md"], {
-      env: { PATH: "/usr/bin:/bin", HOME: tmp, FELLES_WIKI_BUCKET: "felles-test" },
+      env: { PATH: tom, HOME: tmp, FELLES_WIKI_BUCKET: "felles-test" },
     });
     const ut = r.stdout.toString() + r.stderr.toString();
     expect(r.exitCode).toBe(2);
@@ -742,13 +760,26 @@ describe("fiksrunde 1 batch 2: HTML-fila følger diagramfila", () => {
     expect(r.ut).toContain("plans/flyt.html er ikke lastet opp: ingen diagramfil den hører til, ble lastet opp");
   });
 
-  test("5: en HTML-fil oppgitt i NFD, som siden navngir i NFC, vurderes og lastes opp én gang", () => {
+  test("5: en HTML-fil oppgitt i NFD, som siden navngir i NFC, lastes opp én gang med diagrammet", () => {
     skriv("plans/f.mdx", '# Flyt\n<Diagram src="skå.workflow.json" />\n');
     skriv("plans/skå.workflow.json", '{"nodes":[]}\n');
     skriv("plans/skå.html", "<svg></svg>\n");
     const r = kjør([rot, "plans/f.mdx", "plans/skå.html"]);
-    expect(r.kode).toBe(0);
-    expect(destinasjoner().filter((d) => d!.normalize("NFC").endsWith("skå.html"))).toHaveLength(1);
+    if (normaliserendeFs) {
+      expect(r.kode).toBe(0);
+      expect(destinasjoner().filter((d) => d!.normalize("NFC").endsWith("skå.html"))).toHaveLength(1);
+    } else {
+      // NFD-navnet er en annen fil, som ikke finnes: den avvises, men HTML-fila
+      // i NFC som diagrammet viser, lastes likevel opp med diagrammet.
+      expect(r.kode).toBe(1);
+      expect(destinasjoner()).toEqual([
+        "gs://felles-test/plans/f.mdx",
+        "gs://felles-test/plans/sk\u00e5.workflow.json",
+        "gs://felles-test/plans/sk\u00e5.html",
+      ]);
+      expect(r.ut).toMatch(/AVVIST  plans\/ska\u030a\.html\n {4}avslag: filen finnes ikke/);
+      expect(r.ut).toMatch(/^OK +plans\/sk\u00e5\.html$/m);
+    }
   });
 });
 
@@ -760,9 +791,17 @@ describe("fiksrunde 2 batch 2: HTML-fila delt av flere diagramfiler", () => {
     skriv("plans/skå.html", "<svg></svg>\n");
     const r = kjør([rot, "plans/a.mdx", "plans/b.mdx"]);
     expect(r.kode).toBe(1);
-    expect(destinasjoner().filter((d) => d!.normalize("NFC").endsWith("skå.html"))).toHaveLength(1);
-    // Én vurdering av HTML-fila, godkjent.
-    expect(r.ut.normalize("NFC").match(/^(OK |AVVIST) +plans\/sk\u00e5\.html$/gm)).toEqual(["OK      plans/sk\u00e5.html"]);
+    if (normaliserendeFs) {
+      expect(destinasjoner().filter((d) => d!.normalize("NFC").endsWith("skå.html"))).toHaveLength(1);
+      // Én vurdering av HTML-fila, godkjent.
+      expect(r.ut.normalize("NFC").match(/^(OK |AVVIST) +plans\/sk\u00e5\.html$/gm)).toEqual(["OK      plans/sk\u00e5.html"]);
+    } else {
+      // NFD-stavingen b viser, finnes ikke: b får advarselen, og diagramfila i
+      // NFC vises bare av den avviste a, så HTML-fila avvises med den.
+      expect(destinasjoner().filter((d) => d!.normalize("NFC").endsWith("skå.html"))).toEqual([]);
+      expect(r.ut.normalize("NFC")).toContain("skå.workflow.json: filen finnes ikke");
+      expect(r.ut.normalize("NFC").match(/^(OK |AVVIST) +plans\/sk\u00e5\.html$/gm)).toEqual(["AVVIST  plans/sk\u00e5.html"]);
+    }
   });
 
   test("B2: avvises én av to diagramfiler, lastes HTML-fila opp med den andre", () => {

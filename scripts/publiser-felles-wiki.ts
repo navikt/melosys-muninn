@@ -1429,8 +1429,10 @@ function vurderKjøring(rot: string, oppgitt: string, stier: string[], tillatIde
   }
   // HTML-fila er en side for speilet og skannes som en side. En HTML-fil som
   // også er oppgitt, er allerede vurdert og trenger ingen side for å lastes opp.
+  // Et oppgitt navn som ikke finnes (en annen Unicode-form på Linux), er ikke
+  // fila diagrammet viser, og står ikke i veien for at den lastes opp.
   for (const [nøkkel, { rel, sider }] of htmlVisesAv) {
-    const oppgittHtml = vurderinger.find((v) => v.rel.normalize("NFC") === nøkkel);
+    const oppgittHtml = vurderinger.find((v) => v.rel.normalize("NFC") === nøkkel && !v.avslag.includes("filen finnes ikke"));
     if (oppgittHtml) {
       knytt(oppgittHtml, sider);
       continue;

@@ -39,8 +39,8 @@ COPY bots ./bots/
 COPY nais-entrypoint.ts ./
 # The answer scanner muninn loads through WIKI_ANSWER_SCANNER (nais/app.yaml):
 # build/svar-skanner.ts and the publish script it imports, in the same relative
-# layout as this repo. Its own directory, so it cannot collide with muninn's
-# scripts/.
+# layout as this repo, and the fag wiki search server (build/wiki-sok*.ts). Its
+# own directory, so it cannot collide with muninn's scripts/.
 COPY nais-skanner ./nais-skanner/
 
 # --- runtime: no shell, no package manager, non-root (65532) ---
