@@ -58,4 +58,10 @@ describe.skipIf(!Bun.which("jq"))("deploy.yml: fagwiki_bucket", () => {
   test("samme navn som felles_wiki_bucket avvises", () => {
     expect(vakt(med(GOD_BØTTE))).toBe("fagwiki_bucket (must differ from felles_wiki_bucket)");
   });
+  test("mangler begge bøttenavnene, nevnes bare formfeilene, ikke likheten", () => {
+    const ut = vakt({ felles_wiki_project_number: GODT_NR });
+    expect(ut).toContain("felles_wiki_bucket (expected");
+    expect(ut).toContain("fagwiki_bucket (expected");
+    expect(ut).not.toContain("must differ");
+  });
 });

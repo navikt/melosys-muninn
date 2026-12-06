@@ -738,9 +738,20 @@ first.
    bun scripts/publiser-felles-wiki.ts --bucket melosys-fagwiki --fjern --ja test-side.md
    ```
 
-6. **Verify the mirror** as in step 4 above: expect
-   `Wiki bucket mirrors started: 2, …` and a `ready` line for
-   `/tmp/wikis/melosys-fagwiki`.
+   The addresses the script prints always name `melosys-felles`, also under
+   `--bucket`. Before the `--fjern` line, check the page at
+   `https://melosys-muninn.ansatt.nav.no/wiki?wiki=melosys-fagwiki&relPath=test-side.md`
+   instead (the host is `ingress` in `nais/vars.json`).
+
+6. **Verify the mirror** with the same command as step 4 of the felles-wiki
+   steps:
+
+   ```bash
+   kubectl logs -n teammelosys deploy/melosys-muninn | grep -iE "bucket[ _]mirror"
+   ```
+
+   Expect `Wiki bucket mirrors started: 2, …` and
+   `Wiki bucket mirror gs://melosys-fagwiki/… → /tmp/wikis/melosys-fagwiki ready (…)`.
 
 ---
 

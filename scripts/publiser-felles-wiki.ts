@@ -2,7 +2,8 @@
 /**
  * Publiserer sider fra en lokal wiki-mappe til felles-wiki-bøtta, som
  * melosys-muninn speiler og viser skrivebeskyttet på
- * /wiki?wiki=melosys-felles. Sletter objekter med `--fjern`.
+ * /wiki?wiki=melosys-felles. Sletter objekter med `--fjern`. Leseradressene
+ * skriptet skriver ut nevner alltid melosys-felles, også med `--bucket`.
  *
  *   bun scripts/publiser-felles-wiki.ts [--dry-run] [--tillat-ident] [--bucket <navn>] [--] <wiki-rot> <relPath>...
  *   bun scripts/publiser-felles-wiki.ts --fjern [--ja] [--dry-run] [--bucket <navn>] [--] <relPath>...
