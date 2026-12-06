@@ -692,18 +692,20 @@ the `emptyDir`, and the mirror adopts the files already there.
 
 A second read-only wiki, `melosys-fagwiki`, at
 `https://melosys-muninn.ansatt.nav.no/wiki?wiki=melosys-fagwiki`. It works
-exactly like the felles wiki above: its own private bucket `fagwiki_bucket`
-(`nais/vars.json`), mirrored into `/tmp/wikis/melosys-fagwiki` as a second
+like the felles wiki above, with two differences: its `<Question>` cards take
+no answers (`WIKI_ANSWER_WIKIS` names only `melosys-felles`), and it opens in
+muninn's default lens rather than the overview (`WIKI_DEFAULT_LENS` sets the
+overview only for `melosys-felles`). It has its own private bucket
+`fagwiki_bucket` (`nais/vars.json`), mirrored into `/tmp/wikis/melosys-fagwiki` as a second
 entry in `WIKI_BUCKET_MIRRORS`, `WIKI_EXTRA` and `WIKI_READONLY_ROOTS`, and
 pinned by the same `felles_wiki_project_number`, because both buckets are in
 `gcp_project`. The same rule holds: this repo holds the bucket's name and
-nothing else. The bot does not search it yet; its `<Question>` cards take no
-answers (`WIKI_ANSWER_WIKIS` names only `melosys-felles`).
+nothing else. The bot does not search it yet.
 
-Pages are published only through huginn-nav's `scripts/wiki/publiser-fagwiki.sh`,
+Real pages are published through huginn-nav's `scripts/wiki/publiser-fagwiki.sh`,
 which calls `scripts/publiser-felles-wiki.ts --bucket melosys-fagwiki`, so
 every page passes the checks under "Publishing" above. Run it with its dry run
-first.
+first. Only the write proof in step 5 below calls the script directly.
 
 ### Operator steps for the fag wiki, in order
 
