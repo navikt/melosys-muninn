@@ -86,24 +86,26 @@ describe("speilet skriver en ny versjon av siden mens den leses", () => {
     expect(svar.feil).toBe(false);
     expect(svar.tekst).toMatch(/1: (ny|gammel) versjon/);
   });
-  test("realpath som gir «(deleted)» fordi siden ble byttet under kallet, gir siden, ikke «Fant ingen side»", () => {
+  test("en sti som ender på «(deleted)» fordi siden ble byttet under kallet, gir siden, ikke «Fant ingen side»", () => {
     const rot = path.join(tmp, "realpath-deleted");
     lagFixtur(rot, 10);
-    // Bun på Linux leser realpath fra /proc/self/fd; lander rename midt i kallet, får stien halen « (deleted)».
-    // Bare kallet etter at siden er åpnet; avgrens sitt kall før åpningen er urørt.
+    // Kjernen gir stien halen « (deleted)» når filen bak håndtaket er erstattet. På Linux kommer stien fra
+    // readlinkSync(/proc/self/fd/<fd>), ellers fra realpathSync. Bare kallet etter at siden er åpnet endres.
     let åpnet = false;
     etterÅpning("Side 003.md", () => (åpnet = true));
-    const original = fs.realpathSync as (...a: unknown[]) => string;
     let igjen = 1;
-    const spion = spyOn(fs, "realpathSync").mockImplementation(((...a: unknown[]) => {
-      const ekte = original(...a);
-      if (åpnet && igjen > 0 && ekte.endsWith("Side 003.md")) {
-        igjen--;
-        return `${ekte} (deleted)`;
-      }
-      return ekte;
-    }) as never);
-    spioner.push(spion);
+    for (const navn of ["realpathSync", "readlinkSync"] as const) {
+      const original = fs[navn] as (...a: unknown[]) => string;
+      const spion = spyOn(fs, navn).mockImplementation(((...a: unknown[]) => {
+        const ekte = original(...a);
+        if (åpnet && igjen > 0 && String(ekte).endsWith("Side 003.md")) {
+          igjen--;
+          return `${ekte} (deleted)`;
+        }
+        return ekte;
+      }) as never);
+      spioner.push(spion);
+    }
     const svar = les(rot, env(rot), { relPath: "begreper/Side 003.md" });
     expect(svar.tekst).toContain("1: # Side 003");
     expect(svar.feil).toBe(false);
@@ -133,6 +135,32 @@ describe("speilet skriver en ny versjon av siden mens den leses", () => {
     const svar = les(rot, env(rot), { relPath: "d/x.md" });
     expect(svar.tekst).not.toContain(HEMMELIG);
     expect(svar).toEqual({ tekst: AVVIST_STI, feil: true });
+  });
+});
+
+describe("på Linux avgjør håndtaket om filen ligger innenfor roten", () => {
+  const påLinux = process.platform === "linux";
+  function procSvarer(svar: (ekte: string) => string) {
+    const original = fs.readlinkSync as (...a: unknown[]) => string;
+    const spion = spyOn(fs, "readlinkSync").mockImplementation(((...a: unknown[]) => {
+      const ekte = original(...a);
+      return String(a[0]).startsWith("/proc/self/fd/") && String(ekte).endsWith("Side 003.md") ? svar(String(ekte)) : ekte;
+    }) as never);
+    spioner.push(spion);
+  }
+  test.skipIf(!påLinux)("en fil som /proc/self/fd viser utenfor roten, avvises selv om stien er innenfor", () => {
+    const rot = path.join(tmp, "proc-utenfor");
+    lagFixtur(rot, 10);
+    procSvarer(() => path.join(tmp, "hemmelig.md"));
+    expect(les(rot, env(rot), { relPath: "begreper/Side 003.md" })).toEqual({ tekst: AVVIST_STI, feil: true });
+  });
+  test.skipIf(!påLinux)("kan /proc/self/fd ikke leses, avvises filen", () => {
+    const rot = path.join(tmp, "proc-mangler");
+    lagFixtur(rot, 10);
+    procSvarer(() => {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    });
+    expect(les(rot, env(rot), { relPath: "begreper/Side 003.md" })).toEqual({ tekst: AVVIST_STI, feil: true });
   });
 });
 
@@ -206,7 +234,7 @@ describe("speilet bytter filer mellom sjekk og lesing", () => {
     expect(svar.tekst).toBe(AVVIST_STI);
   });
 
-  test("en mappe som byttes ut før åpningen og tilbake etter: den åpnede filen er en annen, og et nytt forsøk leser den ekte siden", () => {
+  test("en mappe som byttes ut før åpningen og tilbake etter: filen utenfor roten leses aldri", () => {
     const utenfor = path.join(tmp, "utenfor-c");
     mkdirSync(utenfor);
     writeFileSync(path.join(utenfor, "x.md"), `${HEMMELIG}\n`);
@@ -218,8 +246,7 @@ describe("speilet bytter filer mellom sjekk og lesing", () => {
     mellom("readdirSync", () => {
       renameSync(path.join(rot, "c"), ekte);
       symlinkSync(utenfor, path.join(rot, "c"));
-      // Første open etter dette er siden, åpnet gjennom symlenken; så legges den ekte mappen tilbake før etterkontrollen,
-      // som ser en annen fil innenfor roten og prøver én gang til.
+      // Første open etter dette er siden, åpnet gjennom symlenken; så legges den ekte mappen tilbake før etterkontrollen.
       mellom("openSync", () => {
         rmSync(path.join(rot, "c"));
         renameSync(ekte, path.join(rot, "c"));
@@ -227,7 +254,10 @@ describe("speilet bytter filer mellom sjekk og lesing", () => {
     });
     const svar = les(rot, env(rot), { relPath: "c/x.md" });
     expect(svar.tekst).not.toContain(HEMMELIG);
-    expect(svar.tekst).toContain("1: ekte side");
+    // På Linux viser håndtaket at den åpnede filen ligger utenfor roten. Stisjekken ellers ser
+    // en annen fil innenfor roten og prøver én gang til, gjennom den ekte mappen.
+    if (process.platform === "linux") expect(svar).toEqual({ tekst: AVVIST_STI, feil: true });
+    else expect(svar.tekst).toContain("1: ekte side");
   });
 });
 

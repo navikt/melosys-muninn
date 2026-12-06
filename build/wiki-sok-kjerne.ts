@@ -6,11 +6,12 @@
  * sjekker alt på nytt og kaster aldri:
  *   1. roten må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS,
  *   2. stien holdes innenfor roten (leksikalsk og etter realpath) og må være en .md-side,
+ *      og filen som åpnes, må ligge innenfor roten (se lesFil),
  *   3. wikien må være lastet: index.md finnes, lenker til minst én side, og
  *      minst 90 % av sidene den lenker til finnes. Ellers svarer verktøyet at
  *      wikien lastes, aldri «ingen treff».
  */
-import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 export const WIKI_NAVN = "melosys-fagwiki";
@@ -32,6 +33,8 @@ const MAKS_FILSTØRRELSE = 4 * 1024 * 1024;
 
 export const AVVIST_STI = "Avvist: stien ligger utenfor fagwikien. Oppgi en sti relativt til wikiens rot, slik fagwiki_sok viser den.";
 export const AVVIST_ROT = "Fagwikien er ikke tilgjengelig: roten er ikke godkjent for lesing (den må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS).";
+export const AVVIST_LENKEBASE =
+  "Fagwikien er ikke tilgjengelig: WIKI_READER_BASE_URL er ikke en gyldig adresse (http:// eller https://, uten ? og #).";
 export const IKKE_SIDE = "Ikke en wikiside: fagwiki_les leser bare .md-sider, slik fagwiki_sok viser dem.";
 export const LASTES = "Wikien lastes ennå, så søket kan ikke svare nå. Prøv igjen om et minutt.";
 export const KUTTET_SVAR = `\n\n[Svaret er kuttet ved ${MAKS_SVAR_BYTE} byte.]`;
@@ -76,8 +79,26 @@ export const VERKTØY = [
   },
 ] as const;
 
-export function sideLenke(relPath: string): string {
-  return `/wiki?wiki=${WIKI_NAVN}&relPath=${encodeURIComponent(relPath)}`;
+/** Lenke til siden i muninns leser. Med `base` er lenken absolutt; chatten viser bare http(s)-lenker som lenker. */
+export function sideLenke(relPath: string, base: string | null = null): string {
+  return `${base ?? ""}/wiki?wiki=${WIKI_NAVN}&relPath=${encodeURIComponent(relPath)}`;
+}
+
+/** Leserens adresse fra WIKI_READER_BASE_URL, uten skråstrek til slutt. Ikke satt gir `null`
+ *  (relative lenker); en satt verdi som ikke er en http(s)-adresse uten spørring, fragment
+ *  og brukernavn, gir `ugyldig`. */
+export function lenkebase(env: Record<string, string | undefined>): { base: string | null } | "ugyldig" {
+  const verdi = env.WIKI_READER_BASE_URL;
+  if (verdi === undefined) return { base: null };
+  if (/[?#\s]/.test(verdi)) return "ugyldig";
+  let url: URL;
+  try {
+    url = new URL(verdi);
+  } catch {
+    return "ugyldig";
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname || url.username || url.password) return "ugyldig";
+  return { base: `${url.origin}${url.pathname.replace(/\/+$/, "")}` };
 }
 
 function liste(verdi: string | undefined): string[] {
@@ -262,21 +283,47 @@ function heltall(verdi: unknown, standard: number, min: number, maks: number): n
 
 type Lest = { ok: true; tekst: string } | { ok: false; grunn: "mangler" | "for-stor" | "utenfor" | "byttet" };
 
-/** Leser `rel` under den realpath-sjekkede roten `ekteR`. Filen åpnes først og
- *  sjekkes etterpå gjennom håndtaket, så speilet ikke kan bytte den mellom sjekk
- *  og lesing: O_NOFOLLOW avviser en symlenke i siste ledd, og realpath av stien
- *  må ligge innenfor roten og være samme fil (enhet og inode) som den åpnede. Det
- *  avviser en mappe som byttes mot en symlenke og blir stående slik, men ikke en som
- *  byttes fram og tilbake mellom openSync, realpathSync og statSync: da kan en fil
- *  utenfor roten leses (målt ~3 av 300 i en tett byttesløyfe). En sjekk på selve
- *  håndtaket (/proc/self/fd) må på plass før boten bruker verktøyet i prod
- *  (planens steg 2b). O_NONBLOCK hindrer at en FIFO henger.
- *  Ligger realpath innenfor roten, men er en annen fil eller finnes ikke, har speilet
- *  trolig skrevet en ny versjon med rename mellom åpning og sjekk: da prøves hele
- *  lesingen én gang til, og er filen fortsatt en annen, er grunnen «byttet». */
+/** Leser `rel` under den realpath-sjekkede roten `ekteR`. Filen åpnes først med
+ *  O_NOFOLLOW (ingen symlenke i siste ledd) og O_NONBLOCK (en FIFO henger ikke),
+ *  og det som leses, er filen bak håndtaket.
+ *  På Linux avgjøres det om filen ligger innenfor roten, av stien kjernen oppgir
+ *  for håndtaket (/proc/self/fd/<fd>). Kan den ikke leses, avvises filen. Ender
+ *  stien på « (deleted)», har speilet erstattet filen etter åpningen.
+ *  Uten /proc/self/fd (macOS, der testene også kjøres) må realpath av stien ligge
+ *  innenfor roten og være samme fil (enhet og inode) som håndtaket. Den sjekken
+ *  går på stien, ikke håndtaket, så en mappe som byttes fram og tilbake mot en
+ *  symlenke mens den kjører, kan slippe gjennom en fil utenfor roten.
+ *  Er filen byttet, prøves hele lesingen én gang til; er den byttet igjen, er
+ *  grunnen «byttet». */
 function lesFil(ekteR: string, rel: string): Lest {
   const første = lesFilÉnGang(ekteR, rel);
   return !første.ok && første.grunn === "byttet" ? lesFilÉnGang(ekteR, rel) : første;
+}
+
+const SLETTET = " (deleted)";
+
+/** Hvor den åpnede filen ligger, sett fra håndtaket på Linux og fra stien ellers. */
+function plassering(ekteR: string, sti: string, fd: number, st: { dev: number; ino: number }): "innenfor" | "utenfor" | "byttet" {
+  if (process.platform === "linux") {
+    let ekte: string;
+    try {
+      ekte = readlinkSync(`/proc/self/fd/${fd}`);
+    } catch {
+      return "utenfor";
+    }
+    if (ekte.endsWith(SLETTET)) return "byttet";
+    return innenfor(ekteR, ekte) ? "innenfor" : "utenfor";
+  }
+  const ekte = realpathSync(sti);
+  if (!innenfor(ekteR, ekte)) return "utenfor";
+  let ekteSt;
+  try {
+    ekteSt = statSync(ekte);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "byttet";
+    throw e;
+  }
+  return ekteSt.dev === st.dev && ekteSt.ino === st.ino ? "innenfor" : "byttet";
 }
 
 function lesFilÉnGang(ekteR: string, rel: string): Lest {
@@ -290,17 +337,8 @@ function lesFilÉnGang(ekteR: string, rel: string): Lest {
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) return { ok: false, grunn: "mangler" };
-    const ekte = realpathSync(sti);
-    if (!innenfor(ekteR, ekte)) return { ok: false, grunn: "utenfor" };
-    let ekteSt;
-    try {
-      ekteSt = statSync(ekte);
-    } catch (e) {
-      // Bun på Linux leser realpath fra /proc/self/fd; byttes filen under kallet, ender stien på « (deleted)».
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return { ok: false, grunn: "byttet" };
-      throw e;
-    }
-    if (ekteSt.dev !== st.dev || ekteSt.ino !== st.ino) return { ok: false, grunn: "byttet" };
+    const sted = plassering(ekteR, sti, fd, st);
+    if (sted !== "innenfor") return { ok: false, grunn: sted };
     if (st.size > MAKS_FILSTØRRELSE) return { ok: false, grunn: "for-stor" };
     // Høyst st.size byte, så en fil som vokser etter fstat heller ikke leses forbi grensen.
     const buf = Buffer.alloc(st.size);
@@ -367,6 +405,8 @@ export function kallVerktøy(
 
 export function søk(rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>): Verktøysvar {
   if (!rot || !rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
+  const lenker = lenkebase(env);
+  if (lenker === "ugyldig") return { tekst: AVVIST_LENKEBASE, feil: true };
   const tekst = typeof args.tekst === "string" ? args.tekst.normalize("NFC") : "";
   if (tekst.trim() === "") return { tekst: "Oppgi en tekst å søke etter.", feil: true };
   const maks = heltall(args.maks, STANDARD_TREFF, 1, MAKS_TREFF);
@@ -392,7 +432,7 @@ export function søk(rot: string | undefined, env: Record<string, string | undef
       if (!linjer[i]!.normalize("NFC").toLowerCase().includes(nål)) continue;
       totalt++;
       if (fullt || treff.length >= maks) continue;
-      const linje = `${rel}:${i + 1}: ${kutt(linjer[i]!.trim(), MAKS_LINJELENGDE)}\n  lenke: ${sideLenke(rel)}`;
+      const linje = `${rel}:${i + 1}: ${kutt(linjer[i]!.trim(), MAKS_LINJELENGDE)}\n  lenke: ${sideLenke(rel, lenker.base)}`;
       const størrelse = byte(linje) + 1;
       if (brukt + størrelse > MAKS_SVAR_BYTE) fullt = true;
       else {
@@ -421,6 +461,8 @@ const søkHale = (flere: string) => `\n\n…og ${flere} treff til. Søk mer pres
 
 export function les(rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>): Verktøysvar {
   if (!rot || !rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
+  const lenker = lenkebase(env);
+  if (lenker === "ugyldig") return { tekst: AVVIST_LENKEBASE, feil: true };
   const sti = avgrens(rot, args.relPath);
   if (!sti.ok) return sti.svar;
   const status = lastestatus(rot);
@@ -451,7 +493,7 @@ export function les(rot: string | undefined, env: Record<string, string | undefi
   if (fra > linjer.length) return { tekst: `«${ekko(relPath)}» har bare ${linjer.length} linjer.`, feil: true };
   const sisteMulige = Math.min(linjer.length, fra + antall - 1);
   const bredde = String(sisteMulige).length;
-  const hode = (til: number) => `${relPath} (linje ${fra}–${til} av ${linjer.length})\nlenke: ${sideLenke(relPath)}\n\n`;
+  const hode = (til: number) => `${relPath} (linje ${fra}–${til} av ${linjer.length})\nlenke: ${sideLenke(relPath, lenker.base)}\n\n`;
   const hale = (til: number) => (til < linjer.length ? `\n\nSiden fortsetter: les videre med fra=${til + 1}.` : "");
   // Hode og hale med det største linjenummeret er like lange eller lengre enn de som blir brukt.
   const ramme = byte(hode(sisteMulige)) + byte(hale(sisteMulige - 1));

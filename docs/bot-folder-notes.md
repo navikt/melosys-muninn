@@ -98,6 +98,14 @@ When huginn lands on nais, this file becomes one entry:
 …plus a `knowledgeApiUrl` pointing at a huginn the pod can actually reach, and
 an `accessPolicy.outbound.rules` entry for it.
 
+The fag wiki search server (`build/wiki-sok.ts`, see the README) will be the
+first entry, started over stdio. Its `env` carries `WIKI_MODEL_ROOTS`,
+`WIKI_READONLY_ROOTS` and `WIKI_READER_BASE_URL`, the last set to the same host
+as the `ingress` in `nais/vars.json` (`https://melosys-muninn.ansatt.nav.no`).
+Without it the links the tools return are relative, and muninn's chat shows
+only `http(s)://` links as links. A value that is not an `http(s)://` URL
+makes both tools answer with an error instead of falling back to relative links.
+
 ## 5. `model` is pinned; `baseUrl` is the one the workflow writes
 
 `model` is `google/gemini-2.5-flash` — **with the `google/` publisher prefix**,
