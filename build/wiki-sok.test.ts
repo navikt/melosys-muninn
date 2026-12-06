@@ -70,8 +70,8 @@ describe("fagwiki_les holder stien innenfor roten", () => {
     expect(les(mangler, env(mangler), { relPath: "../../../app/nais-entrypoint.ts" }).tekst).toBe(AVVIST_STI);
   });
 
-  test("avviser før rotsjekken", () => {
-    expect(les(ROT, {}, { relPath: "/etc/passwd" }).tekst).toBe(AVVIST_STI);
+  test("rotsjekken kommer først, som i fagwiki_sok", () => {
+    expect(les(ROT, {}, { relPath: "/etc/passwd" }).tekst).toBe(AVVIST_ROT);
   });
 
   test("speilets markør, lås og midlertidige filer er ingen sider", () => {

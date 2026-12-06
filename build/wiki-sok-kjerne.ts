@@ -4,8 +4,8 @@
  *
  * muninn starter serveren én gang og starter den aldri på nytt, så hvert kall
  * sjekker alt på nytt og kaster aldri:
- *   1. stien holdes innenfor roten (leksikalsk og etter realpath),
- *   2. roten må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS,
+ *   1. roten må stå i både WIKI_MODEL_ROOTS og WIKI_READONLY_ROOTS,
+ *   2. stien holdes innenfor roten (leksikalsk og etter realpath) og må være en .md-side,
  *   3. wikien må være lastet: index.md finnes, lenker til minst én side, og
  *      minst 90 % av sidene den lenker til finnes. Ellers svarer verktøyet at
  *      wikien lastes, aldri «ingen treff».
@@ -125,7 +125,7 @@ function ekteNærmeste(p: string): string | null {
 
 type Avgrenset = { ok: true; relPath: string } | { ok: false; svar: Verktøysvar };
 
-/** Holder `relPath` innenfor roten. Kjøres før alt annet, så en avvisning aldri skjules bak «lastes». */
+/** Holder `relPath` innenfor roten. Kjøres før lastesjekken, så en avvisning aldri skjules bak «lastes». */
 export function avgrens(rot: string, relPath: unknown): Avgrenset {
   const avvist = { ok: false as const, svar: { tekst: AVVIST_STI, feil: true } };
   if (typeof relPath !== "string" || relPath.trim() === "" || relPath.includes("\0")) return avvist;
@@ -133,23 +133,22 @@ export function avgrens(rot: string, relPath: unknown): Avgrenset {
   const rotAbs = path.resolve(rot);
   const abs = path.resolve(rotAbs, relPath);
   if (abs === rotAbs || !innenfor(rotAbs, abs)) return avvist;
+  const rel = path.relative(rotAbs, abs).split(path.sep).join("/");
+  const ikkeSide = { ok: false as const, svar: { tekst: IKKE_SIDE, feil: true } };
+  const erSide = !rel.split("/").some((del) => del.startsWith(".")) && /\.md$/i.test(rel);
   // Uten roten kan realpath ikke sjekkes; da lastes wikien, og ingenting leses.
   const ekteR = ekteRot(rotAbs);
-  if (!ekteR) return { ok: false, svar: { tekst: LASTES, feil: false } };
+  if (!ekteR) return erSide ? { ok: false, svar: { tekst: LASTES, feil: false } } : ikkeSide;
   const ekte = ekteNærmeste(abs);
   if (ekte === null || !innenfor(ekteR, ekte)) return avvist;
-  const rel = path.relative(rotAbs, abs).split(path.sep).join("/");
-  if (rel.split("/").some((del) => del.startsWith(".")) || !/\.md$/i.test(rel)) {
-    return { ok: false, svar: { tekst: IKKE_SIDE, feil: true } };
-  }
-  return { ok: true, relPath: rel };
+  return erSide ? { ok: true, relPath: rel } : ikkeSide;
 }
 
 interface Sideliste {
   sider: string[];
   /** Mapper under MAKS_DYBDE som ikke ble gått gjennom. */
   dypeMapper: number;
-  /** Gjennomgangen stoppet ved MAKS_FILER. */
+  /** Gjennomgangen fant flere enn MAKS_FILER sider og tok bare med de første. */
   forMange: boolean;
 }
 
@@ -158,12 +157,13 @@ interface Sideliste {
 export function finnSider(ekteR: string): Sideliste {
   const sider: string[] = [];
   let dypeMapper = 0;
+  let forMange = false;
   const gå = (dir: string, dybde: number) => {
     if (dybde > MAKS_DYBDE) {
       dypeMapper++;
       return;
     }
-    if (sider.length >= MAKS_FILER) return;
+    if (forMange) return;
     let oppføringer;
     try {
       oppføringer = readdirSync(path.join(ekteR, dir), { withFileTypes: true });
@@ -174,12 +174,16 @@ export function finnSider(ekteR: string): Sideliste {
       if (e.name.startsWith(".") || e.isSymbolicLink()) continue;
       const rel = dir ? `${dir}/${e.name}` : e.name;
       if (e.isDirectory()) gå(rel, dybde + 1);
-      else if (e.isFile() && /\.md$/i.test(e.name)) sider.push(rel);
-      if (sider.length >= MAKS_FILER) return;
+      else if (e.isFile() && /\.md$/i.test(e.name)) {
+        // Merknaden settes først når side nummer MAKS_FILER + 1 finnes, så nøyaktig MAKS_FILER sider gir ingen.
+        if (sider.length >= MAKS_FILER) forMange = true;
+        else sider.push(rel);
+      }
+      if (forMange) return;
     }
   };
   gå("", 0);
-  return { sider: sider.sort(), dypeMapper, forMange: sider.length >= MAKS_FILER };
+  return { sider: sider.sort(), dypeMapper, forMange };
 }
 
 /** `[[mål]]`- og `[[mål|tekst]]`-lenker uten linjeskift, samme form som muninns
@@ -256,14 +260,22 @@ function heltall(verdi: unknown, standard: number, min: number, maks: number): n
   return Math.min(maks, Math.max(min, Math.trunc(n)));
 }
 
-type Lest = { ok: true; tekst: string } | { ok: false; grunn: "mangler" | "for-stor" | "utenfor" };
+type Lest = { ok: true; tekst: string } | { ok: false; grunn: "mangler" | "for-stor" | "utenfor" | "byttet" };
 
 /** Leser `rel` under den realpath-sjekkede roten `ekteR`. Filen åpnes først og
  *  sjekkes etterpå gjennom håndtaket, så speilet ikke kan bytte den mellom sjekk
  *  og lesing: O_NOFOLLOW avviser en symlenke i siste ledd, og realpath av stien
  *  må ligge innenfor roten og være samme fil (enhet og inode) som den åpnede, så
- *  en mappe byttet mot en symlenke ut avvises. O_NONBLOCK hindrer at en FIFO henger. */
+ *  en mappe byttet mot en symlenke ut avvises. O_NONBLOCK hindrer at en FIFO henger.
+ *  Ligger realpath innenfor roten, men er en annen fil eller finnes ikke, har speilet
+ *  trolig skrevet en ny versjon med rename mellom åpning og sjekk: da prøves hele
+ *  lesingen én gang til, og er filen fortsatt en annen, er grunnen «byttet». */
 function lesFil(ekteR: string, rel: string): Lest {
+  const første = lesFilÉnGang(ekteR, rel);
+  return !første.ok && første.grunn === "byttet" ? lesFilÉnGang(ekteR, rel) : første;
+}
+
+function lesFilÉnGang(ekteR: string, rel: string): Lest {
   const sti = path.join(ekteR, rel);
   let fd: number;
   try {
@@ -275,8 +287,16 @@ function lesFil(ekteR: string, rel: string): Lest {
     const st = fstatSync(fd);
     if (!st.isFile()) return { ok: false, grunn: "mangler" };
     const ekte = realpathSync(sti);
-    const ekteSt = statSync(ekte);
-    if (!innenfor(ekteR, ekte) || ekteSt.dev !== st.dev || ekteSt.ino !== st.ino) return { ok: false, grunn: "utenfor" };
+    if (!innenfor(ekteR, ekte)) return { ok: false, grunn: "utenfor" };
+    let ekteSt;
+    try {
+      ekteSt = statSync(ekte);
+    } catch (e) {
+      // Bun på Linux leser realpath fra /proc/self/fd; byttes filen under kallet, ender stien på « (deleted)».
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return { ok: false, grunn: "byttet" };
+      throw e;
+    }
+    if (ekteSt.dev !== st.dev || ekteSt.ino !== st.ino) return { ok: false, grunn: "byttet" };
     if (st.size > MAKS_FILSTØRRELSE) return { ok: false, grunn: "for-stor" };
     // Høyst st.size byte, så en fil som vokser etter fstat heller ikke leses forbi grensen.
     const buf = Buffer.alloc(st.size);
@@ -396,10 +416,9 @@ const hode = (totalt: string, tekst: string) => `${totalt} treff for «${ekko(te
 const søkHale = (flere: string) => `\n\n…og ${flere} treff til. Søk mer presist for å se dem.`;
 
 export function les(rot: string | undefined, env: Record<string, string | undefined>, args: Record<string, unknown>): Verktøysvar {
-  if (!rot) return { tekst: AVVIST_ROT, feil: true };
+  if (!rot || !rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
   const sti = avgrens(rot, args.relPath);
   if (!sti.ok) return sti.svar;
-  if (!rotGodkjent(rot, env)) return { tekst: AVVIST_ROT, feil: true };
   const status = lastestatus(rot);
   if (!status.lastet) return status.svar;
   let relPath = sti.relPath;
@@ -417,6 +436,7 @@ export function les(rot: string | undefined, env: Record<string, string | undefi
   }
   if (!innhold.ok) {
     if (innhold.grunn === "utenfor") return { tekst: AVVIST_STI, feil: true };
+    if (innhold.grunn === "byttet") return { tekst: LASTES, feil: false };
     if (innhold.grunn === "for-stor") return { tekst: `«${ekko(relPath)}» er for stor til å leses: fagwiki_les leser bare sider på høyst 4 MB.`, feil: true };
     return { tekst: `Fant ingen side «${ekko(relPath)}» i fagwikien. Bruk fagwiki_sok for å finne riktig sti.`, feil: true };
   }
