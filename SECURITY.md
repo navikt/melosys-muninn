@@ -6,16 +6,49 @@
 
 Use GitHub's private vulnerability reporting on this repository
 (*Security → Report a vulnerability*), or contact **@navikt/teammelosys**
-through the team's internal channel. For NAV-wide coordinated disclosure, follow
-the process at <https://nav.no/sikkerhet> / `security.txt` on nav.no.
+through the team's internal channel. For NAV-wide coordinated disclosure, use
+the contact in NAV's <https://www.nav.no/.well-known/security.txt>.
 
 ## What is in scope
 
-This repository is a **deploy artifact**: a nais `Application` manifest, its
-variables, a bot folder and a GitHub Actions workflow. It contains no
-application source. The application is **muninn**, built from its own public
-repository — named in `MUNINN_REPO` in `.github/workflows/deploy.yml` — at a ref
-this repo pins.
+This repository is the **deploy repository** for two applications, and it also
+holds code that runs in production. It contains:
+
+- three nais `Application` manifests, each with its own variables file:
+  `nais/app.yaml` + `nais/vars.json` (melosys-muninn),
+  `nais/yggdrasil/app.yaml` + `nais/yggdrasil/vars.json` (melosys-yggdrasil),
+  and `nais/step-zero/stub.yaml` + `nais/step-zero/vars-step-zero.json`, a
+  WebSocket echo stub that takes melosys-muninn's name and replaces the running
+  app when `.github/workflows/step-zero.yml` is dispatched;
+- a schema-provisioning `Naisjob` and its `NetworkPolicy`
+  (`nais/provision-job.yaml`, `nais/provision-netpol.yaml`), applied by hand;
+- the bot folder `bots/`, copied into the muninn image;
+- in `build/`, the Dockerfiles, the Trivy exception lists, and **code that runs
+  in production**: the muninn container entrypoint (`build/nais-entrypoint.ts`),
+  the fag wiki search MCP server (`build/wiki-sok.ts`, `build/wiki-sok-env.ts`,
+  `build/wiki-sok-kjerne.ts`) and the answer scanner (`build/svar-skanner.ts`),
+  all copied into the muninn image, and the step-zero echo server
+  (`build/echo/server.ts`), the stub's whole image;
+- in `scripts/`, the wiki publishing script (`scripts/publiser-felles-wiki.ts`,
+  also copied into the muninn image), the deploy helper `scripts/deploy.sh`,
+  and tests;
+- four GitHub Actions workflows: `deploy.yml`, `deploy-yggdrasil.yml`,
+  `step-zero.yml` and `fnr-guard.yml`.
+
+muninn and yggdrasil themselves are built from their own public repositories.
+No ref is pinned in this repo: each deploy run is dispatched by hand with the
+ref to build (a tag or a full commit SHA), which the workflow resolves to a
+commit SHA before it builds:
+
+- **muninn** (`melosys-muninn`), from the repository named in `MUNINN_REPO` in
+  `.github/workflows/deploy.yml` (`RuneLind/muninn`), at the `muninn_ref`
+  input, with this repo's `bots/` and the `build/` and `scripts/` files above
+  copied into the build context;
+- **yggdrasil** (`melosys-yggdrasil`), from the repository named in
+  `YGGDRASIL_REPO` in `.github/workflows/deploy-yggdrasil.yml`
+  (`RuneLind/yggdrasil`), at the `yggdrasil_ref` input, with nothing copied in.
+
+The step-zero echo image is built from `build/echo/` in this repo.
 
 So a report about this repository is usually one of:
 
@@ -23,30 +56,43 @@ So a report about this repository is usually one of:
 - a manifest or workflow setting that weakens the deployment — the sidecar
   configuration, the group gate, the egress allowlist, the origin list, or the
   workflow's triggers and permissions,
-- a supply-chain concern in the pipeline: the pinned muninn ref, the actions it
-  uses, or what lands in the image.
+- a supply-chain concern in the pipeline: how a dispatched muninn or yggdrasil
+  ref is checked and resolved, the actions it uses, or what lands in the images,
+- a vulnerability in the code this repo holds: the entrypoint, the wiki search
+  server, the answer scanner, the publishing script or the echo server above.
 
-Application vulnerabilities belong in the muninn repository.
+A vulnerability in muninn's or yggdrasil's own code belongs in that
+application's repository: `RuneLind/muninn` for melosys-muninn,
+`RuneLind/yggdrasil` for melosys-yggdrasil. A vulnerability in a file this repo
+copies into an image belongs here, even when it runs inside muninn.
 
 ## What is deliberately *not* a secret here
 
-Everything in `nais/vars.json` is infrastructure naming — namespace, team,
-ingress hostnames, the Entra tenant, a group object id, a GCP project id and a
-region. Those are public across `navikt` by the hundred; access is granted by
-Entra group membership and GCP IAM, not by the obscurity of an identifier.
+Everything in `nais/vars.json`, `nais/yggdrasil/vars.json` and
+`nais/step-zero/vars-step-zero.json` is infrastructure naming — app names,
+namespace, team, an ingress hostname, the Entra tenant, a group object id, a
+GCP project id and its project number, a region, Cloud SQL database names and
+tiers, GCS bucket names, and the name (not the content) of the admin secret.
+Those are public across `navikt` by the hundred; access is granted by Entra
+group membership and GCP IAM, not by the obscurity of an identifier.
 
-There is **no model credential anywhere in this repo**. The pod authenticates to
-Vertex AI with its own workload-identity service account.
+There is **no model credential anywhere in this repo**. The muninn pod
+authenticates to Vertex AI with its own workload-identity service account;
+yggdrasil calls no model (its embedding model is in the image).
 
-The one thing that must never be committed here is the **admin `oid` list**: an
-`oid` is a stable personal identifier for a named human in the directory. It
-lives in a Kubernetes secret (`docs/PREREQUISITES.md` §10) and is mounted with
-`envFrom`. A pull request that reintroduces it as a variable is a security bug,
-not a convenience.
+Two lists must never be committed here, because each names people: the
+**admin `oid` list** (`MUNINN_ADMIN_IDENTS`; an `oid` is a stable personal
+identifier for a named human in the directory) and the **answer-group roster**
+(`WIKI_ANSWER_GROUPS`, NAV idents). Both live as keys in one Kubernetes secret
+(`docs/PREREQUISITES.md` §10) that `nais/app.yaml` mounts with `envFrom`. A pull
+request that reintroduces either as a variable is a security bug, not a
+convenience.
 
 ## Scope of the deployment itself
 
-This is a **prod-gcp** deployment (it ran in dev-gcp until 2026-10).
-Colleague chat content is personopplysninger and lands in two Cloud SQL stores
-(`messages`, `activity_log`) keyed to a NAVident. Retention is still an open
-question; moving to prod-gcp did not answer it. See `docs/PREREQUISITES.md`.
+Both applications deploy to **prod-gcp** (muninn ran in dev-gcp until 2026-10).
+Colleague chat content is personopplysninger and lands in two tables in
+muninn's Cloud SQL database (`messages`, `activity_log`) keyed to a NAVident.
+yggdrasil's own Cloud SQL instance holds only its index of public
+repositories. Retention of the chat content is still an open question; moving
+to prod-gcp did not answer it. See `docs/PREREQUISITES.md`.

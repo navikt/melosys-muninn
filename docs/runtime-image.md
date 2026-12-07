@@ -53,8 +53,14 @@ digest equals the upstream one. To move to a new DHI release:
    docker buildx imagetools create -t "$G:<bun>-debian13-dev" dhi.io/bun:1-dev@<build digest>
    ```
 
-4. Update both `FROM` lines in `build/Dockerfile.nais` and open a pull request.
-   The deploy's scan decides whether the new base ships.
+4. Update both `FROM` lines in the Dockerfile of the image you are moving and
+   open a pull request. The deploy's scan decides whether the new base ships.
+   `build/Dockerfile.nais` (muninn) and `build/Dockerfile.yggdrasil`
+   (melosys-yggdrasil) pin the same mirror by their own digests, so a move
+   targets one file and one exception list (`build/trivy-unntak.json` or
+   `build/trivy-unntak-yggdrasil.json`); the other keeps its pins until it is
+   moved on purpose. The yggdrasil image is described in
+   [yggdrasil.md](yggdrasil.md).
 
 The mirror does not update itself. Until a digest updater and a daily rescan
 exist (PR 2b in the mimir plan), a new CVE in a base package surfaces only on
@@ -125,8 +131,9 @@ and a reason. `build/trivy-vurdering.jq` applies the list in the scan step; it
 exempts a High only when both its CVE and its package are listed in an
 unexpired entry. Every other finding blocks as before.
 
-- Add an entry only when no DHI image carries the fix yet and the package is not
-  reachable at runtime. The evidence goes in the PR that adds it.
+- Add an entry only when no DHI image carries the fix yet and the package, or
+  the code path the CVE is in, is not reachable at runtime; the reason says
+  which. The evidence goes in the PR that adds it.
 - `until` may be at most 60 days after the day the deploy runs. A longer date, a
   missing field or a file that does not parse stops the deploy.
 - An expired entry exempts nothing, so the next deploy stops again. Renew it

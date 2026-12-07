@@ -1,0 +1,333 @@
+name: deploy-yggdrasil
+
+# Builds an image from PUBLIC yggdrasil at the dispatched ref with
+# build/Dockerfile.yggdrasil (Docker Hardened Images Bun runtime, plus git and
+# ripgrep copied from the build stage), pushes it to the team's GAR, checks and
+# scans the pushed digest, and deploys that digest to prod-gcp as
+# melosys-yggdrasil. The checkout is the build context as it is: nothing is
+# overlaid.
+#
+# The guards follow deploy.yml's, which carries their history
+# (docs/pipeline-guards.md): dispatch only, a tag or a full SHA resolved to a
+# SHA at once, no placeholder in the vars file, every check on the pushed
+# digest, and the same Trivy gate with its own exception list.
+#
+# `workflow_dispatch` ONLY. A pull request from a fork therefore can never run
+# this and never sees a secret. Do not add a `pull_request` trigger.
+
+on:
+  workflow_dispatch:
+    inputs:
+      yggdrasil_ref:
+        description: "A tag, or a FULL 40-character commit SHA, in the public yggdrasil repo (never a branch, never a short SHA)"
+        required: true
+      cluster:
+        description: "nais cluster"
+        required: true
+        default: prod-gcp
+        type: choice
+        options: [prod-gcp]
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  YGGDRASIL_REPO: RuneLind/yggdrasil
+  # Pinned by digest: the scanner decides whether a deploy happens. The same
+  # pin as deploy.yml.
+  TRIVY_IMAGE: aquasec/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    # This workflow has not run yet. Known: deploy.yml's 43 runs (2026-09-12 to
+    # 2026-12-07) took at most 18 min 43 s (run 37362902145, a failure), its
+    # successful ones 3.6-11.0 min; Trivy's own timeout is
+    # 15 min; nais/deploy waits up to 10 min for the rollout (default TIMEOUT,
+    # DefaultDeployTimeout in pkg/deployclient). 45 is a margin over those;
+    # revisit after the first run.
+    timeout-minutes: 45
+    steps:
+      - name: Check out this repo (manifest + Dockerfile)
+        uses: actions/checkout@v4
+        with:
+          path: deploy
+
+      - name: YGGDRASIL_REPO must be filled in
+        run: |
+          case "$YGGDRASIL_REPO" in
+            REPLACE_ME*|"") echo "::error::YGGDRASIL_REPO is still a placeholder"; exit 1 ;;
+          esac
+
+      # deploy.yml's guard, for the yggdrasil repo: only a tag that really
+      # exists upstream, or a 40-hex commit SHA (either case), passes.
+      - name: The ref must be a tag or a full commit SHA, never a branch
+        env:
+          REF: ${{ inputs.yggdrasil_ref }}
+        run: |
+          KIND=$(printf %s "$REF" | jq -Rsr 'if test("\\A[0-9a-fA-F]{40}\\z") then "sha" else "other" end')
+          if ! refs=$(git ls-remote --refs "https://github.com/$YGGDRASIL_REPO"); then
+            echo "::error::could not query $YGGDRASIL_REPO for refs — cannot verify '$REF'"; exit 1
+          fi
+          if printf '%s\n' "$refs" | w="refs/heads/$REF" awk 'BEGIN{w=ENVIRON["w"]} $2==w{f=1} END{exit !f}'; then
+            echo "::error::'$REF' is a BRANCH in $YGGDRASIL_REPO — pass a tag or a full commit SHA"; exit 1
+          fi
+          if [ "$KIND" = "sha" ]; then
+            echo "ref is a commit SHA"; exit 0
+          fi
+          if printf '%s\n' "$refs" | w="refs/tags/$REF" awk 'BEGIN{w=ENVIRON["w"]} $2==w{f=1} END{exit !f}'; then
+            echo "ref is the tag $REF"; exit 0
+          fi
+          echo "::error::'$REF' is neither a tag in $YGGDRASIL_REPO nor a full 40-character commit SHA"; exit 1
+
+      - name: Check out public yggdrasil at the dispatched ref
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.YGGDRASIL_REPO }}
+          ref: ${{ inputs.yggdrasil_ref }}
+          path: yggdrasil
+
+      # Assign, check, then export: `echo "X=$(cmd)" >> file` takes echo's
+      # status, so a failing rev-parse would export an empty SHA.
+      - name: Resolve the yggdrasil ref to a commit SHA
+        env:
+          REF: ${{ inputs.yggdrasil_ref }}
+        run: |
+          SHA=$(git -C yggdrasil rev-parse HEAD) || {
+            echo "::error::could not resolve '$REF' to a commit in the yggdrasil checkout"; exit 1
+          }
+          printf %s "$SHA" | jq -Rsre 'test("\\A[0-9a-fA-F]{40}\\z")' > /dev/null || {
+            echo "::error::git rev-parse returned something that is not an object name: '$SHA'"; exit 1
+          }
+          echo "YGGDRASIL_SHA=$SHA" >> "$GITHUB_ENV"
+
+      # build/Dockerfile.yggdrasil COPYs these and the image's ENTRYPOINT runs
+      # the first. A ref from before the container work has neither.
+      - name: The ref carries the nais entrypoint
+        run: |
+          for f in scripts/nais-entrypoint.ts scripts/migrate.ts db/migrations; do
+            [ -e "yggdrasil/$f" ] || { echo "::error::yggdrasil at $YGGDRASIL_SHA has no $f — deploy a ref that carries the nais entrypoint"; exit 1; }
+          done
+
+      # Over the VALUES of the keys that do not start with `_`, never a grep
+      # over the file: the `_comment` keys may say REPLACE_ME.
+      - name: No placeholder survives in the vars file
+        run: |
+          jq -e -s 'length == 1 and (.[0] | type == "object")' deploy/nais/yggdrasil/vars.json > /dev/null || {
+            echo "::error::nais/yggdrasil/vars.json is not exactly one JSON object"; exit 1
+          }
+          UNFILLED=$(jq -r '
+            to_entries
+            | map(select(.key | startswith("_") | not))
+            | map(select(.value | tostring | test("REPLACE_ME")))
+            | map(.key) | join(", ")
+          ' deploy/nais/yggdrasil/vars.json)
+          if [ -n "$UNFILLED" ]; then
+            echo "::error::nais/yggdrasil/vars.json still has placeholders: $UNFILLED"; exit 1
+          fi
+
+      # `team` names the GAR repository the image is pushed to and the app's
+      # team label, so it is read from vars.json rather than written twice.
+      # Checked in jq; the values never cross into the shell unchecked.
+      - name: The vars have a usable shape
+        run: |
+          BAD=$(jq -r '
+            . as $doc
+            | ["app_name", "namespace", "team", "db_name", "db_tier"]
+            | map(select(
+                ($doc[.] | type) != "string"
+                or $doc[.] == "null"
+                or ($doc[.] | test("\\A[a-z0-9]([a-z0-9-]*[a-z0-9])?\\z") | not)
+              ))
+            | join(", ")
+          ' deploy/nais/yggdrasil/vars.json)
+          if [ -n "$BAD" ]; then
+            echo "::error::not a usable value in nais/yggdrasil/vars.json: $BAD — expected lowercase letters, digits and inner hyphens only"; exit 1
+          fi
+          TEAM=$(jq -r '.team' deploy/nais/yggdrasil/vars.json)
+          echo "TEAM=$TEAM" >> "$GITHUB_ENV"
+
+      # ONE build, and it pushes. Every check below runs against the pushed
+      # digest, and the deploy uses that same reference. `dockerfile` is
+      # relative to the workspace; both base images are digest-pinned inside it.
+      - name: Build and push the image
+        id: docker-push
+        uses: nais/docker-build-push@v0
+        with:
+          team: ${{ env.TEAM }}
+          docker_context: ./yggdrasil
+          dockerfile: deploy/build/Dockerfile.yggdrasil
+          image_suffix: yggdrasil
+          tag: yggdrasil-${{ env.YGGDRASIL_SHA }}
+          salsa: true
+
+      - name: Pull the pushed image by digest
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: |
+          case "$IMG" in
+            *@sha256:*) ;;
+            *) echo "::error::the push produced no digest reference: '$IMG'"; exit 1 ;;
+          esac
+          docker pull "$IMG" || { echo "::error::could not pull $IMG back from GAR"; exit 1; }
+
+      # The runtime has NO SHELL. git and rg are copied in for yggdrasil to
+      # spawn directly; a shell or curl appearing means the runtime stage
+      # stopped being the DHI image, or the copy list grew.
+      - name: The image carries no shell or curl
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: |
+          rc=0
+          FOUND=$(docker run --rm --entrypoint bun "$IMG" -e '
+            const fs = require("fs");
+            const dirs = (process.env.PATH ?? "").split(":");
+            const found = ["sh", "bash", "curl"]
+              .filter((b) => dirs.some((d) => fs.existsSync(`${d}/${b}`)));
+            if (found.length) { console.log(found.join(" ")); process.exit(1); }
+          ') || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            [ -n "$FOUND" ] && { echo "::error::the image carries: $FOUND"; exit 1; }
+            echo "::error::could not run bun in $IMG (exit $rc)"; exit 1
+          fi
+
+      # As the image's own user (65532) and WITHOUT --read-only, so this tests
+      # ownership, not the pod's filesystem flag.
+      - name: The app user cannot write under /app
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: |
+          rc=0
+          OUT=$(docker run --rm --entrypoint bun "$IMG" -e '
+            const fs = require("fs");
+            const writable = [];
+            const walk = (p) => {
+              try { fs.accessSync(p, fs.constants.W_OK); writable.push(p); } catch {}
+              if (fs.lstatSync(p).isDirectory()) for (const e of fs.readdirSync(p)) walk(`${p}/${e}`);
+            };
+            walk("/app");
+            if (writable.length) { console.log(`${writable.length} writable, e.g. ${writable.slice(0, 5).join(" ")}`); process.exit(1); }
+          ') || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            [ -n "$OUT" ] && { echo "::error::the app user can write under /app: $OUT"; exit 1; }
+            echo "::error::could not run bun in $IMG (exit $rc)"; exit 1
+          fi
+
+      # Under the pod's constraints: a read-only root filesystem, /tmp as the
+      # only writable path, and UID 1069 with no passwd entry. rg and the
+      # embedding model run with no network. The clone runs with network and
+      # proves the copied git end to end: git-remote-https and its libraries,
+      # the CA bundle, index-pack, and writing as the runtime user;
+      # `cat-file -t HEAD` then reads the object the clone wrote.
+      - name: rg, the embedding model and git work in the image
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --user 1069:1069 --network none --entrypoint rg "$IMG" --version || {
+            echo "::error::rg does not run in $IMG"; exit 1
+          }
+          docker run --rm --read-only --tmpfs /tmp --user 1069:1069 --network none --entrypoint bun "$IMG" -e '
+            const { generateEmbedding } = await import("/app/src/embeddings.ts");
+            const v = await generateEmbedding("medlemskap i folketrygden");
+            const ok = Array.isArray(v) && v.length === 384 && v.every(Number.isFinite) && v.some((x) => x !== 0);
+            console.log(`length=${v?.length} ok=${ok}`);
+            process.exit(ok ? 0 : 1);
+          ' || { echo "::error::the embedding model did not produce a 384-dimensional vector offline, read-only, as UID 1069"; exit 1; }
+          # A transfer under 1 KB/s for 60 s aborts the clone instead of
+          # holding the runner until the job timeout.
+          docker run --rm --read-only --tmpfs /tmp --user 1069:1069 \
+            -e GIT_HTTP_LOW_SPEED_LIMIT=1000 -e GIT_HTTP_LOW_SPEED_TIME=60 --entrypoint bun "$IMG" -e '
+            const run = (args) => {
+              const p = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "inherit" });
+              const out = p.stdout.toString().trim();
+              console.log(`git ${args.join(" ")} -> exit ${p.exitCode}${out ? `: ${out}` : ""}`);
+              if (p.exitCode !== 0) process.exit(1);
+              return out;
+            };
+            run(["--version"]);
+            run(["clone", "--quiet", "https://github.com/navikt/melosys-eessi.git", "/tmp/melosys-eessi"]);
+            process.exit(run(["-C", "/tmp/melosys-eessi", "cat-file", "-t", "HEAD"]) === "commit" ? 0 : 1);
+          ' || { echo "::error::git could not clone over https and read HEAD in $IMG, read-only, as UID 1069"; exit 1; }
+
+      # The ENTRYPOINT itself, in the pushed artifact: with no reachable
+      # database it must stop before serving, with exit 1 and
+      # scripts/nais-entrypoint.ts's own refusal line.
+      - name: The entrypoint refuses to start without a database
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: |
+          rc=0
+          OUT=$(docker run --rm --network none --read-only --tmpfs /tmp --user 1069:1069 \
+            -e DB_URL=postgresql://yggdrasil:yggdrasil@unreachable.invalid:5432/yggdrasil "$IMG" 2>&1) || rc=$?
+          printf '%s\n' "$OUT"
+          [ "$rc" -eq 1 ] || { echo "::error::expected the entrypoint to exit 1 with no reachable database, got $rc"; exit 1; }
+          printf '%s\n' "$OUT" | grep -qF '[entrypoint] migrate failed (exit 1); not starting the server' || {
+            echo "::error::exit 1, but not from scripts/nais-entrypoint.ts — the image is not running the reviewed entrypoint"; exit 1
+          }
+
+      # deploy.yml's gate with this image's own exception list. Stops on ANY
+      # Critical and on a High with a fixed version, unless an unexpired entry
+      # of build/trivy-unntak-yggdrasil.json names the (CVE, package) pair; a
+      # Critical is never exempt. The list is separate from muninn's because
+      # the reasons differ: this image runs git, whose https path loads the
+      # system OpenSSL. Tested by scripts/deploy-trivy-unntak-vakt.test.ts,
+      # which runs this body.
+      - name: Scan the pushed image; stop on Critical and fixable High
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: |
+          DIR="$RUNNER_TEMP/trivy"
+          mkdir -p "$DIR/cache" || { echo "::error::could not create $DIR"; exit 1; }
+          docker save "$IMG" -o "$DIR/image.tar" || { echo "::error::could not export $IMG for scanning"; exit 1; }
+          docker run --rm -v "$DIR:/work" -v "$DIR/cache:/root/.cache" "$TRIVY_IMAGE" \
+            image --input /work/image.tar --scanners vuln --format json --output /work/report.json --timeout 15m || {
+            echo "::error::trivy failed — no report, so no deploy"; exit 1
+          }
+          docker run --rm -v "$DIR/cache:/root/.cache" "$TRIVY_IMAGE" version --format json > "$DIR/version.json" || {
+            echo "::error::could not read trivy's database metadata"; exit 1
+          }
+          jq -r '"trivy \(.Version), vulnerability DB updated \(.VulnerabilityDB.UpdatedAt)"' "$DIR/version.json"
+
+          jq -e -s 'length == 1 and (.[0].Metadata.OS.Family // "" | length > 0) and (.[0].Results // [] | length > 0)' "$DIR/report.json" > /dev/null || {
+            echo "::error::the trivy report is empty or detected no OS — refusing to treat it as clean"; exit 1
+          }
+          jq -r '.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or .Severity == "HIGH")
+                 | [.Severity, .PkgName, .InstalledVersion, .VulnerabilityID, (.FixedVersion // "" | if . == "" then "no fix" else . end)] | @tsv' \
+            "$DIR/report.json"
+          EVAL=$(jq -c --arg today "$(date -u +%F)" --slurpfile unntak deploy/build/trivy-unntak-yggdrasil.json \
+                 -f deploy/build/trivy-vurdering.jq "$DIR/report.json") || {
+            echo "::error::could not evaluate the trivy report against deploy/build/trivy-unntak-yggdrasil.json — is the list missing or not valid JSON?"; exit 1
+          }
+          PROBLEMS=$(printf '%s' "$EVAL" | jq -r '.problems[]') || { echo "::error::could not read the evaluation"; exit 1; }
+          if [ -n "$PROBLEMS" ]; then
+            printf '%s\n' "$PROBLEMS" | while IFS= read -r p; do echo "::error::deploy/build/trivy-unntak-yggdrasil.json: $p"; done
+            exit 1
+          fi
+          printf '%s' "$EVAL" | jq -r '.accepted[]' || { echo "::error::could not read the evaluation"; exit 1; }
+          BLOCKING=$(printf '%s' "$EVAL" | jq -er '.blocking') || { echo "::error::could not read the evaluation"; exit 1; }
+          if [ "$BLOCKING" -ne 0 ]; then
+            echo "::error::$BLOCKING Critical or fixable High finding(s) in $IMG — not deploying"; exit 1
+          fi
+          echo "no Critical and no fixable High in $IMG"
+
+      - name: Keep the scan report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trivy-yggdrasil-${{ env.YGGDRASIL_SHA }}
+          path: |
+            ${{ runner.temp }}/trivy/report.json
+            ${{ runner.temp }}/trivy/version.json
+          if-no-files-found: ignore
+
+      - name: Deploy to nais
+        uses: nais/deploy/actions/deploy@v2
+        env:
+          CLUSTER: ${{ inputs.cluster }}
+          RESOURCE: deploy/nais/yggdrasil/app.yaml
+          VARS: deploy/nais/yggdrasil/vars.json
+          # The same digest reference every check above pulled and scanned.
+          IMAGE: ${{ steps.docker-push.outputs.image }}
+          VAR: "yggdrasil_ref=${{ env.YGGDRASIL_SHA }}"

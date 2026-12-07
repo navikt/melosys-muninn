@@ -1,0 +1,117 @@
+# The NAV build of public yggdrasil, on Docker Hardened Images (DHI) Bun, Debian 13.
+#
+# yggdrasil has no Dockerfile of its own; this is the only one. The build
+# context is a plain checkout of public yggdrasil at the dispatched ref
+# (.github/workflows/deploy-yggdrasil.yml), with nothing overlaid.
+#
+# Same DHI release as build/Dockerfile.nais, pinned here by its own two
+# digests: a digest move for this image edits THIS file only, and
+# Dockerfile.nais keeps its pins. See docs/runtime-image.md.
+#
+# The runtime has no shell and no package manager, but yggdrasil runs `git`
+# (cloning public repos over https) and `rg` (search_pattern). The build stage
+# installs both with apt and stages each binary plus the shared libraries ldd
+# says it needs and the runtime does not already have, at the directory ldd
+# resolved them in, so no architecture path is written here. The dpkg entry of
+# every package a staged file comes from goes along into
+# /var/lib/dpkg/status.d/, so Trivy sees and scans those packages.
+
+FROM europe-north1-docker.pkg.dev/nais-management-233d/teammelosys/dhi-bun:1.4.2-debian13.7@sha256:be53b056dc651b7c83471e90fdb69c9614c83d5860e21b944df436bc6d86b5ba AS runtime-base
+
+# --- build: has a shell and a package manager; only /stage and /app ship ---
+FROM europe-north1-docker.pkg.dev/nais-management-233d/teammelosys/dhi-bun:1.4.2-debian13.7-dev@sha256:d291d2c4fec5855c36e206cdee07cb046d16e132b0fecb7ad0d68bab9c1853d3 AS build
+
+# The runtime image is mounted at /rt so a library it already has is left out:
+# copying a second libc or libssl over the runtime's would ship files the
+# runtime's own dpkg entries do not describe.
+#
+# perl-base is named because git depends on perl, and the -dev image's
+# perl-base carries a DHI version string that sorts above the perl in the apt
+# repos, so apt refuses the install as a downgrade. Perl stays in this stage.
+RUN --mount=type=bind,from=runtime-base,target=/rt <<'EOF'
+#!/bin/bash
+set -euo pipefail
+apt-get update
+perl_v=$(apt-cache policy perl | awk '/Candidate:/ { print $2 }')
+apt-get install -y --no-install-recommends --allow-downgrades git ripgrep "perl-base=$perl_v"
+
+bins=(/usr/bin/git /usr/lib/git-core/git-remote-https /usr/bin/rg)
+declare -A pkgs=()
+
+stage() {
+  local src=$1 dir real pkg
+  dir=$(readlink -f "$(dirname "$src")")
+  real=$(readlink -f "$src")
+  mkdir -p "/stage$dir"
+  cp -L --preserve=mode "$src" "/stage$dir/$(basename "$src")"
+  pkg=$(dpkg-query -S "$real" | head -n1 | cut -d: -f1) || { echo "no package owns $real" >&2; exit 1; }
+  pkgs[$pkg]=1
+  echo "staged $src ($pkg)"
+}
+
+libs=()
+for b in "${bins[@]}"; do
+  echo "== ldd $b"
+  out=$(ldd "$b")
+  echo "$out"
+  if grep -q 'not found' <<< "$out"; then echo "ldd: a library of $b is missing" >&2; exit 1; fi
+  stage "$b"
+  mapfile -t -O "${#libs[@]}" libs < <(awk '$2 == "=>" && $3 ~ /^\// { print $3 } $1 ~ /^\// { print $1 }' <<< "$out")
+done
+for l in $(printf '%s\n' "${libs[@]}" | sort -u); do
+  if [ -e "/rt$l" ]; then echo "in the runtime already: $l"; continue; fi
+  stage "$l"
+done
+
+mkdir -p /stage/var/lib/dpkg/status.d
+# The runtime lists its packages both as status.d/ entries and in
+# /var/lib/dpkg/status; a package in either is the runtime's.
+for p in "${!pkgs[@]}"; do
+  if [ -e "/rt/var/lib/dpkg/status.d/$p" ] || grep -qsxF "Package: $p" /rt/var/lib/dpkg/status; then
+    echo "package $p is the runtime's; staging it would replace its files" >&2; exit 1
+  fi
+  dpkg-query -s "$p" > "/stage/var/lib/dpkg/status.d/$p"
+done
+echo "dpkg entries: $(ls /stage/var/lib/dpkg/status.d | tr '\n' ' ')"
+# git warns on every clone without its template directory; an empty one
+# creates no hooks.
+mkdir -p /stage/usr/share/git-core/templates
+EOF
+
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+
+# The embedding model, fetched here: the runtime has no egress to the model
+# host and sets YGGDRASIL_OFFLINE_MODELS=1. warmupEmbeddings throws when the
+# model does not load or its vectors are not EMBEDDING_DIMS (384) wide.
+COPY src/embeddings.ts ./src/embeddings.ts
+RUN YGGDRASIL_MODEL_CACHE=/app/models bun -e 'const { warmupEmbeddings } = await import("./src/embeddings.ts"); \
+            await warmupEmbeddings(); \
+            console.log("[build] embedding model baked");'
+
+COPY src ./src
+COPY db ./db
+COPY scripts/nais-entrypoint.ts scripts/migrate.ts ./scripts/
+COPY tsconfig.json ./
+
+# --- runtime: no shell, no package manager, non-root (65532) ---
+FROM runtime-base
+COPY --from=build /stage/ /
+# COPY before WORKDIR: a WORKDIR created first is owned by the image user
+# (65532), so the app could write into /app. Created by COPY, /app is root's.
+COPY --from=build /app /app
+WORKDIR /app
+
+ENV YGGDRASIL_MODEL_CACHE=/app/models
+ENV YGGDRASIL_OFFLINE_MODELS=1
+# nais runs the container as UID 1069 with no passwd entry and a read-only
+# root filesystem; /tmp is the writable emptyDir. git reads its global config
+# from $HOME.
+ENV HOME=/tmp
+EXPOSE 9130
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
+  CMD ["bun", "-e", "const p = process.env.YGGDRASIL_PORT || 9130; const r = await fetch('http://127.0.0.1:' + p + '/api/live'); if (!r.ok) process.exit(1);"]
+
+ENTRYPOINT ["bun", "/app/scripts/nais-entrypoint.ts"]

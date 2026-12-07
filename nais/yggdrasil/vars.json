@@ -1,0 +1,11 @@
+{
+  "_comment": "Values for nais/yggdrasil/app.yaml, read by .github/workflows/deploy-yggdrasil.yml. Keys starting with `_` are documentation; the workflow refuses to deploy while any other value contains REPLACE_ME. `yggdrasil_ref` is not here: the workflow resolves the dispatched ref to a commit SHA and passes it as a VAR.",
+
+  "app_name": "melosys-yggdrasil",
+  "namespace": "teammelosys",
+  "team": "teammelosys",
+
+  "_comment_db": "The Cloud SQL instance takes the app's name (app.yaml sets no `name:`), so it is melosys-yggdrasil, separate from melosys-muninn's. The tier is the smallest custom tier muninn also runs on; provisional until the first index of the real repo list is measured.",
+  "db_name": "yggdrasil-db",
+  "db_tier": "db-custom-1-3840"
+}
