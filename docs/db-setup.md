@@ -218,36 +218,40 @@ The entrypoint (`build/nais-entrypoint.ts`) runs three steps before the server:
 1. `db/require-provisioned.ts` compares the database with every table
    `db/init.sql` declares. A new image's `init.sql` already declares the table
    its migration adds, so the database lacks it. The check passes anyway when
-   the ledger has rows, every missing table is created by a migration the
-   ledger has not recorded, and no such migration creates a table that is
-   already there: the database is one release behind the image. The
-   log names the tables:
+   the database is behind the image: the ledger has rows with no gap, every
+   missing table is created by a migration it has not recorded, and none of
+   those creates a table that already exists. The log names the tables:
    `[require-provisioned] schema is behind this image; db/migrate.ts creates: …`.
 2. `db/migrate.ts` applies the pending migrations as the app user and creates
    the tables.
 3. `db/require-provisioned.ts` runs again. Nothing is pending now, so it passes
-   only on a complete schema. A migration that did not create its table stops
-   the boot here.
+   only on a complete schema.
 
-Every other incomplete state is refused in step 1, before anything is
-written: a missing table no pending `.sql` migration creates, an empty ledger,
-a ledger that lists fewer migrations than the schema carries, a database with
-no tables. The refusal names the missing tables and the next step.
+Any other incomplete schema is refused, in step 1 or step 3, with one cause
+and the remedy for it (`classifyIncomplete` in muninn's `db/schema-state.ts`).
+Follow the remedy the refusal prints; it is written for the state the database
+is in. Two of the causes:
 
-A refusal in step 3 comes after `Done. Applied N migration(s).` in the same
-log. The migrations ran and are recorded, but one of them did not create a
-table `db/init.sql` declares. That is a bug in the muninn release, not in the
-database: read the migration that should create the table, and fix or roll
-back the release. Do not drop the schema.
+- **A recorded migration's table is missing.** The migration ran and is in the
+  ledger, but the table is not there: a bug in the muninn release, or a table
+  dropped by hand. The first boot shows it in step 3, after
+  `Done. Applied N migration(s).`; every restart after that shows it in step 1,
+  because the migration is now recorded. An applied migration never runs
+  again, editing it included, so the fix is a NEW migration that creates the
+  table, in a new muninn release. Do not drop the schema.
+- **The ledger records fewer migrations than the schema carries.** The
+  refusal says not to run the migrator, which would re-run migrations the
+  schema already has.
 
 Read a refusal in the new pod's log:
 `kubectl --context prod-gcp -n teammelosys logs <new pod>` (by the pod's name,
 not `deploy/melosys-muninn`, which can pick the old pod; add `--previous` once
 the container has restarted).
 
-⚠️ **Do not follow the `DROP SCHEMA` line in a refusal** without reading the
-whole message. The check prints it as the last resort for a half-applied
-`init.sql`, and it destroys every row.
+⚠️ **Do not follow a `DROP SCHEMA` line** without reading the whole message.
+The check prints it only when a table that only `db/init.sql` creates is
+missing (a half-applied `init.sql`), as the last resort, and it destroys every
+row.
 
 This needs a muninn ref with RuneLind/muninn#953. `build/upstream-dockerfile-pin.txt`
 pins the sha256 of the upstream entrypoint that runs the second check, so the
