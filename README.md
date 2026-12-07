@@ -13,6 +13,19 @@ mirrors upstream's and stops the deploy when upstream's build or entrypoint
 changes; see `docs/runtime-image.md`. Public muninn carries no tags today, so in
 practice the first deploy names a SHA; see the deploy section below.
 
+## A second app: melosys-yggdrasil
+
+The repo also deploys **melosys-yggdrasil**, public
+[yggdrasil](https://github.com/RuneLind/yggdrasil) (code search and call graphs
+over MCP) for the melosys bot. It is a separate Application with its own
+manifest (`nais/yggdrasil/`), Dockerfile (`build/Dockerfile.yggdrasil`), Trivy
+exception list (`build/trivy-unntak-yggdrasil.json`), Cloud SQL instance and
+workflow (`.github/workflows/deploy-yggdrasil.yml`, dispatched with a
+yggdrasil tag or full SHA). It has no ingress, takes traffic only from
+melosys-muninn, and reaches only `github.com`. Everything else on this page is
+about muninn. The image, its checks and the first-deploy runbook:
+`docs/yggdrasil.md`.
+
 ## Why `CLAUDE.md` and `claude-cli` appear in this repo
 
 muninn is the upstream application, and these are its identifiers — not a

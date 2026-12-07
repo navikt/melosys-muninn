@@ -53,8 +53,14 @@ digest equals the upstream one. To move to a new DHI release:
    docker buildx imagetools create -t "$G:<bun>-debian13-dev" dhi.io/bun:1-dev@<build digest>
    ```
 
-4. Update both `FROM` lines in `build/Dockerfile.nais` and open a pull request.
-   The deploy's scan decides whether the new base ships.
+4. Update both `FROM` lines in the Dockerfile of the image you are moving and
+   open a pull request. The deploy's scan decides whether the new base ships.
+   `build/Dockerfile.nais` (muninn) and `build/Dockerfile.yggdrasil`
+   (melosys-yggdrasil) pin the same mirror by their own digests, so a move
+   targets one file and one exception list (`build/trivy-unntak.json` or
+   `build/trivy-unntak-yggdrasil.json`); the other keeps its pins until it is
+   moved on purpose. The yggdrasil image is described in
+   [yggdrasil.md](yggdrasil.md).
 
 The mirror does not update itself. Until a digest updater and a daily rescan
 exist (PR 2b in the mimir plan), a new CVE in a base package surfaces only on

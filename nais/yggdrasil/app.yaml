@@ -1,0 +1,96 @@
+# melosys-yggdrasil: public yggdrasil (code intelligence over MCP) for the
+# melosys bot. Deployed by .github/workflows/deploy-yggdrasil.yml from
+# build/Dockerfile.yggdrasil; first-deploy runbook in docs/yggdrasil.md.
+#
+# Reachable only from melosys-muninn, inside the namespace: no ingress, no
+# azure block. It indexes public repos only (YGGDRASIL_REPOS below).
+apiVersion: nais.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ app_name }}
+  namespace: {{ namespace }}
+  labels:
+    team: {{ team }}
+spec:
+  image: {{ image }}
+
+  # yggdrasil's default port, and the manifest sets YGGDRASIL_HOST=0.0.0.0
+  # below: its default host is 127.0.0.1, which refuses kubelet's probes and
+  # muninn. Without both, nothing reaches the server.
+  port: 9130
+
+  # ONE replica, and Recreate rather than a surge rollout: the MCP session map
+  # and the indexing loop live in the process, and two pods overlapping during
+  # a rollout would run two indexers against the same database. A deploy is
+  # therefore down for the whole boot; muninn opens a new MCP session when its
+  # old one answers 404.
+  replicas:
+    min: 1
+    max: 1
+  strategy:
+    type: Recreate
+
+  # /api/live touches nothing; /api/ready asks the database. Liveness must not
+  # read the database, or a Cloud SQL blip becomes a restart loop.
+  liveness:
+    path: /api/live
+    initialDelay: 10
+    timeout: 5
+  readiness:
+    path: /api/ready
+    initialDelay: 10
+    timeout: 5
+  # The entrypoint migrates before it serves, and on the first deploy the
+  # Cloud SQL instance may not exist yet when the pod starts: 30 × 10 s.
+  startup:
+    path: /api/live
+    initialDelay: 10
+    failureThreshold: 30
+    periodSeconds: 10
+    timeout: 5
+
+  gcp:
+    sqlInstances:
+      # Its own instance, named after the app (no `name:`), created by nais on
+      # the first deploy. The first migration creates the `vector` extension
+      # as the app user.
+      - type: POSTGRES_17
+        tier: {{ db_tier }}
+        diskAutoresize: true
+        cascadingDelete: false
+        databases:
+          - name: {{ db_name }}
+            # Makes nais inject DB_URL (with sslcert, sslkey, sslrootcert and
+            # sslmode=verify-ca); yggdrasil's entrypoint adopts it and
+            # translates the TLS parameters.
+            envVarPrefix: DB
+
+  accessPolicy:
+    inbound:
+      rules:
+        - application: melosys-muninn
+    outbound:
+      external:
+        # git over https, for the public repos it indexes. Nothing else: no
+        # model API (the embedding model is in the image), no Vertex.
+        - host: github.com
+
+  # Provisional until the first index of the real repo list is measured.
+  resources:
+    limits:
+      memory: 2Gi
+    requests:
+      cpu: 500m
+      memory: 1Gi
+
+  env:
+    - name: YGGDRASIL_HOST
+      value: "0.0.0.0"
+    # Provenance: the yggdrasil commit this pod runs, resolved from the
+    # dispatched ref by the workflow. yggdrasil does not read it.
+    - name: YGGDRASIL_REF
+      value: {{ yggdrasil_ref }}
+    # The public repos to clone and index, as a JSON list. Empty until the
+    # list is filled in; a yggdrasil ref that does not read it ignores it.
+    - name: YGGDRASIL_REPOS
+      value: "[]"
