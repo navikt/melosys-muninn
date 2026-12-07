@@ -137,7 +137,7 @@ deploy a specific tag or SHA, run `scripts/deploy.sh <tag|sha>` (prefix
 `kubectl` on context `prod-gcp` and naisdevice.
 
 Migrations run on every boot, before readiness, a migration that adds a table
-included: the entrypoint lets a database one release behind the image through
+included: the entrypoint lets a database behind the image through
 to `db/migrate.ts`, then checks the schema again. `docs/db-setup.md`, "A muninn
 ref that adds a table", has the steps, and "Migrations while the old pod
 writes" has what to read before deploying a ref whose migrations lock or

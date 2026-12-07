@@ -6,7 +6,7 @@
 // Testen kopierer det ekte inngangsskriptet inn i en mappe med stand-in-skript
 // som skriver hvert kall til en logg, så den trenger ingen database.
 import { describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,11 +35,15 @@ if (n === ${feil}) process.exit(1);
     join(mappe, "src/index.ts"),
     `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(logg)}, "server\\n");`,
   );
-  const prosess = Bun.spawnSync([process.execPath, join(mappe, "nais-entrypoint.ts")], {
-    cwd: mappe,
-    env: { PATH: process.env.PATH ?? "", DATABASE_URL: "postgres://ubrukt" },
-  });
-  return { kode: prosess.exitCode ?? -1, kall: readFileSync(logg, "utf8").trim().split("\n") };
+  try {
+    const prosess = Bun.spawnSync([process.execPath, join(mappe, "nais-entrypoint.ts")], {
+      cwd: mappe,
+      env: { PATH: process.env.PATH ?? "", DATABASE_URL: "postgres://ubrukt" },
+    });
+    return { kode: prosess.exitCode ?? -1, kall: readFileSync(logg, "utf8").trim().split("\n") };
+  } finally {
+    rmSync(mappe, { recursive: true, force: true });
+  }
 }
 
 describe("build/nais-entrypoint.ts", () => {

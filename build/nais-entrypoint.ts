@@ -20,7 +20,7 @@ if (!process.env.DATABASE_URL && process.env.DB_URL) {
 
 // Each check runs as its own process. require-provisioned must, because the
 // migration runner creates `schema_migrations` itself (see its header).
-// The first check lets through a database one release behind the image (every
+// The first check lets through a database behind the image (every
 // missing table comes from a pending migration); the second passes only on a
 // complete schema, so a migration that did not create its table stops the boot.
 for (const script of ["db/require-provisioned.ts", "db/migrate.ts", "db/require-provisioned.ts"]) {

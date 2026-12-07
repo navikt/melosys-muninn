@@ -227,31 +227,31 @@ The entrypoint (`build/nais-entrypoint.ts`) runs three steps before the server:
 3. `db/require-provisioned.ts` runs again. Nothing is pending now, so it passes
    only on a complete schema.
 
-Any other incomplete schema is refused, in step 1 or step 3, with one cause
-and the remedy for it (`classifyIncomplete` in muninn's `db/schema-state.ts`).
-Follow the remedy the refusal prints; it is written for the state the database
-is in. Two of the causes:
+Any other incomplete schema is refused, in step 1 or step 3. The refusal
+lists each missing table and where it comes from: a migration not yet
+applied, a migration recorded as applied, or only `db/init.sql`. It names no
+command that can replay migrations or destroy data, and says to repair the
+schema by hand (`classifyIncomplete` in muninn's `db/schema-state.ts`; the
+text is `describeUnusableState` in `db/provision.ts`).
 
-- **A recorded migration's table is missing.** The migration ran and is in the
-  ledger, but the table is not there: a bug in the muninn release, or a table
-  dropped by hand. The first boot shows it in step 3, after
-  `Done. Applied N migration(s).`; every restart after that shows it in step 1,
-  because the migration is now recorded. An applied migration never runs
-  again, editing it included, so the fix is a NEW migration that creates the
-  table, in a new muninn release. Do not drop the schema.
-- **The ledger records fewer migrations than the schema carries.** The
-  refusal says not to run the migrator, which would re-run migrations the
-  schema already has.
+The likely case after a deploy is a bug in the muninn release: its
+`db/init.sql` declares a table that no migration creates, or its migration did
+not create the table. On the release's first boot the refusal comes in step 1,
+or, after `Done. Applied N migration(s).`, in step 3; on every later boot it
+comes in step 1. The fix is a new muninn release with a NEW migration that
+creates the table. An applied migration never runs again, editing it included.
+If a table was dropped by hand and held data, restore it from a backup
+instead; a new migration gives back an empty table.
 
 Read a refusal in the new pod's log:
 `kubectl --context prod-gcp -n teammelosys logs <new pod>` (by the pod's name,
 not `deploy/melosys-muninn`, which can pick the old pod; add `--previous` once
 the container has restarted).
 
-⚠️ **Do not follow a `DROP SCHEMA` line** without reading the whole message.
-The check prints it only when a table that only `db/init.sql` creates is
-missing (a half-applied `init.sql`), as the last resort, and it destroys every
-row.
+⚠️ **The check offers `DROP SCHEMA` only when `schema_migrations` is
+missing along with other tables**: what a `psql -f db/init.sql` that died
+mid-file leaves on a new database. It destroys every row. On a database that
+holds data, read the whole message and repair by hand.
 
 This needs a muninn ref with RuneLind/muninn#953. `build/upstream-dockerfile-pin.txt`
 pins the sha256 of the upstream entrypoint that runs the second check, so the
@@ -261,7 +261,8 @@ That includes a rollback. To deploy a muninn ref from before #953, first merge
 a pull request to main that sets the pin back to that ref's hashes (the re-pin
 command in `docs/runtime-image.md`, run at that ref). The three-step entrypoint
 runs on an older ref too; its first check then refuses a database that is only
-behind, as before #953.
+behind, as before #953. Set the pin forward again before the next deploy of a
+ref with #953, or the parity check refuses that one.
 
 Before #953, the check refused a database that was only behind, and the pod
 crash-looped until an operator ran `db/migrate.ts` from a hand-filled Naisjob
