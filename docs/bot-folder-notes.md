@@ -95,13 +95,14 @@ then the entry's `env` on top (`connectToServer` in muninn's
 server needs nothing in `env` to get its three values, `WIKI_MODEL_ROOTS`,
 `WIKI_READONLY_ROOTS` and `WIKI_READER_BASE_URL`: they come from
 `nais/app.yaml`, and removing `WIKI_MODEL_ROOTS` there switches the tool off.
-`env` sets to `""` every key the deployment spec and its `envFrom` secrets
-set: the names in the pod spec, the keys of the three `envFrom` secrets (Azure,
+`env` sets to `""` every other key the deployment spec and its `envFrom`
+secrets set (all but those three): the names in the pod spec, the keys of the three `envFrom` secrets (Azure,
 Cloud SQL, the admin secret) and `DATABASE_URL`, which
 `build/nais-entrypoint.ts` copies from `DB_URL` (66 names, checked against the
 pod's env names on 2026-12-07). It does not blank what Kubernetes, the image or
-muninn add: the Kubernetes service links, `HOSTNAME`, the image's `HOME`,
-`PATH`, `BUN_*` and `DASHBOARD_*`, and muninn's `HUGINN_TRACE_DEFAULT`. None
+muninn add: the Kubernetes service links, `HOSTNAME`, `HOME` and `PATH`,
+which the image and the container runtime set, the image's `BUN_*` and
+`DASHBOARD_*`, and muninn's `HUGINN_TRACE_DEFAULT`. None
 of those is a secret, and muninn finds `bun` through `PATH`. Inside the
 process, `build/wiki-sok-env.ts` deletes everything but the three before the
 MCP SDK loads; the blanking keeps the secrets out of the child's starting
@@ -117,13 +118,20 @@ host is never typed twice. A value in the entry's `env` would override the
 pod's, and an empty one is invalid and makes both tools answer with an error.
 The deploy step "A bot that runs wiki-sok needs WIKI_READER_BASE_URL in
 app.yaml, never in .mcp.json" fails when an entry's `env` sets it, when
-`nais/app.yaml` has no `- name: WIKI_READER_BASE_URL` entry whose `value:` is
-`"{{ ingress }}"` or an `https://` URL that `lenkebase` accepts (no
-whitespace, `?`, `#` or user name), when one of the three names has more than
-one entry, and when the server's root (the argument right after the one ending
-in `wiki-sok.ts`, which the server reads as `process.argv[2]`) is not a whole
-entry of both `WIKI_MODEL_ROOTS` and `WIKI_READONLY_ROOTS` there (tested by
-`scripts/deploy-wiki-lenkebase-vakt.test.ts`). The persona tells the model to
+`nais/app.yaml` has no `- name: WIKI_READER_BASE_URL` entry in the plain
+block form (`- name:` with a `value:` line under it) whose value is
+`"{{ ingress }}"` or an `https://` URL the step accepts (an ASCII host name,
+no IP address, no whitespace, `?`, `#` or user name), when one of the three
+names has more than one entry, and when the server's root (the argument right
+after the one ending in `wiki-sok.ts`, which the server reads as
+`process.argv[2]`) is not a whole entry of both `WIKI_MODEL_ROOTS` and
+`WIKI_READONLY_ROOTS` there (tested by
+`scripts/deploy-wiki-lenkebase-vakt.test.ts`). The URL check is meant to be
+stricter than `lenkebase`, but the step reads `app.yaml` with awk, not a YAML
+parser: other YAML forms (a quoted name, a value wrapped onto a second line, an
+escape inside quotes) can be refused, or pass while `lenkebase` refuses the
+decoded value, and a `- name:` under another list counts as a duplicate, so
+keep the three entries in the plain form. The persona tells the model to
 copy the `lenke:` value, character for character, into a plain Markdown link
 (`[Sidetittel](https://…/wiki?wiki=melosys-fagwiki&relPath=…)`) under
 «Kilder». Never angle brackets around the URL: `/chat` shows that form as

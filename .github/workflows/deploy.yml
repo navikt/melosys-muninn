@@ -186,8 +186,9 @@ jobs:
       # `wiki-sok.ts`) only when it is an entry of both WIKI_MODEL_ROOTS and
       # WIKI_READONLY_ROOTS, so the step checks that too. The base must be
       # `{{ ingress }}` or an https URL that lenkebase in
-      # build/wiki-sok-kjerne.ts accepts; the step is stricter than lenkebase,
-      # never looser.
+      # build/wiki-sok-kjerne.ts accepts; the URL check is meant to be stricter
+      # than lenkebase, but it sees the value as the awk below reads it, so
+      # only the plain form is checked faithfully (a YAML parser is a follow-up).
       # Unlike the step above, a stray match here would pass a broken deploy,
       # so app.yaml is read as env entries, not searched for the name: a
       # `- name: X` item and its `value:` line, quotes and a trailing comment
@@ -225,7 +226,8 @@ jobs:
             v=$(envverdi "$2") || { echo "::error::nais/app.yaml has more than one env entry named $2; Kubernetes applies the last, so keep one"; exit 1; }
             printf -v "$1" '%s' "$v"
           }
-          # A subset of what lenkebase accepts: an ASCII host name whose last
+          # Meant as a subset of what lenkebase accepts, for the string awk read (other
+          # YAML forms can decode to another value): an ASCII host name whose last
           # label starts with a letter and no label starts with `xn--`, a port
           # up to 65535, no userinfo, and no `?`, `#`, `\`, whitespace.
           gyldig_base() {
