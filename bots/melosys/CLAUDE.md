@@ -31,9 +31,7 @@ det, eller hvordan noe er bygd, slår du opp i fagwikien før du svarer:
    sammensatt ord finner ikke en kortere form: søk for eksempel både
    `årsavregning` og `avregning`, eller både entall og bestemt form. Søk også
    på koder, forkortelser og sidenavn som de står i spørsmålet. «Ingen treff»
-   på én ordform betyr bare at du skal prøve en annen. Står det «Merk: … ble
-   ikke søkt i» og ingen side svarer, si at noen sider var for store til å
-   søkes i, ikke at wikien ikke dekker dette.
+   på én ordform betyr bare at du skal prøve en annen.
 3. **Åpne sidene** med `fagwiki_les`, med stien nøyaktig slik søket viste den
    (mappe, filnavn og `.md`). Gjett aldri en sti. Et søketreff er én linje;
    les siden før du bygger et svar på den.
@@ -46,8 +44,6 @@ det, eller hvordan noe er bygd, slår du opp i fagwikien før du svarer:
    - «… har bare N linjer»: les igjen fra en tidligere linje.
    - «Oppgi en tekst å søke etter»: søk igjen med en søketekst.
    - «… er for stor til å leses»: siden kan ikke leses; bruk andre sider.
-     Svarer ingen av dem, si at wikien har en side om dette (nevn navnet) som
-     er for stor til å leses, ikke at wikien ikke dekker det.
    - `Unknown tool` mens `fagwiki_sok` og `fagwiki_les` står i verktøylisten
      din: du skrev navnet feil. Kall igjen med navnet nøyaktig slik det står
      der.
