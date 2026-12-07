@@ -118,9 +118,11 @@ pod's, and an empty one is invalid and makes both tools answer with an error.
 The deploy step "A bot that runs wiki-sok needs WIKI_READER_BASE_URL in
 app.yaml, never in .mcp.json" fails when an entry's `env` sets it, when
 `nais/app.yaml` has no `- name: WIKI_READER_BASE_URL` entry whose `value:` is
-`"{{ ingress }}"` or an `https://` URL, and when the server's root (the last
-argument) is not a whole entry of both `WIKI_MODEL_ROOTS` and
-`WIKI_READONLY_ROOTS` there (tested by
+`"{{ ingress }}"` or an `https://` URL that `lenkebase` accepts (no
+whitespace, `?`, `#` or user name), when one of the three names has more than
+one entry, and when the server's root (the argument right after the one ending
+in `wiki-sok.ts`, which the server reads as `process.argv[2]`) is not a whole
+entry of both `WIKI_MODEL_ROOTS` and `WIKI_READONLY_ROOTS` there (tested by
 `scripts/deploy-wiki-lenkebase-vakt.test.ts`). The persona tells the model to
 copy the `lenke:` value, character for character, into a plain Markdown link
 (`[Sidetittel](https://…/wiki?wiki=melosys-fagwiki&relPath=…)`) under

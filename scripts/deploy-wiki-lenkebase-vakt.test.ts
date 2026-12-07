@@ -5,6 +5,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { lenkebase } from "../build/wiki-sok-kjerne.ts";
 import { stegKropp } from "./arbeidsflyt-steg.ts";
 
 const STEG = "A bot that runs wiki-sok needs WIKI_READER_BASE_URL in app.yaml, never in .mcp.json";
@@ -179,6 +180,121 @@ test("kommentar etter navnet og etter en rotliste uten anførselstegn: består",
   const appYaml =
     'spec:\n  env:\n    - name: WIKI_READER_BASE_URL # lenkebasen\n      value: "{{ ingress }}"\n' +
     `    - name: WIKI_READONLY_ROOTS\n      value: ${ROT} # fagwikien\n    - name: WIKI_MODEL_ROOTS\n      value: ${ROT}\n`;
+  const r = vakt(appYaml, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.ut).toContain("both root lists hold their roots");
+  expect(r.kode).toBe(0);
+});
+
+// Serveren tjener process.argv[2]: argumentet rett etter skriptet, ikke det siste.
+test.each([
+  ["et ekstra argument etter roten", ["/app/nais-skanner/build/wiki-sok.ts", ROT, "/tmp/wikis/annen"]],
+  ["skriptet etter `run`", ["run", "/app/nais-skanner/build/wiki-sok.ts", ROT]],
+])("roten er argumentet etter wiki-sok.ts, med %s: består", (_, args) => {
+  const r = vakt(MED_BASE, { melosys: mcp({ "wiki-sok": { command: "bun", args } }) });
+  expect(r.ut).toContain(`on root ${ROT}`);
+  expect(r.kode).toBe(0);
+});
+
+test("en rot som ikke står i listene, foran en som gjør det: feiler på den første", () => {
+  const args = ["/app/nais-skanner/build/wiki-sok.ts", "/tmp/wikis/annen", ROT];
+  const r = vakt(MED_BASE, { melosys: mcp({ "wiki-sok": { command: "bun", args } }) });
+  expect(r.kode).toBe(1);
+  expect(r.ut).toContain("root /tmp/wikis/annen of wiki-sok server");
+});
+
+// Hver verdi her gir `ugyldig` fra lenkebase, så verktøyet ville svart med feil på hvert kall.
+test.each([
+  ["mellomrom og en kommentar inne i anførselstegnene", "https://melosys-muninn.ansatt.nav.no # base"],
+  ["mellomrom i vertsnavnet", "https://x y"],
+  ["mellomrom i stien", "https://x.no/a b"],
+  ["tabulator", "https://x.no/a\tb"],
+  ["? etter vertsnavnet", "https://x.no?a"],
+  ["? i stien", "https://x.no/a?b"],
+  ["# etter vertsnavnet", "https://x.no#a"],
+  ["# i stien", "https://x.no/a#b"],
+  ["brukernavn", "https://u@x.no"],
+  ["brukernavn og passord", "https://u:p@x.no"],
+  ["port over 65535", "https://x.no:99999"],
+  ["et tall som siste ledd i vertsnavnet", "https://x.256"],
+  ["ugyldig punycode", "https://xn--a.com"],
+  ["ingen vert", "https://"],
+])("WIKI_READER_BASE_URL med %s: feiler", (_, verdi) => {
+  expect(lenkebase({ WIKI_READER_BASE_URL: verdi })).toBe("ugyldig");
+  const r = vakt(env(["WIKI_READER_BASE_URL", `"${verdi}"`], ...RØTTER), { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.kode).toBe(1);
+  expect(r.ut).toContain("nais/app.yaml sets no WIKI_READER_BASE_URL");
+});
+
+// I anførselstegn blir `\t` en tabulator i poden; steget tolker ikke escape-sekvenser og godtar derfor ingen `\`.
+test("WIKI_READER_BASE_URL med en escape-sekvens i anførselstegn: feiler", () => {
+  const r = vakt(env(["WIKI_READER_BASE_URL", '"https://x.no/a\\tb"'], ...RØTTER), { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.kode).toBe(1);
+  expect(r.ut).toContain("nais/app.yaml sets no WIKI_READER_BASE_URL");
+});
+
+test("WIKI_READER_BASE_URL med http i stedet for https: feiler", () => {
+  const r = vakt(env(["WIKI_READER_BASE_URL", '"http://melosys-muninn.ansatt.nav.no"'], ...RØTTER), { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.kode).toBe(1);
+  expect(r.ut).toContain("nais/app.yaml sets no WIKI_READER_BASE_URL");
+});
+
+test.each(["https://melosys-muninn.ansatt.nav.no/", "https://x.no:8443/wiki/", "https://x.no:65535", "https://x.no/a@b"])(
+  "WIKI_READER_BASE_URL %s: består",
+  (verdi) => {
+    expect(lenkebase({ WIKI_READER_BASE_URL: verdi })).not.toBe("ugyldig");
+    const r = vakt(env(["WIKI_READER_BASE_URL", `"${verdi}"`], ...RØTTER), { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+    expect(r.ut).toContain("sets WIKI_READER_BASE_URL for the 1 wiki-sok server(s)");
+    expect(r.kode).toBe(0);
+  },
+);
+
+// Kubernetes bruker den siste av to oppføringer med samme navn; steget leste den første.
+test.each([
+  ["WIKI_READER_BASE_URL", env(["WIKI_READER_BASE_URL", '"https://melosys-muninn.ansatt.nav.no"'], ...RØTTER, ["WIKI_READER_BASE_URL", '""'])],
+  ["WIKI_MODEL_ROOTS", env(BASE, ...RØTTER, ["WIKI_MODEL_ROOTS", '"/tmp/wikis/annen"'])],
+  ["WIKI_READONLY_ROOTS", env(BASE, ...RØTTER, ["WIKI_READONLY_ROOTS", '"/tmp/wikis/annen"'])],
+])("to oppføringer med navnet %s i app.yaml: feiler", (navn, appYaml) => {
+  const r = vakt(appYaml, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.kode).toBe(1);
+  expect(r.ut).toContain(`more than one env entry named ${navn}`);
+});
+
+const iBlokk = (indikator: string) =>
+  `spec:\n  env:\n    - name: LOG_DIR\n      value: ${indikator}\n        - name: WIKI_READER_BASE_URL\n          value: "https://melosys-muninn.ansatt.nav.no"\n${env(...RØTTER).slice("spec:\n  env:\n".length)}`;
+test.each(["|", ">", "|-", ">+ # kommentar"])("WIKI_READER_BASE_URL bare inne i en annen oppførings blokkverdi %s: feiler", (indikator) => {
+  const r = vakt(iBlokk(indikator), { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.kode).toBe(1);
+  expect(r.ut).toContain("nais/app.yaml sets no WIKI_READER_BASE_URL");
+});
+
+test("oppføringer etter en blokkverdi leses, og navnet inne i blokken teller ikke som en ekstra oppføring: består", () => {
+  const appYaml =
+    `spec:\n  env:\n    - name: LOG_DIR\n      value: |\n        - name: WIKI_READER_BASE_URL\n          value: ""\n\n        # tom linje og kommentar over er en del av blokken\n` +
+    env(BASE, ...RØTTER).slice("spec:\n  env:\n".length);
+  const r = vakt(appYaml, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.ut).toContain("both root lists hold their roots");
+  expect(r.kode).toBe(0);
+});
+
+test("en kommentarlinje med mindre innrykk mellom navnet og verdien: består", () => {
+  const appYaml =
+    'spec:\n  env:\n    - name: WIKI_READER_BASE_URL\n  # lenkebasen\n      value: "{{ ingress }}"\n' + env(...RØTTER).slice("spec:\n  env:\n".length);
+  const r = vakt(appYaml, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.ut).toContain("both root lists hold their roots");
+  expect(r.kode).toBe(0);
+});
+
+test("en linje i oppføringen som inneholder value: uten å være value-nøkkelen, leses ikke som verdien: består", () => {
+  const appYaml =
+    'spec:\n  env:\n    - name: WIKI_READER_BASE_URL\n      x-merknad: "value: settes fra ingress"\n      value: "{{ ingress }}"\n' +
+    env(...RØTTER).slice("spec:\n  env:\n".length);
+  const r = vakt(appYaml, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.ut).toContain("both root lists hold their roots");
+  expect(r.kode).toBe(0);
+});
+
+test("en blokkverdi med mindre innrykk foran env-listen skjuler ikke oppføringene etter den: består", () => {
+  const appYaml = `spec:\n  merknad: |\n    tekst\n${env(BASE, ...RØTTER).slice("spec:\n".length)}`;
   const r = vakt(appYaml, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
   expect(r.ut).toContain("both root lists hold their roots");
   expect(r.kode).toBe(0);

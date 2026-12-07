@@ -181,33 +181,60 @@ jobs:
       # .mcp.json server with the pod's env overlaid by the entry's `env`, so
       # a value there would override the pod's. A server runs wiki-sok when
       # its key is `wiki-sok` or an argument ends in `wiki-sok.ts` (the rule
-      # build/wiki-sok-bildesjekk.ts uses). The server serves its root (the
-      # last argument) only when it is an entry of both WIKI_MODEL_ROOTS and
-      # WIKI_READONLY_ROOTS, so the step checks that too.
+      # build/wiki-sok-bildesjekk.ts uses). The server serves its root
+      # (process.argv[2]: the argument right after the one ending in
+      # `wiki-sok.ts`) only when it is an entry of both WIKI_MODEL_ROOTS and
+      # WIKI_READONLY_ROOTS, so the step checks that too. The base must be
+      # `{{ ingress }}` or an https URL that lenkebase in
+      # build/wiki-sok-kjerne.ts accepts; the step is stricter than lenkebase,
+      # never looser.
       # Unlike the step above, a stray match here would pass a broken deploy,
       # so app.yaml is read as env entries, not searched for the name: a
       # `- name: X` item and its `value:` line, quotes and a trailing comment
-      # stripped. Any other form reads as unset and fails the step. Tested by
+      # stripped, block scalar (`|`, `>`) content skipped. Any other form reads
+      # as unset and fails the step, and so does a name with two entries
+      # (Kubernetes applies the last). Tested by
       # scripts/deploy-wiki-lenkebase-vakt.test.ts, which runs this body.
       - name: A bot that runs wiki-sok needs WIKI_READER_BASE_URL in app.yaml, never in .mcp.json
         run: |
           [ -r deploy/nais/app.yaml ] || { echo "::error::could not read deploy/nais/app.yaml"; exit 1; }
+          # The value of env entry $1; exits 3 when $1 names more than one entry.
           envverdi() {
             awk -v navn="$1" -v q="'" '
-              /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
-              inne {
-                match($0, /^[[:space:]]*/)
-                if (RLENGTH <= strek) inne = 0
-                else if ($0 ~ /^[[:space:]]*value:/) {
-                  v = $0; sub(/^[[:space:]]*value:[[:space:]]*/, "", v)
-                  c = substr(v, 1, 1)
-                  if (c == "\"" || c == q) { v = substr(v, 2); i = index(v, c); v = i ? substr(v, 1, i - 1) : "" }
-                  else { sub(/[[:space:]]+#.*/, "", v); sub(/[[:space:]]+$/, "", v) }
-                  print v; exit
-                }
+              /^[[:space:]]*$/ { next }
+              { match($0, /^[[:space:]]*/); inn = RLENGTH }
+              # Lines more indented than the key that opened `|` or `>` are text.
+              blokk { if (inn > blokkinn) next; blokk = 0 }
+              /^[[:space:]]*#/ { next }
+              /^[^#]*:[[:space:]]+[|>][-+0-9]*[[:space:]]*(#.*)?$/ { match($0, /^[[:space:]]*(-[[:space:]]+)*/); blokk = 1; blokkinn = RLENGTH }
+              inne && inn <= strek { inne = 0 }
+              inne && !funnet && /^[[:space:]]*value:/ {
+                v = $0; sub(/^[[:space:]]*value:[[:space:]]*/, "", v)
+                c = substr(v, 1, 1)
+                if (c == "\"" || c == q) { v = substr(v, 2); i = index(v, c); v = i ? substr(v, 1, i - 1) : "" }
+                else { sub(/[[:space:]]+#.*/, "", v); sub(/[[:space:]]+$/, "", v) }
+                funnet = 1
               }
-              $0 ~ ("^[[:space:]]*-[[:space:]]+name:[[:space:]]*" navn "[[:space:]]*(#.*)?$") { match($0, /^[[:space:]]*/); strek = RLENGTH; inne = 1 }
+              $0 ~ ("^[[:space:]]*-[[:space:]]+name:[[:space:]]*" navn "[[:space:]]*(#.*)?$") { if (++antall == 1) { strek = inn; inne = 1 } }
+              END { if (antall > 1) exit 3; print v }
             ' deploy/nais/app.yaml
+          }
+          # Sets variable $1 to the value of env entry $2, in this shell so `exit 1` fails the step.
+          les_env() {
+            local v
+            v=$(envverdi "$2") || { echo "::error::nais/app.yaml has more than one env entry named $2; Kubernetes applies the last, so keep one"; exit 1; }
+            printf -v "$1" '%s' "$v"
+          }
+          # A subset of what lenkebase accepts: an ASCII host name whose last
+          # label starts with a letter and no label starts with `xn--`, a port
+          # up to 65535, no userinfo, and no `?`, `#`, `\`, whitespace.
+          gyldig_base() {
+            [ "$1" = '{{ ingress }}' ] && return 0
+            local re='^https://(([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)*[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?)(:([0-9]{0,5}))?(/[^?#\\[:space:][:cntrl:]]*)?$'
+            [[ $1 =~ $re ]] || return 1
+            local vert=${BASH_REMATCH[1]} port=${BASH_REMATCH[6]}
+            [ -z "$port" ] || [ $((10#$port)) -le 65535 ] || return 1
+            ! [[ .$vert =~ \.[Xx][Nn]-- ]]
           }
           # Whether $2 is a whole entry of the comma-separated list $1.
           i_liste() {
@@ -216,9 +243,6 @@ jobs:
             case ",$liste," in *",$2,"*) return 0 ;; esac
             return 1
           }
-          base=$(envverdi WIKI_READER_BASE_URL)
-          model_roots=$(envverdi WIKI_MODEL_ROOTS)
-          readonly_roots=$(envverdi WIKI_READONLY_ROOTS)
           [ -d deploy/bots ] || { echo "::error::deploy/bots is missing"; exit 1; }
           # A process substitution, not `find | while`: the loop must run in
           # this shell so `exit 1` fails the step. `find`, not a glob, so a
@@ -236,7 +260,7 @@ jobs:
               | if type != "object" then error("server \($k) is not an object") else . end
               | (if (.env | type) == "object" and (.env | has("WIKI_READER_BASE_URL")) then "env\t\($k)" else empty end),
                 (if $k == "wiki-sok" or ((.args // []) | if type == "array" then any(.[]; tostring | test("(^|/)wiki-sok\\.ts$")) else error("args of \($k) is not an array") end)
-                 then "sok\t\($k)\t\((.args // []) | last // "" | tostring)" else empty end)
+                 then "sok\t\($k)\t\((.args // []) as $a | ([$a | to_entries[] | select(.value | tostring | test("(^|/)wiki-sok\\.ts$")) | .key] | first // 0) as $i | $a[$i + 1] // "" | tostring)" else empty end)
             ' "$f") || { echo "::error::could not read $f as a .mcp.json file"; exit 1; }
             while IFS=$'\t' read -r tag k rot; do
               case "$tag" in
@@ -248,10 +272,11 @@ jobs:
           if [ "$sok" -eq 0 ]; then
             echo "no bot runs wiki-sok; nothing to check"; exit 0
           fi
-          case "$base" in
-            '{{ ingress }}' | https://?*) ;;
-            *) echo "::error::a bot runs wiki-sok, but nais/app.yaml sets no WIKI_READER_BASE_URL that is \"{{ ingress }}\" or an https URL; its links would be relative or rejected, and /chat would show them as plain text"; exit 1 ;;
-          esac
+          # Read after the early exit, so a duplicate fails only a deploy that runs wiki-sok.
+          les_env base WIKI_READER_BASE_URL
+          les_env model_roots WIKI_MODEL_ROOTS
+          les_env readonly_roots WIKI_READONLY_ROOTS
+          gyldig_base "$base" || { echo "::error::a bot runs wiki-sok, but nais/app.yaml sets no WIKI_READER_BASE_URL that is \"{{ ingress }}\" or an https URL lenkebase accepts; its links would be relative or rejected, and /chat would show them as plain text"; exit 1; }
           for s in "${servere[@]}"; do
             IFS=$'\t' read -r f k rot <<< "$s"
             [ -n "$rot" ] || { echo "::error::$f: wiki-sok server '$k' has no root argument"; exit 1; }
