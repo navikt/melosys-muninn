@@ -218,8 +218,9 @@ The entrypoint (`build/nais-entrypoint.ts`) runs three steps before the server:
 1. `db/require-provisioned.ts` compares the database with every table
    `db/init.sql` declares. A new image's `init.sql` already declares the table
    its migration adds, so the database lacks it. The check passes anyway when
-   every missing table is created by a migration the ledger has not recorded,
-   and the ledger has rows: the database is one release behind the image. The
+   the ledger has rows, every missing table is created by a migration the
+   ledger has not recorded, and no such migration creates a table that is
+   already there: the database is one release behind the image. The
    log names the tables:
    `[require-provisioned] schema is behind this image; db/migrate.ts creates: …`.
 2. `db/migrate.ts` applies the pending migrations as the app user and creates
@@ -228,9 +229,18 @@ The entrypoint (`build/nais-entrypoint.ts`) runs three steps before the server:
    only on a complete schema. A migration that did not create its table stops
    the boot here.
 
-Every other incomplete state is still refused before anything is written: a
-missing table no pending `.sql` migration creates, an empty ledger, a database
-with no tables. Read the refusal in the new pod's log:
+Every other incomplete state is refused in step 1, before anything is
+written: a missing table no pending `.sql` migration creates, an empty ledger,
+a ledger that lists fewer migrations than the schema carries, a database with
+no tables. The refusal names the missing tables and the next step.
+
+A refusal in step 3 comes after `Done. Applied N migration(s).` in the same
+log. The migrations ran and are recorded, but one of them did not create a
+table `db/init.sql` declares. That is a bug in the muninn release, not in the
+database: read the migration that should create the table, and fix or roll
+back the release. Do not drop the schema.
+
+Read a refusal in the new pod's log:
 `kubectl --context prod-gcp -n teammelosys logs <new pod>` (by the pod's name,
 not `deploy/melosys-muninn`, which can pick the old pod; add `--previous` once
 the container has restarted).
@@ -242,6 +252,12 @@ whole message. The check prints it as the last resort for a half-applied
 This needs a muninn ref with RuneLind/muninn#953. `build/upstream-dockerfile-pin.txt`
 pins the sha256 of the upstream entrypoint that runs the second check, so the
 deploy's parity check refuses an older ref.
+
+That includes a rollback. To deploy a muninn ref from before #953, first merge
+a pull request to main that sets the pin back to that ref's hashes (the re-pin
+command in `docs/runtime-image.md`, run at that ref). The three-step entrypoint
+runs on an older ref too; its first check then refuses a database that is only
+behind, as before #953.
 
 Before #953, the check refused a database that was only behind, and the pod
 crash-looped until an operator ran `db/migrate.ts` from a hand-filled Naisjob

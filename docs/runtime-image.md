@@ -156,6 +156,9 @@ the entrypoint. `nais/provision-job.yaml` does this with
 
 `build/nais-entrypoint.ts` replaces upstream's `scripts/docker-entrypoint.sh`
 and keeps its order: adopt `DB_URL`, run `db/require-provisioned.ts`, run
-`db/migrate.ts`, start the server. It passes a failing script's exit code
+`db/migrate.ts`, run `db/require-provisioned.ts` again, start the server. The
+first check lets through a database one release behind the image; the second
+passes only on a complete schema (`docs/db-setup.md`, "A muninn ref that adds a
+table"). It passes a failing script's exit code
 through, and imports `src/index.ts` in its own process, so bun stays PID 1 and
 receives SIGTERM. Upstream's `exec "$@"` is not carried over.
