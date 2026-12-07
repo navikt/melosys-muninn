@@ -132,7 +132,7 @@ The run log prints each exempted finding as `accepted until <date>: …`.
 
 | CVE | Packages | Until | Evidence |
 |---|---|---|---|
-| CVE-2026-107494, CVE-2026-124709 | `openssl`, `libssl3t64`, `openssl-provider-legacy` 3.5.7 (fix 3.5.10; `dhi.io/bun:1` ships 3.5.9) | 2027-01-06 | PR `trivy-unntak-openssl` |
+| CVE-2026-107494, CVE-2026-124709 | `openssl`, `libssl3t64`, `openssl-provider-legacy` 3.5.7 (fix 3.5.10; `dhi.io/bun:1` ships 3.5.9) | 2027-01-06 | [melosys-muninn#30](https://github.com/navikt/melosys-muninn/pull/30) |
 
 ## Debugging a pod without a shell
 
