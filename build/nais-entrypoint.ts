@@ -1,6 +1,7 @@
 // Shell-free replacement for muninn's scripts/docker-entrypoint.sh, for the
 // Docker Hardened Images Bun runtime, which carries no /bin/sh. Same order, same
-// refusals: adopt DB_URL, refuse an unprovisioned database, migrate, serve.
+// refusals: adopt DB_URL, refuse an unprovisioned database, migrate, check the
+// schema again, serve.
 //
 // The server is IMPORTED, not spawned. That keeps it in this process, so bun
 // stays PID 1 and receives SIGTERM directly, which is what the `exec` in the
@@ -19,7 +20,10 @@ if (!process.env.DATABASE_URL && process.env.DB_URL) {
 
 // Each check runs as its own process. require-provisioned must, because the
 // migration runner creates `schema_migrations` itself (see its header).
-for (const script of ["db/require-provisioned.ts", "db/migrate.ts"]) {
+// The first check lets through a database one release behind the image (every
+// missing table comes from a pending migration); the second passes only on a
+// complete schema, so a migration that did not create its table stops the boot.
+for (const script of ["db/require-provisioned.ts", "db/migrate.ts", "db/require-provisioned.ts"]) {
   const result = Bun.spawnSync([process.execPath, script], {
     cwd: import.meta.dir,
     env: process.env,
