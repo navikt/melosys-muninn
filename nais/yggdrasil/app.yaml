@@ -87,9 +87,10 @@ spec:
     - name: YGGDRASIL_HOST
       value: "0.0.0.0"
     # Provenance: the yggdrasil commit this pod runs, resolved from the
-    # dispatched ref by the workflow. yggdrasil does not read it.
+    # dispatched ref by the workflow. yggdrasil does not read it. Quoted: an
+    # all-digit SHA would otherwise parse as a number, which Kubernetes refuses.
     - name: YGGDRASIL_REF
-      value: {{ yggdrasil_ref }}
+      value: "{{ yggdrasil_ref }}"
     # The public repos to clone and index, as a JSON list. Empty until the
     # list is filled in; a yggdrasil ref that does not read it ignores it.
     - name: YGGDRASIL_REPOS

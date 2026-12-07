@@ -41,6 +41,9 @@ env:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    # deploy.yml's runs took 5-17 min (Oct-Dec 2026); this adds a clone and
+    # trivy may use its own 15 min, so 45 stops only a stalled job.
+    timeout-minutes: 45
     steps:
       - name: Check out this repo (manifest + Dockerfile)
         uses: actions/checkout@v4
@@ -130,6 +133,7 @@ jobs:
             | ["app_name", "namespace", "team", "db_name", "db_tier"]
             | map(select(
                 ($doc[.] | type) != "string"
+                or $doc[.] == "null"
                 or ($doc[.] | test("\\A[a-z0-9]([a-z0-9-]*[a-z0-9])?\\z") | not)
               ))
             | join(", ")
@@ -226,7 +230,10 @@ jobs:
             console.log(`length=${v?.length} ok=${ok}`);
             process.exit(ok ? 0 : 1);
           ' || { echo "::error::the embedding model did not produce a 384-dimensional vector offline, read-only, as UID 1069"; exit 1; }
-          docker run --rm --read-only --tmpfs /tmp --user 1069:1069 --entrypoint bun "$IMG" -e '
+          # A transfer under 1 KB/s for 60 s aborts the clone instead of
+          # holding the runner until the job timeout.
+          docker run --rm --read-only --tmpfs /tmp --user 1069:1069 \
+            -e GIT_HTTP_LOW_SPEED_LIMIT=1000 -e GIT_HTTP_LOW_SPEED_TIME=60 --entrypoint bun "$IMG" -e '
             const run = (args) => {
               const p = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "inherit" });
               const out = p.stdout.toString().trim();
