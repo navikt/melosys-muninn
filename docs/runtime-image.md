@@ -131,8 +131,9 @@ and a reason. `build/trivy-vurdering.jq` applies the list in the scan step; it
 exempts a High only when both its CVE and its package are listed in an
 unexpired entry. Every other finding blocks as before.
 
-- Add an entry only when no DHI image carries the fix yet and the package is not
-  reachable at runtime. The evidence goes in the PR that adds it.
+- Add an entry only when no DHI image carries the fix yet and the package, or
+  the code path the CVE is in, is not reachable at runtime; the reason says
+  which. The evidence goes in the PR that adds it.
 - `until` may be at most 60 days after the day the deploy runs. A longer date, a
   missing field or a file that does not parse stops the deploy.
 - An expired entry exempts nothing, so the next deploy stops again. Renew it

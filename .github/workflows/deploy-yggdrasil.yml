@@ -41,8 +41,10 @@ env:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    # deploy.yml's runs took 5-17 min (Oct-Dec 2026); this adds a clone and
-    # trivy may use its own 15 min, so 45 stops only a stalled job.
+    # deploy.yml's runs took 3-18 min (Oct-Dec 2026). Worst case here: build
+    # ~6 + image checks ~3 + Trivy's own 15 min timeout + nais/deploy waiting
+    # for the rollout (default TIMEOUT 10 min) = 34-37 min, so 45 stops only a
+    # stalled job.
     timeout-minutes: 45
     steps:
       - name: Check out this repo (manifest + Dockerfile)

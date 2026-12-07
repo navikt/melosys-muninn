@@ -56,6 +56,11 @@ to prevent.
 | `build/upstream-dockerfile-pin.txt` | The sha256 of upstream's whole `Dockerfile` and `scripts/docker-entrypoint.sh`, and its `scripts.start`, as last mirrored. The workflow stops when any of them changes. |
 | `nais/step-zero/` | The stub `Application` and its own vars file, for proving the WebSocket upgrade **before** buying Cloud SQL and the GCP project. |
 | `nais/provision-job.yaml` + `nais/provision-netpol.yaml` | The one-shot schema step, as a Naisjob. Applied by hand, not by a workflow — `kubectl debug` is unavailable to the team and the job needs a NetworkPolicy nais will not generate for it. See `docs/db-setup.md`. |
+| `nais/yggdrasil/` | The second app, melosys-yggdrasil: its `app.yaml` and `vars.json`. See `docs/yggdrasil.md`. |
+| `build/Dockerfile.yggdrasil` | The yggdrasil image: the DHI Bun base with `git` and `rg` copied in and the embedding model baked. |
+| `build/trivy-unntak-yggdrasil.json` | The yggdrasil image's Trivy exception list, read by `deploy-yggdrasil.yml`. |
+| `.github/workflows/deploy-yggdrasil.yml` | Check out yggdrasil at a tag or full SHA → resolve it to a SHA → build and push → pull the digest → check → scan → deploy. |
+| `docs/yggdrasil.md` | What melosys-yggdrasil is, what its deploy checks, and the first-deploy runbook. |
 | `.github/workflows/step-zero.yml` | Builds the echo image → pushes it → applies the stub. Deliberately separate from `deploy.yml`, which refuses while `vars.json` holds a `REPLACE_ME`. |
 | `build/echo/` | The WebSocket echo image step zero deploys. Built by the workflow above; it has nothing to do with the muninn build. |
 | `scripts/publiser-felles-wiki.ts` | The curator's publish and retract script for the felles-wiki bucket: path, size and identifier checks, then an upload of the scanned bytes (`gcloud storage cp -`); `--fjern` deletes. A page goes up with the data files its `<Query>`, `<CaseBoard>`, `<DeltaTable>`, `<Diagram>` and `<Steps>` name, and each archify diagram's HTML sibling (a port of muninn's rule, tested against a copy of muninn's `src/wiki/page-file-refs.cases.json`); a CSV column with a NAV ident is dropped from the uploaded copy, and the copy is scanned again. |

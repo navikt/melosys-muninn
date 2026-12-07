@@ -12,10 +12,15 @@ the process at <https://nav.no/sikkerhet> / `security.txt` on nav.no.
 ## What is in scope
 
 This repository is a **deploy artifact**: a nais `Application` manifest, its
-variables, a bot folder and a GitHub Actions workflow. It contains no
-application source. The application is **muninn**, built from its own public
-repository — named in `MUNINN_REPO` in `.github/workflows/deploy.yml` — at a ref
-this repo pins.
+variables, a bot folder and GitHub Actions workflows. It contains no
+application source. It deploys two applications, each built from its own public
+repository at a ref this repo pins:
+
+- **muninn** (`melosys-muninn`), from the repository named in `MUNINN_REPO` in
+  `.github/workflows/deploy.yml`;
+- **yggdrasil** (`melosys-yggdrasil`), from the repository named in
+  `YGGDRASIL_REPO` in `.github/workflows/deploy-yggdrasil.yml`
+  (`RuneLind/yggdrasil`), at the ref the deploy run is given.
 
 So a report about this repository is usually one of:
 
@@ -23,10 +28,11 @@ So a report about this repository is usually one of:
 - a manifest or workflow setting that weakens the deployment — the sidecar
   configuration, the group gate, the egress allowlist, the origin list, or the
   workflow's triggers and permissions,
-- a supply-chain concern in the pipeline: the pinned muninn ref, the actions it
-  uses, or what lands in the image.
+- a supply-chain concern in the pipeline: the pinned muninn or yggdrasil ref,
+  the actions it uses, or what lands in the images.
 
-Application vulnerabilities belong in the muninn repository.
+Application vulnerabilities belong in the application's own repository: muninn's
+for melosys-muninn, `RuneLind/yggdrasil` for melosys-yggdrasil.
 
 ## What is deliberately *not* a secret here
 

@@ -64,8 +64,12 @@ for l in $(printf '%s\n' "${libs[@]}" | sort -u); do
 done
 
 mkdir -p /stage/var/lib/dpkg/status.d
+# The runtime lists its packages both as status.d/ entries and in
+# /var/lib/dpkg/status; a package in either is the runtime's.
 for p in "${!pkgs[@]}"; do
-  if [ -e "/rt/var/lib/dpkg/status.d/$p" ]; then echo "package $p is the runtime's; staging it would replace its files" >&2; exit 1; fi
+  if [ -e "/rt/var/lib/dpkg/status.d/$p" ] || grep -qsxF "Package: $p" /rt/var/lib/dpkg/status; then
+    echo "package $p is the runtime's; staging it would replace its files" >&2; exit 1
+  fi
   dpkg-query -s "$p" > "/stage/var/lib/dpkg/status.d/$p"
 done
 echo "dpkg entries: $(ls /stage/var/lib/dpkg/status.d | tr '\n' ' ')"

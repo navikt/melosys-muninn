@@ -65,8 +65,9 @@ describe.skipIf(!Bun.which("jq"))("deploy-yggdrasil.yml: vars-sjekken", () => {
 describe("deploy-yggdrasil.yml: tidsgrenser", () => {
   const jobb = (Bun.YAML.parse(ygg) as { jobs: Record<string, Record<string, unknown>> }).jobs["build-and-deploy"]!;
 
-  test("jobben har en tidsgrense under Actions' 360 minutter", () => {
-    expect(typeof jobb["timeout-minutes"]).toBe("number");
+  test("jobben har en tidsgrense over 0 og under Actions' 360 minutter", () => {
+    expect(Number.isInteger(jobb["timeout-minutes"])).toBe(true);
+    expect(jobb["timeout-minutes"] as number).toBeGreaterThan(0);
     expect(jobb["timeout-minutes"] as number).toBeLessThan(360);
   });
 
@@ -74,8 +75,15 @@ describe("deploy-yggdrasil.yml: tidsgrenser", () => {
     const kropp = stegKropp(ygg, "rg, the embedding model and git work in the image")!;
     const klone = kropp.slice(0, kropp.indexOf('"clone"'));
     const sisteDocker = klone.slice(klone.lastIndexOf("docker run"));
-    expect(sisteDocker).toContain("-e GIT_HTTP_LOW_SPEED_LIMIT=");
-    expect(sisteDocker).toContain("-e GIT_HTTP_LOW_SPEED_TIME=");
+    // Begge må være positive heltall: 0 eller tom verdi slår grensen av.
+    for (const nøkkel of ["GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME"]) {
+      const verdi = new RegExp(`-e ${nøkkel}=(\\S*)`).exec(sisteDocker)?.[1];
+      expect({ nøkkel, verdi }).toEqual({ nøkkel, verdi: expect.stringMatching(/^[1-9][0-9]*$/) });
+    }
+    // git arver containerens miljø bare når spawn ikke får sitt eget `env`.
+    const spawn = /Bun\.spawnSync\(\["git", \.\.\.args\]([^;]*)\);/.exec(sisteDocker)?.[1];
+    expect(spawn).toBeDefined();
+    expect(spawn).not.toMatch(/\benv\b/);
   });
 });
 

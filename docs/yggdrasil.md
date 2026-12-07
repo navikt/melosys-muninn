@@ -26,7 +26,8 @@ copies `/stage` over the DHI runtime. Nothing in the Dockerfile names an
 architecture directory, and the build log prints the `ldd` output and each
 staged file.
 
-Libraries the runtime already has (libc, libssl, libcrypto, zlib, libzstd,
+Libraries the runtime already has (libc, libresolv, the dynamic loader
+`ld-linux-x86-64.so.2`, `libgcc_s.so.1`, libssl, libcrypto, zlib, libzstd,
 libpcre2, libgmp) are not copied, so the runtime's own packages and dpkg entries
 stay as they are. `git-remote-https` therefore uses the runtime's OpenSSL.
 
@@ -42,11 +43,12 @@ and edit only `build/Dockerfile.yggdrasil`.
 
 ## What the deploy checks
 
-Every check runs on the pushed digest.
+Ref and Vars run before the build; every other check runs on the pushed
+digest.
 
 | Check | Stops the deploy when |
 |---|---|
-| Ref | The input is not a tag in the yggdrasil repo or a full 40-character SHA, or the ref has no `scripts/nais-entrypoint.ts`. |
+| Ref | The input is not a tag in the yggdrasil repo or a full 40-character SHA, or the ref lacks `scripts/nais-entrypoint.ts`, `scripts/migrate.ts` or `db/migrations`. |
 | Vars | A value in `nais/yggdrasil/vars.json` holds `REPLACE_ME` or is not a lowercase name. |
 | Binaries | `sh`, `bash` or `curl` is on `PATH`. |
 | Ownership | The image's own user (65532) can write any path under `/app`. |
@@ -68,8 +70,13 @@ it needs, and yggdrasil must keep away from it:
 | CVE-2026-12064 | `libcurl4t64` 8.14.1 | The curl command line tool with SFTP or SCP. git uses libcurl for http(s) only, and the image has no `curl`. |
 | CVE-2026-8458 | `libcurl4t64` 8.14.1 | Negotiate (Kerberos) authentication. Public repos are cloned with no authentication. |
 
-The runtime's own `libacl1` and `libsystemd0` findings are the same as
-muninn's (`docs/runtime-image.md`).
+The runtime's own High findings with no fix also pass: `libacl1`
+CVE-2026-54369 and `libsystemd0` CVE-2026-16742, the same as muninn's
+(`docs/runtime-image.md`).
+
+The gate does not look at Medium findings, so a Medium with a fix passes too.
+At the time of writing that is `hono` and `@hono/node-server` (npm) and
+`libc6`.
 
 The two openssl findings with a fix (CVE-2026-107494, CVE-2026-124709) are
 listed in `build/trivy-unntak-yggdrasil.json` until 2027-01-06. Both are in
@@ -86,12 +93,24 @@ takes several minutes.
 
 1. Pick the yggdrasil commit. It must carry the nais entrypoint, and its
    lockfile must pass the scan (see "Before the first deploy" below).
-2. Dispatch, and watch the run:
+2. Dispatch, and watch the run. The run shows up in `gh run list` a few
+   seconds after `gh workflow run` returns, so wait for a run created after
+   the dispatch rather than taking the newest one:
 
    ```sh
+   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
    gh workflow run deploy-yggdrasil.yml -R navikt/melosys-muninn -f yggdrasil_ref=<full sha>
-   gh run watch -R navikt/melosys-muninn "$(gh run list -R navikt/melosys-muninn -w deploy-yggdrasil.yml -L 1 --json databaseId -q '.[0].databaseId')"
+   for i in $(seq 30); do
+     id=$(gh run list -R navikt/melosys-muninn -w deploy-yggdrasil.yml -e workflow_dispatch --json databaseId,createdAt \
+       -q "map(select(.createdAt >= \"$since\")) | last | .databaseId // empty")
+     [ -n "$id" ] && break
+     sleep 2
+   done
+   gh run watch -R navikt/melosys-muninn "$id"
    ```
+
+   If the loop ends with no id, pick the run from `gh run list -R
+   navikt/melosys-muninn -w deploy-yggdrasil.yml`.
 
 3. The deploy step may go red while nais creates the instance: the pod has no
    database secret yet, or the database does not answer, so the rollout times

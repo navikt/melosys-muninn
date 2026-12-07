@@ -20,10 +20,11 @@ spec:
   port: 9130
 
   # ONE replica, and Recreate rather than a surge rollout: the MCP session map
-  # and the indexing loop live in the process, and two pods overlapping during
-  # a rollout would run two indexers against the same database. A deploy is
-  # therefore down for the whole boot; muninn opens a new MCP session when its
-  # old one answers 404.
+  # lives in the process, and so will the indexing loop that yggdrasil's sync
+  # change adds; two pods overlapping during a rollout would then run two
+  # indexers against the same database. A deploy is therefore down for the
+  # whole boot. muninn opens a new MCP session when its old one answers 404
+  # only once https://github.com/RuneLind/muninn/pull/954 is deployed.
   replicas:
     min: 1
     max: 1
@@ -40,8 +41,10 @@ spec:
     path: /api/ready
     initialDelay: 10
     timeout: 5
-  # The entrypoint migrates before it serves, and on the first deploy the
-  # Cloud SQL instance may not exist yet when the pod starts: 30 × 10 s.
+  # The entrypoint migrates before it serves: 30 × 10 s. While nais is still
+  # creating the Cloud SQL instance on the first deploy, the container does not
+  # start at all (no database secret: CreateContainerConfigError), so this
+  # budget only starts once it does.
   startup:
     path: /api/live
     initialDelay: 10

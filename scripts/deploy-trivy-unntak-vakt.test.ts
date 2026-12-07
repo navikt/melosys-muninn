@@ -8,6 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { stegKropp } from "./arbeidsflyt-steg.ts";
 
 const rot = path.join(import.meta.dir, "..");
 const slutt = 'echo "no Critical and no fixable High in $IMG"';
@@ -208,9 +209,16 @@ describe.skipIf(!harVerktøy).each(ARBEIDSFLYTER)("$arbeidsflyt: trivy-unntak", 
 
 // Steget er kopiert til deploy-yggdrasil.yml. Kopien skal bare skille seg i
 // hvilken liste den leser, så en retting i det ene steget må gjøres i begge.
+// Hele kroppen sammenlignes, også trivy-kallet og sjekken av tom rapport før
+// utdraget testene over kjører.
 describe("deploy-yggdrasil.yml: trivy-steget", () => {
   test("er deploy.yml-steget med sin egen liste", () => {
-    const [muninn, ygg] = ARBEIDSFLYTER;
-    expect(ygg!.utdrag.replaceAll(ygg!.listenavn, muninn!.listenavn)).toBe(muninn!.utdrag);
+    const [muninn, ygg] = ARBEIDSFLYTER.map((a) => {
+      const yml = readFileSync(path.join(rot, ".github", "workflows", a.arbeidsflyt), "utf8");
+      return { ...a, kropp: stegKropp(yml, "Scan the pushed image; stop on Critical and fixable High") };
+    });
+    expect(muninn!.kropp).toContain("--scanners vuln");
+    expect(muninn!.kropp).toContain("the trivy report is empty or detected no OS");
+    expect(ygg!.kropp?.replaceAll(ygg!.listenavn, muninn!.listenavn)).toBe(muninn!.kropp!);
   });
 });
