@@ -67,71 +67,75 @@ Unlike the chat connector, this backend derives nothing from `baseUrl`:
 muninn's own names, with the SDK's names left unset so the `claude-sdk` path
 stays off.
 
-## 4. `.mcp.json` has no servers, and that is the design
+## 4. `.mcp.json` holds the fag wiki search, and nothing else
 
-muninn's `research_knowledge` is a **proxy**: the in-process MCP server queries
-huginn over HTTP at the bot's `knowledgeApiUrl`. huginn is not on nais in v1, so
-shipping the tool would give the model something that connection-refuses on
-every call — which the colleague sees as a stalled answer or a confident one
-with no sources. Better to have no tool than a broken one.
+The bot has one tool server: `wiki-sok`, the fag wiki search (`build/wiki-sok.ts`,
+see the README). It gives the model two tools, `fagwiki_sok` and `fagwiki_les`,
+over the mirrored `melosys-fagwiki` root and nothing outside it. The persona
+(`CLAUDE.md`) names those two tools as the bot's only source and gives the
+answers for the three failure cases (no tools, a tool error, the wiki still
+loading), with the tool's and muninn's own wording, so none of them reads as a
+gap in the wiki.
 
-The bot's persona (`CLAUDE.md`) must therefore SAY it has no source lookup in
-this deployment. A model that believes it can search and cannot is the failure
-mode this whole file is arranged against.
+```json
+"wiki-sok": {
+  "command": "bun",
+  "args": ["/app/nais-skanner/build/wiki-sok.ts", "/tmp/wikis/melosys-fagwiki"],
+  "env": { "AZURE_APP_CLIENT_SECRET": "", "DB_PASSWORD": "", "…": "" }
+}
+```
 
-Two consequences worth knowing:
+The path is where the deploy workflow copies the server in the image, and the
+last argument is the root. `scripts/wiki-sok-bildesjekk.sh` starts the server
+from this entry through muninn's `connectToServer` in the pushed image.
 
-- The Jira composer's `Full` depth is unreachable (it requires the `code` and
-  `yggdrasil` MCP servers). Its pre-flight fails cleanly, but the message reads
-  "the server is down" rather than "not in this instance".
-- With one fewer retrieval path there is no double-bookkeeping between muninn's
-  own `research_knowledge` and huginn's `search_knowledge` — the thing
-  `src/research/huginn-hits.ts` exists to untangle. That is a small improvement,
-  not a reason to keep huginn away.
+**The environment.** muninn starts a stdio server with its own `process.env`,
+then the entry's `env` on top (`connectToServer` in muninn's
+`src/ai/mcp-tool-caller.ts`, which the `openai-compat` connector uses). So the
+server needs nothing in `env` to get its three values, `WIKI_MODEL_ROOTS`,
+`WIKI_READONLY_ROOTS` and `WIKI_READER_BASE_URL`: they come from
+`nais/app.yaml`, and removing `WIKI_MODEL_ROOTS` there switches the tool off.
+Every other key the pod has is set to `""` in `env`: the names in the pod
+spec, the keys of the three `envFrom` secrets (Azure, Cloud SQL, the admin
+secret) and `DATABASE_URL`, which `build/nais-entrypoint.ts` copies from
+`DB_URL`. Inside the process, `build/wiki-sok-env.ts` deletes everything but
+the three before the MCP SDK loads; the blanking keeps the secrets out of the
+child's starting environment as well. `PATH` and `HOME` come from the image,
+not the pod, and stay: muninn finds `bun` through `PATH`. A key added to the
+pod later (a new secret key, a new `env` entry) reaches the child until it is
+added here.
 
-The file will hold two entries: the fag wiki search server (`build/wiki-sok.ts`,
-see the README), started over stdio, and `research` once huginn lands on nais.
-The `research` entry is:
+**`WIKI_READER_BASE_URL` is set in `nais/app.yaml`, never in `.mcp.json`.**
+`/chat` makes a link only of `[text](url)` or `<url>`, and only with an
+`http(s)` URL, so the tool's `lenke:` lines must be absolute. `nais/app.yaml`
+sets the base to `{{ ingress }}`, as it sets `MUNINN_ALLOWED_ORIGINS`, so the
+host is never typed twice. A value in the entry's `env` would override the
+pod's, and an empty one is invalid and makes both tools answer with an error.
+The deploy step "A bot that runs wiki-sok needs WIKI_READER_BASE_URL in
+app.yaml, never in .mcp.json" fails on either mistake (tested by
+`scripts/deploy-wiki-lenkebase-vakt.test.ts`). The persona tells the model to
+copy the `lenke:` value, character for character, into `[Sidetittel](<lenke>)`
+under «Kilder».
+
+**When the server fails.** From muninn `829da60d` (muninn #939), a server that fails to load is cached as failed and retried later
+instead of on every turn, and the turn's system message gets a `[Tool status]`
+line naming it. The persona answers that line, a missing `fagwiki_` tool and
+`Unknown tool` the same way: the bot cannot search the fag wiki right now. A
+server that dies is not restarted; a pod restart is the way back.
+
+**Still not here: huginn.** muninn's `research_knowledge` is a proxy to huginn
+at the bot's `knowledgeApiUrl`, and huginn is not on nais. Shipping it would
+give the model a tool that connection-refuses on every call. The Jira
+composer's `Full` depth stays unreachable (it needs the `code` and `yggdrasil`
+servers); its pre-flight fails cleanly, but says "the server is down" rather
+than "not in this instance". When huginn lands, the entry is
 
 ```json
 "research": { "type": "http", "url": "http://127.0.0.1:9190/mcp/melosys" }
 ```
 
-…plus a `knowledgeApiUrl` pointing at a huginn the pod can actually reach, and
-an `accessPolicy.outbound.rules` entry for it.
-
-The wiki-sok entry's `env` carries `WIKI_MODEL_ROOTS` and `WIKI_READONLY_ROOTS`.
-`WIKI_READER_BASE_URL` comes from the pod instead (below), so the `env` must
-not set it, not even to an empty string: an empty value is invalid and makes
-both tools answer with an error, as does any value that is not an `http(s)://`
-URL. Unset gives relative links, with no error.
-
-Two tasks for the step that adds the server (step 2b):
-
-- **`nais/app.yaml` sets `WIKI_READER_BASE_URL`; nobody types it.**
-  `nais/vars.json` holds the ingress once, on purpose (`_comment_ingresses`),
-  and `MUNINN_ALLOWED_ORIGINS` is derived from it in `nais/app.yaml`'s `env`.
-  A host copied by hand into `.mcp.json` is a second copy that goes stale when
-  the ingress moves. So step 2b adds, next to `MUNINN_ALLOWED_ORIGINS`:
-
-  ```yaml
-  - name: WIKI_READER_BASE_URL
-    value: "{{ ingress }}"
-  ```
-
-  muninn starts a stdio server with its own environment plus the entry's `env`
-  on top (`connectToServer` in muninn's `src/ai/mcp-tool-caller.ts`, which the
-  `openai-compat` connector uses to load the bot's tools), so the pod's value
-  reaches the server, and `build/wiki-sok-env.ts` keeps it.
-
-  An unset value gives relative links with no error, so a missing entry would
-  pass unnoticed. Step 2b therefore also adds a guard to the deploy workflow:
-  it fails when a bot's `.mcp.json` names `wiki-sok` and `nais/app.yaml` has
-  no `WIKI_READER_BASE_URL` entry.
-- **The persona tells the model to write the links as markdown links.**
-  muninn's chat makes a link only of `[text](url)` or `<url>`; a bare URL stays
-  plain text, absolute or not. The tools give a `lenke: <url>` line, so a link
-  in an answer is clickable only when the model writes it as `[title](url)`.
+…plus a `knowledgeApiUrl` pointing at a huginn the pod can reach, and an
+`accessPolicy.outbound.rules` entry for it.
 
 ## 5. `model` is pinned; `baseUrl` is the one the workflow writes
 

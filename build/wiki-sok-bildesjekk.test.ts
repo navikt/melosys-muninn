@@ -26,8 +26,9 @@ export async function connectToServer(bot, server, c, botDir) {
   writeFileSync(process.env.KOBLER_LOGG, JSON.stringify({ bot, server, c, botDir }));
   return { tools: VERKTØY.map((v) => ({ name: v.name })) };
 }
+// Miljøet som muninns connectToServer gir serveren: prosessens, med oppføringens env over.
 export async function callTool(bot, server, tool, args) {
-  return { content: [{ type: "text", text: les(cfg.args.at(-1), cfg.env ?? {}, args).tekst }] };
+  return { content: [{ type: "text", text: les(cfg.args.at(-1), { ...process.env, ...(cfg.env ?? {}) }, args).tekst }] };
 }
 export async function disconnectAll() {}
 `,
@@ -68,18 +69,25 @@ describe("delen «kobling»", () => {
     expect(r.ut).toContain("hopper over");
   });
 
-  test("starter serveren med command, args og env fra .mcp.json uendret, og leser en side", () => {
-    const env = { WIKI_MODEL_ROOTS: ROT, WIKI_READONLY_ROOTS: ROT };
+  test("starter serveren med command, args og env fra .mcp.json uendret, og leser en side med absolutt lenke", () => {
+    const env = { DB_PASSWORD: "", AZURE_APP_CLIENT_SECRET: "" };
     const r = kjør({ mcpServers: { "wiki-sok": oppføring(env) } });
     expect(r.ut).toContain("fagwiki_les gjennom connectToServer leser");
+    expect(r.ut).toContain("lenken begynner med WIKI_READER_BASE_URL");
     expect(r.kode).toBe(0);
     const logg = JSON.parse(readFileSync(LOGG, "utf8"));
     expect(logg).toEqual({ bot: "melosys", server: "wiki-sok", c: oppføring(env), botDir: path.dirname(r.fil) });
   });
 
-  test("feiler når env i .mcp.json mangler WIKI_MODEL_ROOTS", () => {
-    const r = kjør({ mcpServers: { "wiki-sok": oppføring({ WIKI_READONLY_ROOTS: ROT }) } });
+  test("feiler når env i .mcp.json blanker WIKI_MODEL_ROOTS fra poden", () => {
+    const r = kjør({ mcpServers: { "wiki-sok": oppføring({ WIKI_MODEL_ROOTS: "" }) } });
     expect(r.kode).toBe(1);
     expect(r.ut).toContain("FEIL: fagwiki_les gjennom connectToServer leste ikke");
+  });
+
+  test("feiler når env i .mcp.json gir en annen lenkebase enn poden", () => {
+    const r = kjør({ mcpServers: { "wiki-sok": oppføring({ WIKI_READER_BASE_URL: "https://annen.vert" }) } });
+    expect(r.kode).toBe(1);
+    expect(r.ut).toContain("ga ingen lenke med");
   });
 });

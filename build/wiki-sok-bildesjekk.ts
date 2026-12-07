@@ -13,8 +13,10 @@
  * Del «server» starter serveren direkte over stdio med JSON-RPC: tools/list,
  * avvisning av stier ut av roten, lesing av en side, og avvisning av roten når
  * WIKI_MODEL_ROOTS mangler. Del «kobling» starter serveren gjennom muninns
- * connectToServer med command, args og env fra .mcp.json, slik poden gjør. Står
- * det ingen wiki-sok-server der ennå, skrives det at delen hoppes over.
+ * connectToServer med command, args og env fra .mcp.json, slik poden gjør, med
+ * WIKI_MODEL_ROOTS, WIKI_READONLY_ROOTS og WIKI_READER_BASE_URL satt i
+ * prosessens miljø slik nais/app.yaml setter dem i poden. Står det ingen
+ * wiki-sok-server der ennå, skrives det at delen hoppes over.
  */
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +30,7 @@ const MCP_JSON = process.env.WIKI_SOK_MCP_JSON || path.join(MUNINN_APP, "bots/me
 const KOBLER = process.env.WIKI_SOK_KOBLER || path.join(MUNINN_APP, "src/ai/mcp-tool-caller.ts");
 const DELER = new Set((process.env.WIKI_SOK_DELER || "server,kobling").split(",").map((s) => s.trim()));
 const SIDE = sideNavn(25).relPath;
+const LENKEBASE = "https://bildesjekk.invalid";
 
 export interface McpOppføring {
   command?: string;
@@ -149,6 +152,11 @@ async function delKobling() {
   const rot = oppføring.args?.at(-1);
   if (!rot) feil(`${navn} i ${MCP_JSON} har ingen rot som siste argument`);
   lagFixtur(rot);
+  // Som i poden: de tre verdiene kommer fra nais/app.yaml, og connectToServer gir
+  // serveren prosessens miljø med .mcp.json-oppføringens env over.
+  process.env.WIKI_MODEL_ROOTS = rot;
+  process.env.WIKI_READONLY_ROOTS = rot;
+  process.env.WIKI_READER_BASE_URL = LENKEBASE;
   const kobler = (await import(KOBLER)) as {
     connectToServer: (bot: string, server: string, cfg: McpOppføring, botDir?: string) => Promise<{ tools: { name: string }[] }>;
     callTool: (bot: string, server: string, tool: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -163,6 +171,8 @@ async function delKobling() {
     const lest = svar?.content?.map((c) => c.text).join("\n") ?? "";
     if (!lest.includes(SØKEORD)) feil(`fagwiki_les gjennom connectToServer leste ikke ${SIDE}: ${lest.slice(0, 300)}`);
     ok(`fagwiki_les gjennom connectToServer leser ${SIDE}`);
+    if (!lest.includes(`\nlenke: ${LENKEBASE}/wiki?`)) feil(`fagwiki_les gjennom connectToServer ga ingen lenke med ${LENKEBASE}: ${lest.slice(0, 300)}`);
+    ok(`lenken begynner med WIKI_READER_BASE_URL fra miljøet`);
   } finally {
     await kobler.disconnectAll();
   }
