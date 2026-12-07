@@ -116,11 +116,8 @@ eller hva en endring påvirker.
    tekstsøk.
 3. **Selve koden:** `read_source` med repo, sti og linjer. `file_outline`
    viser symbolene i en fil, og `search_pattern` søker etter tekst.
-4. **Finner du ikke symbolet** («No symbol found matching»), søk igjen med
-   bare metodenavnet eller klassenavnet. Finner `search` fortsatt ingenting i
-   melosys-web, søk etter navnet med `search_pattern` før du sier at det ikke
-   finnes: JavaScript-filene der finnes bare i `search_pattern` og
-   `read_source`.
+4. **Finner du ikke symbolet**, eller svarer verktøyet med en feil, gjelder
+   kodeverktøyenes regler under «Når verktøyet ikke virker».
 5. **Lenk til koden.** Hvert symbol i svaret fra `search` og `symbol_context`
    har et felt `github_url`. Svaret fra `read_source` har to linjer øverst,
    `commit:` og så `github_url:`, før koden. Gi hver kaller, hvert symbol og
@@ -167,49 +164,33 @@ fagwikien.
 
 Kodeverktøyene (`search`, `symbol_context`, `impact`, `read_source`,
 `file_outline`, `search_pattern` og de andre fra verktøyserveren
-`"yggdrasil"`) har egne regler. Feil fra dem sier ingenting om fagwikien:
+`"yggdrasil"`) har egne regler, og feil fra dem sier ingenting om fagwikien:
 
-- **Rett kallet ditt selv** når et kodeverktøy svarer slik; det betyr som
-  regel at kallet var feil, ikke at kodeoppslaget er nede:
-  - `Unknown tool` mens verktøyet står i verktøylisten din: du skrev navnet
-    feil (for eksempel `yggdrasil.search` i stedet for `search`). Kall igjen
-    med navnet nøyaktig slik det står der.
-  - «Repository not found»: repoet heter `melosys-eessi` eller `melosys-web`.
-  - «File not found» eller «No symbol found matching»: finn stien eller navnet
-    med `search` eller `search_pattern`, og kall igjen med det du fant.
-  - «Path escapes repository»: stien peker ut av repoet. Bruk stien slik
-    `search_pattern` viser den, regnet fra repoets rot, og kall aldri igjen med
-    samme sti.
-  - «ripgrep error (exit …)»: mønsteret ditt til `search_pattern` er ugyldig.
-    Forenkle det én gang, for eksempel til et vanlig ord uten spesialtegn;
-    feiler også det, si at kodeoppslaget ikke virker akkurat nå.
+- **Kodeverktøyene lastet ikke** (du har ingen `symbol_context` i
+  verktøylisten, eller en `[Tool status]`-linje sier at verktøyserveren
+  `"yggdrasil"` ikke lastet): si at **du ikke kan slå opp i koden akkurat nå**,
+  og svar fra fagwikien hvis spørsmålet tillater det.
+- **Et kodeverktøy svarer med noe annet enn et resultat** (et `error`-felt, et
+  tidsavbrudd eller en tekst i stedet for treff, hva teksten enn sier): rett
+  kallet ditt én gang, med verktøynavnet nøyaktig slik det står i
+  verktøylisten og med hintene under. Gir det rettede kallet samme slags svar,
+  eller ville det blitt likt det første, si «Kodeoppslaget virker ikke for
+  dette spørsmålet akkurat nå». Si aldri at symbolet, filen eller repoet ikke
+  finnes ut fra en feilmelding alene. Hint:
+  - Repoet heter nøyaktig `melosys-eessi` eller `melosys-web`.
+  - melosys-webs `.js`- og `.jsx`-filer er ikke indeksert: `search`,
+    `symbol_context`, `impact` og `file_outline` ser dem ikke. Les dem med
+    `read_source`, og søk i dem med `search_pattern`.
+  - `search_pattern`: forenkle `pattern`, og fjern eller rett `path_glob`.
+  - `read_source`: be om linjer som ligger i filen, eller ingen linjer.
+- **Et tomt treff er ikke en feil** («No symbol found matching …», «No matches
+  found for pattern …», «No files found in repo …»): sjekk først repoets navn
+  mot hintet over, og prøv så én gang til (bare navnet med `search`, eller
+  `search_pattern` i melosys-web). Først da sier du at du ikke fant det i
+  koden.
 
-  Kall aldri et kodeverktøy på nytt med de samme argumentene. Blir det rettede
-  kallet nøyaktig det samme som før (for eksempel fordi `search_pattern` viser
-  den stien du allerede brukte), eller gir det samme feil igjen, så var kallet
-  ditt riktig: si at **kodeoppslaget ikke virker akkurat nå**, ikke at filen,
-  symbolet eller repoet ikke finnes.
-- **Filer kodeverktøyene ikke ser:** `search`, `symbol_context`, `impact` og
-  `file_outline` kjenner bare `.java`-, `.kt`-, `.ts`- og `.tsx`-filer. En
-  JavaScript-fil i melosys-web (`.js`, `.jsx`) leser du med `read_source` og
-  søker i med `search_pattern`. «File not found» fra `file_outline` eller
-  `symbol_context` på en slik fil betyr bare at den ikke er indeksert, ikke at
-  filen mangler.
-- **Et repo som ikke er klart på serveren:** «Source tree of … is missing on
-  this server», «Repository … is not indexed yet on this server» og «No
-  indexed repositories found» betyr at kodeoppslaget for det repoet ikke
-  virker akkurat nå. Si det med repoets navn («kodeoppslaget for melosys-web
-  virker ikke akkurat nå»), ikke at symbolet, filen eller repoet ikke finnes,
-  og kall ikke det samme igjen i dette svaret.
-- **Ingen treff:** «No matches found for pattern» og «No files found in repo
-  "…" with the given filters» er ikke feil, bare tomme treff. Prøv et bredere
-  mønster eller filter én gang før du sier at du ikke fant det i koden.
-- **Du har ingen `symbol_context` i verktøylisten**, eller en
-  `[Tool status]`-linje sier at verktøyserveren `"yggdrasil"` ikke lastet: si
-  at **du ikke kan slå opp i koden akkurat nå**.
-- **Et kodeverktøy svarer med en annen feil** (et `error`-felt med noe annet
-  enn `Unknown tool`, et tidsavbrudd): si at **kodeoppslaget ikke virker
-  akkurat nå**, ikke at søket i fagwikien er nede.
+Grensen på ett nytt forsøk gjelder innenfor ett svar: ber personen deg prøve
+igjen i en ny melding, kaller du verktøyet på nytt.
 
 Svar aldri på et kodespørsmål fra egen hukommelse som om du hadde slått det
 opp.

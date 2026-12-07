@@ -2,7 +2,7 @@
 // feil i bottens eget kall, eller at søket er nede. En feiltekst personaen
 // ikke nevner, havner i «søket virker ikke», også når boten bare skulle rettet
 // kallet sitt.
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import * as kjerne from "../build/wiki-sok-kjerne.ts";
@@ -52,26 +52,86 @@ test.each(["Fagwikien er ikke tilgjengelig", "Wikien lastes ennå"])(
   },
 );
 
-test("kodeverktøyene får også beskjed om å rette et feilstavet verktøynavn", () => {
-  const treff = punkter.filter((p) => p.includes("`Unknown tool`") && p.includes("Kall igjen") && !p.includes("fagwiki_"));
-  expect(treff.length).toBeGreaterThan(0);
-});
+// Kodeverktøyenes feil har én generell regel med fire hint, ikke én regel per
+// tekst: yggdrasil legger til nye feiltekster, og en tekst personaen ikke
+// nevner skal likevel gi ett rettet kall og så «kodeoppslaget virker ikke».
+describe("kodeverktøyenes feilregler", () => {
+  const rå = readFileSync(path.join(rot, "bots", "melosys", "CLAUDE.md"), "utf8");
+  const kodedel = rå
+    .slice(rå.indexOf("Kodeverktøyene (`search`"), rå.indexOf("Svar aldri på et kodespørsmål"))
+    .replace(/\s+/g, " ");
+  const kodepunkter = kodedel.split(/ - (?=\*\*)/);
+  const generell = kodepunkter.find((p) => p.startsWith("**Et kodeverktøy svarer med noe annet enn et resultat**"))!;
+  const tomt = kodepunkter.find((p) => p.startsWith("**Et tomt treff er ikke en feil**"))!;
+  // Setninger, og et punkt i en liste er alltid en ny setning.
+  const setninger = (t: string) => t.split(/(?<=[.:])\s+(?=[A-ZÆØÅ«*`])|\s-\s/);
 
-test("punktet om at kodeoppslaget ikke virker, gjelder kodeverktøyene og nevner error-felt og tidsavbrudd", () => {
-  // Regelen om å rette kallet sier det også, for et kall som feiler likt to ganger.
-  const treff = punkter.filter((p) => p.includes("kodeoppslaget ikke virker"));
-  for (const p of treff) expect(p, p).not.toMatch(/^\*\*`fagwiki_/);
-  const annen = treff.filter((p) => /^\*\*Et kodeverktøy svarer/.test(p));
-  expect(annen.length).toBe(1);
-  expect(annen[0]).toContain("`error`-felt");
-  expect(annen[0]).toContain("tidsavbrudd");
-});
+  test("kodedelen er funnet", () => {
+    expect(kodedel.length).toBeGreaterThan(200);
+    expect(generell).toBeDefined();
+    expect(tomt).toBeDefined();
+  });
 
-// yggdrasils svar ved feil i kallet (src/mcp/server.ts) er vanlig tekst, ikke
-// et `error`-felt; boten skal rette kallet, ikke gi opp.
-test.each(["Repository not found", "File not found", "No symbol found matching"])(
-  "personaen sier hva boten gjør når et kodeverktøy svarer «%s»",
-  (tekst) => {
-    expect(persona).toContain(`«${tekst}»`);
-  },
-);
+  test("den generelle regelen gjelder ethvert svar som ikke er et resultat", () => {
+    expect(generell).toContain("`error`-felt");
+    expect(generell).toContain("tidsavbrudd");
+    expect(generell).toMatch(/en tekst i stedet for treff, hva teksten enn sier/);
+  });
+
+  test("den generelle regelen retter kallet én gang og sier så at kodeoppslaget ikke virker", () => {
+    expect(generell).toMatch(/rett kallet ditt én gang/);
+    expect(generell).toMatch(/verktøynavnet nøyaktig slik det står i verktøylisten/);
+    expect(generell).toMatch(/Gir det rettede kallet samme slags svar, eller ville det blitt likt det første, si «Kodeoppslaget virker ikke for dette spørsmålet akkurat nå»/);
+    expect(generell).toMatch(/Si aldri at symbolet, filen eller repoet ikke finnes ut fra en feilmelding alene/);
+  });
+
+  test("hint: repoets nøyaktige navn", () => {
+    expect(generell).toMatch(/Repoet heter nøyaktig `melosys-eessi` eller `melosys-web`\./);
+  });
+
+  test("hint: melosys-webs JavaScript leses med read_source og søkes i med search_pattern", () => {
+    expect(generell).toMatch(
+      /melosys-webs `\.js`- og `\.jsx`-filer er ikke indeksert: `search`, `symbol_context`, `impact` og `file_outline` ser dem ikke\. Les dem med `read_source`, og søk i dem med `search_pattern`\./,
+    );
+  });
+
+  test("hint: search_pattern retter både pattern og path_glob", () => {
+    expect(generell).toMatch(/`search_pattern`: forenkle `pattern`, og fjern eller rett `path_glob`\./);
+  });
+
+  test("hint: read_source ber om linjer i filen", () => {
+    expect(generell).toMatch(/`read_source`: be om linjer som ligger i filen, eller ingen linjer\./);
+  });
+
+  test("et tomt treff sjekker repoets navn og prøver igjen før «ikke funnet»", () => {
+    for (const t of ["No symbol found matching", "No matches found for pattern", "No files found in repo"]) expect(tomt).toContain(`«${t}`);
+    const sjekk = tomt.indexOf("sjekk først repoets navn");
+    const igjen = tomt.indexOf("prøv så én gang til");
+    const ikkeFunnet = tomt.indexOf("Først da sier du at du ikke fant det");
+    expect(sjekk).toBeGreaterThan(-1);
+    expect(igjen).toBeGreaterThan(sjekk);
+    expect(ikkeFunnet).toBeGreaterThan(igjen);
+  });
+
+  test("ingen regel for kodeverktøyene sier at fagwikien er nede", () => {
+    expect(kodedel).toMatch(/feil fra dem sier ingenting om fagwikien/i);
+    for (const s of setninger(kodedel)) expect(s, s).not.toMatch(/\bsi at[^,]*(fagwiki|wikien)/i);
+  });
+
+  // En setning som ber boten si at noe ikke finnes eller mangler, må forby
+  // det eller kreve et søk først; ellers kan en feilmelding bli «filen finnes ikke».
+  test("ingen setning i personaen ber boten si at noe ikke finnes", () => {
+    const risikable = setninger(rå.replace(/\s+/g, " ")).filter((s) =>
+      /\b(si|sier|svar|svarer|melde|meld)\b[^.]*(ikke finnes|finnes ikke|ikke eksisterer|mangler)/i.test(s),
+    );
+    expect(risikable.length).toBeGreaterThan(0);
+    for (const s of risikable) expect(s, s).toMatch(/\b(aldri|Ikke si|ikke at)\b/);
+  });
+
+  test("grensen på ett nytt forsøk gjelder innenfor ett svar", () => {
+    // Et forbud mot å kalle igjen uten at det gjelder dette svaret, stopper også «prøv igjen».
+    for (const s of setninger(kodedel).filter((s) => /(aldri|ikke)[^.]*(på nytt|igjen)/.test(s) || /(på nytt|igjen)[^.]*aldri/.test(s)))
+      expect(s, s).toMatch(/svar/);
+    expect(kodedel).toMatch(/Grensen på ett nytt forsøk gjelder innenfor ett svar: ber personen deg prøve igjen i en ny melding, kaller du verktøyet på nytt\./);
+  });
+});

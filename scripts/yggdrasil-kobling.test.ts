@@ -136,8 +136,8 @@ describe("nais/yggdrasil/app.yaml", () => {
   test("personaen hevder ikke kode fra et repo utenfor YGGDRASIL_REPOS", () => {
     const fete = [...new Set([...persona.matchAll(/\*\*(melosys-[A-Za-z0-9._-]+)\*\*/g)].map((m) => m[1]!))].sort();
     expect(fete).toEqual(repoNavn());
-    // Feilregelen for «Repository not found» gir modellen repoenes navn.
-    const regel = /«Repository not found»: repoet heter ([^.]*)\./.exec(persona);
+    // Hintet i kodeverktøyenes feilregel gir modellen repoenes navn.
+    const regel = /Repoet heter nøyaktig ([^.]*)\./.exec(persona);
     expect(regel).not.toBeNull();
     const iRegel = [...regel![1]!.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).sort();
     expect(iRegel).toEqual(repoNavn());
@@ -188,7 +188,7 @@ describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
     expect(persona).toMatch(/I melosys-web er bare TypeScript-filene [^;]*indeksert; JavaScript-filene [^;]*`search_pattern` og `read_source`\./);
   });
 
-  test("ber om search_pattern før boten sier at noe i melosys-web ikke finnes", () => {
-    expect(persona).toMatch(/Finner `search` [^.]*ingenting i melosys-web, søk [^.]*`search_pattern` før du sier at det ikke finnes/);
+  test("ber om search_pattern i melosys-web før boten sier at den ikke fant noe", () => {
+    expect(persona).toMatch(/prøv så én gang til \([^)]*`search_pattern` i melosys-web\)\. Først da sier du at du ikke fant det/);
   });
 });
