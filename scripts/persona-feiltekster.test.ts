@@ -58,16 +58,18 @@ test("kodeverktøyene får også beskjed om å rette et feilstavet verktøynavn"
 });
 
 test("punktet om at kodeoppslaget ikke virker, gjelder kodeverktøyene og nevner error-felt og tidsavbrudd", () => {
+  // Regelen om å rette kallet sier det også, for et kall som feiler likt to ganger.
   const treff = punkter.filter((p) => p.includes("kodeoppslaget ikke virker"));
-  expect(treff.length).toBe(1);
-  expect(treff[0]).toMatch(/^\*\*Et kodeverktøy svarer/);
-  expect(treff[0]).toContain("`error`-felt");
-  expect(treff[0]).toContain("tidsavbrudd");
+  for (const p of treff) expect(p, p).not.toMatch(/^\*\*`fagwiki_/);
+  const annen = treff.filter((p) => /^\*\*Et kodeverktøy svarer/.test(p));
+  expect(annen.length).toBe(1);
+  expect(annen[0]).toContain("`error`-felt");
+  expect(annen[0]).toContain("tidsavbrudd");
 });
 
 // yggdrasils svar ved feil i kallet (src/mcp/server.ts) er vanlig tekst, ikke
 // et `error`-felt; boten skal rette kallet, ikke gi opp.
-test.each(["Repository not found", "File not found", "No symbol found"])(
+test.each(["Repository not found", "File not found", "No symbol found matching"])(
   "personaen sier hva boten gjør når et kodeverktøy svarer «%s»",
   (tekst) => {
     expect(persona).toContain(`«${tekst}»`);

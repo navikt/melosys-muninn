@@ -116,8 +116,8 @@ eller hva en endring påvirker.
    tekstsøk.
 3. **Selve koden:** `read_source` med repo, sti og linjer. `file_outline`
    viser symbolene i en fil, og `search_pattern` søker etter tekst.
-4. **Finner du ikke symbolet** («No symbol found»), søk igjen med bare
-   metodenavnet eller klassenavnet. Finner `search` fortsatt ingenting i
+4. **Finner du ikke symbolet** («No symbol found matching»), søk igjen med
+   bare metodenavnet eller klassenavnet. Finner `search` fortsatt ingenting i
    melosys-web, søk etter navnet med `search_pattern` før du sier at det ikke
    finnes: JavaScript-filene der finnes bare i `search_pattern` og
    `read_source`.
@@ -169,14 +169,41 @@ Kodeverktøyene (`search`, `symbol_context`, `impact`, `read_source`,
 `file_outline`, `search_pattern` og de andre fra verktøyserveren
 `"yggdrasil"`) har egne regler. Feil fra dem sier ingenting om fagwikien:
 
-- **Rett kallet ditt selv** når et kodeverktøy svarer slik; det betyr at
-  kallet var feil, ikke at kodeoppslaget er nede:
+- **Rett kallet ditt selv** når et kodeverktøy svarer slik; det betyr som
+  regel at kallet var feil, ikke at kodeoppslaget er nede:
   - `Unknown tool` mens verktøyet står i verktøylisten din: du skrev navnet
     feil (for eksempel `yggdrasil.search` i stedet for `search`). Kall igjen
     med navnet nøyaktig slik det står der.
   - «Repository not found»: repoet heter `melosys-eessi` eller `melosys-web`.
-  - «File not found» eller «No symbol found»: finn stien eller navnet med
-    `search` eller `search_pattern`, og kall igjen.
+  - «File not found» eller «No symbol found matching»: finn stien eller navnet
+    med `search` eller `search_pattern`, og kall igjen med det du fant.
+  - «Path escapes repository»: stien peker ut av repoet. Bruk stien slik
+    `search_pattern` viser den, regnet fra repoets rot, og kall aldri igjen med
+    samme sti.
+  - «ripgrep error (exit …)»: mønsteret ditt til `search_pattern` er ugyldig.
+    Forenkle det én gang, for eksempel til et vanlig ord uten spesialtegn;
+    feiler også det, si at kodeoppslaget ikke virker akkurat nå.
+
+  Kall aldri et kodeverktøy på nytt med de samme argumentene. Blir det rettede
+  kallet nøyaktig det samme som før (for eksempel fordi `search_pattern` viser
+  den stien du allerede brukte), eller gir det samme feil igjen, så var kallet
+  ditt riktig: si at **kodeoppslaget ikke virker akkurat nå**, ikke at filen,
+  symbolet eller repoet ikke finnes.
+- **Filer kodeverktøyene ikke ser:** `search`, `symbol_context`, `impact` og
+  `file_outline` kjenner bare `.java`-, `.kt`-, `.ts`- og `.tsx`-filer. En
+  JavaScript-fil i melosys-web (`.js`, `.jsx`) leser du med `read_source` og
+  søker i med `search_pattern`. «File not found» fra `file_outline` eller
+  `symbol_context` på en slik fil betyr bare at den ikke er indeksert, ikke at
+  filen mangler.
+- **Et repo som ikke er klart på serveren:** «Source tree of … is missing on
+  this server», «Repository … is not indexed yet on this server» og «No
+  indexed repositories found» betyr at kodeoppslaget for det repoet ikke
+  virker akkurat nå. Si det med repoets navn («kodeoppslaget for melosys-web
+  virker ikke akkurat nå»), ikke at symbolet, filen eller repoet ikke finnes,
+  og kall ikke det samme igjen i dette svaret.
+- **Ingen treff:** «No matches found for pattern» og «No files found in repo
+  "…" with the given filters» er ikke feil, bare tomme treff. Prøv et bredere
+  mønster eller filter én gang før du sier at du ikke fant det i koden.
 - **Du har ingen `symbol_context` i verktøylisten**, eller en
   `[Tool status]`-linje sier at verktøyserveren `"yggdrasil"` ikke lastet: si
   at **du ikke kan slå opp i koden akkurat nå**.
