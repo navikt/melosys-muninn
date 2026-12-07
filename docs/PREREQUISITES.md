@@ -702,7 +702,8 @@ nothing else.
 
 **The bot searches it.** `bots/melosys/.mcp.json` starts the fag wiki search
 server (`build/wiki-sok.ts`) on `/tmp/wikis/melosys-fagwiki`, and the persona
-tells the model to look there first. Three entries in `nais/app.yaml` belong
+tells the model to look there first, unless the question is about the code
+itself (`yggdrasil.md`). Three entries in `nais/app.yaml` belong
 to that:
 
 - `WIKI_MODEL_ROOTS=/tmp/wikis/melosys-fagwiki`: the roots whose pages a bot's

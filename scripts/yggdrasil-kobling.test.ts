@@ -107,6 +107,8 @@ describe("nais/yggdrasil/app.yaml", () => {
       navn.add(r.name as string);
       const m = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\.git$/.exec(r.url as string);
       expect(m).not.toBeNull();
+      // Bare offentlige navikt-repoer: imaget har ingen GitHub-tilgang.
+      expect(m![1]).toBe("navikt");
       // Navnet er det boten og personaen kaller repoet; det skal være repoets eget.
       expect(m![2]).toBe(r.name as string);
       if (r.languages !== undefined) {
@@ -119,12 +121,26 @@ describe("nais/yggdrasil/app.yaml", () => {
     }
   });
 
-  // Personaen sier hvilke repoer boten har kode fra; et repo lagt til eller
-  // fjernet her må stå der også.
+  // Personaen sier hvilke repoer boten har kode fra, med navnet i fet skrift;
+  // et repo lagt til eller fjernet her må legges til eller fjernes der også.
+  const repoNavn = () =>
+    (JSON.parse(ygg.app.spec.env!.find((e) => e.name === "YGGDRASIL_REPOS")!.value as string) as { name: string }[])
+      .map((r) => r.name)
+      .sort();
+  const persona = les("bots", "melosys", "CLAUDE.md").replace(/\s+/g, " ");
+
   test("personaen nevner hvert repo i YGGDRASIL_REPOS", () => {
-    const repoer = JSON.parse(ygg.app.spec.env!.find((e) => e.name === "YGGDRASIL_REPOS")!.value as string) as { name: string }[];
-    const persona = les("bots", "melosys", "CLAUDE.md");
-    for (const r of repoer) expect(persona).toContain(`**${r.name}**`);
+    for (const navn of repoNavn()) expect(persona).toContain(`**${navn}**`);
+  });
+
+  test("personaen hevder ikke kode fra et repo utenfor YGGDRASIL_REPOS", () => {
+    const fete = [...new Set([...persona.matchAll(/\*\*(melosys-[A-Za-z0-9._-]+)\*\*/g)].map((m) => m[1]!))].sort();
+    expect(fete).toEqual(repoNavn());
+    // Feilregelen for «Repository not found» gir modellen repoenes navn.
+    const regel = /«Repository not found»: repoet heter ([^.]*)\./.exec(persona);
+    expect(regel).not.toBeNull();
+    const iRegel = [...regel![1]!.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).sort();
+    expect(iRegel).toEqual(repoNavn());
   });
 });
 

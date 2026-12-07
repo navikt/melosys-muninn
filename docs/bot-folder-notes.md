@@ -71,12 +71,15 @@ stays off.
 
 The bot has two tool servers: `yggdrasil`, the code tools (at the end of this
 section), and `wiki-sok`, the fag wiki search (`build/wiki-sok.ts`, see the
-README). It gives the model two tools, `fagwiki_sok` and `fagwiki_les`,
-over the mirrored `melosys-fagwiki` root and nothing outside it. The persona
-(`CLAUDE.md`) names those two tools as the bot's only source and gives the
-answers for the three failure cases (no tools, a tool error, the wiki still
-loading), with the tool's and muninn's own wording, so none of them reads as a
-gap in the wiki.
+README). `wiki-sok` gives the model two tools, `fagwiki_sok` and
+`fagwiki_les`, over the mirrored `melosys-fagwiki` root and nothing outside
+it. The persona (`CLAUDE.md`) names two tool sets as the bot's only sources:
+those two fag wiki tools, and the code tools for melosys-eessi and
+melosys-web. For each set it gives the answers for the failure cases, with
+the tools' and muninn's own wording: for the fag wiki no tools, a tool error
+and the wiki still loading, so none of them reads as a gap in the wiki; for
+the code tools no tools, a call to correct and any other error, so a code
+failure never reads as the fag wiki being down.
 
 ```json
 "wiki-sok": {
