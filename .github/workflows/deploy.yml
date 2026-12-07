@@ -800,9 +800,11 @@ jobs:
       # runtime carries two (libacl1, libsystemd0) that no rebuild can clear.
       # No global ignore-unfixed, so an unfixed Critical still stops.
       #
-      # build/trivy-unntak.json exempts listed (CVE, package) pairs until a
-      # date; build/trivy-vurdering.jq applies it, and a malformed list stops
-      # the deploy. See docs/runtime-image.md.
+      # build/trivy-unntak.json exempts a fixable High whose (CVE, package)
+      # pair it lists, until a date; a Critical is never exempt, listed or not.
+      # build/trivy-vurdering.jq applies the list, and a malformed list stops
+      # the deploy. See docs/runtime-image.md. Tested by
+      # scripts/deploy-trivy-unntak-vakt.test.ts, which runs this body.
       #
       # Scans the pulled digest through `docker save`, not the daemon socket:
       # the socket path failed on a containerd image store when this was

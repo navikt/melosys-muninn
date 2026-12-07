@@ -5,8 +5,9 @@
 #
 # Output: {problems: [..], accepted: [..], blocking: N}. Any problem means the
 # list is malformed and the deploy stops (blocking is then null). A finding
-# blocks when it is Critical, or High with a fixed version, unless an entry
-# whose `until` is on or after $today names both its CVE and its package.
+# blocks when it is Critical, or High with a fixed version. Only such a High is
+# exempt, when an entry whose `until` is on or after $today names both its CVE
+# and its package; a Critical always blocks. Runs on jq 1.7 and later.
 
 def is_date:
   type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -43,7 +44,10 @@ def entry_problems($i; $today):
     | [ .Results[]?.Vulnerabilities[]?
         | select(.Severity == "CRITICAL" or (.Severity == "HIGH" and (.FixedVersion // "") != ""))
         | . as $f
-        | {f: $f, entry: first($live[] | select(.cve == $f.VulnerabilityID and any(.packages[]; . == $f.PkgName))) // null}
+        | {f: $f,
+           entry: (if $f.Severity == "HIGH"
+                   then (first($live[] | select(.cve == $f.VulnerabilityID and any(.packages[]; . == $f.PkgName))) // null)
+                   else null end)}
       ] as $found
     | { problems: [],
         accepted: [$found[] | select(.entry != null)

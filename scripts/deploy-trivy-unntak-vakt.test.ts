@@ -114,6 +114,20 @@ describe.skipIf(!Bun.which("jq") || !Bun.which("bash"))("deploy.yml: trivy-unnta
     expect(r.ut).toContain("::error::1 Critical or fixable High finding(s)");
   });
 
+  test("en listet CVE og pakke rangert Critical blokkerer, med fiks", () => {
+    const r = kjør(rapport([...KJØRINGEN, funn("CRITICAL", "openssl", CVER[0]!, FIKS)]), LISTA);
+    expect(r.kode).toBe(1);
+    expect(r.godtatt).toHaveLength(6);
+    expect(r.ut).toContain("::error::1 Critical or fixable High finding(s)");
+  });
+
+  test("en listet CVE og pakke rangert Critical blokkerer, uten fiks", () => {
+    const r = kjør(rapport([...KJØRINGEN, funn("CRITICAL", "openssl", CVER[0]!)]), LISTA);
+    expect(r.kode).toBe(1);
+    expect(r.godtatt).toHaveLength(6);
+    expect(r.ut).toContain("::error::1 Critical or fixable High finding(s)");
+  });
+
   test("en High uten fiks blokkerer ikke, og en tom liste unntar ingenting", () => {
     expect(kjør(rapport([funn("HIGH", "libacl1", "CVE-2026-54369")]), []).kode).toBe(0);
     const r = kjør(rapport(KJØRINGEN), []);
@@ -137,6 +151,7 @@ describe.skipIf(!Bun.which("jq") || !Bun.which("bash"))("deploy.yml: trivy-unnta
     ["fila er ikke JSON", null, "[{", "could not evaluate the trivy report against deploy/build/trivy-unntak.json"],
     ["fila er tom", null, "", "the list must be one JSON array"],
     ["fila er et objekt", { cve: CVER[0] }, undefined, "the list must be one JSON array"],
+    ["fila har to JSON-verdier", null, `[] ${JSON.stringify(LISTA)}`, "the list must be one JSON array of entries"],
     ["oppføringen er ikke et objekt", ["CVE-2026-107494"], undefined, "entry 0 is not an object"],
     ["mangler cve", [oppføring(CVER[0]!, { cve: undefined })], undefined, "entry 0 has no cve id"],
     ["tom cve", [oppføring("  ")], undefined, "entry 0 has no cve id"],
