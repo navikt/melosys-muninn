@@ -1,6 +1,6 @@
 name: deploy-yggdrasil
 
-# Builds an image from PUBLIC yggdrasil at a pinned ref with
+# Builds an image from PUBLIC yggdrasil at the dispatched ref with
 # build/Dockerfile.yggdrasil (Docker Hardened Images Bun runtime, plus git and
 # ripgrep copied from the build stage), pushes it to the team's GAR, checks and
 # scans the pushed digest, and deploys that digest to prod-gcp as
@@ -41,8 +41,9 @@ env:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    # This workflow has not run yet. Known: deploy.yml's 43 runs (Sep-Dec 2026)
-    # took at most 18 min, its successful ones 3-11 min; Trivy's own timeout is
+    # This workflow has not run yet. Known: deploy.yml's 43 runs (2026-09-12 to
+    # 2026-12-07) took at most 18 min 43 s (run 37362902145, a failure), its
+    # successful ones 3.6-11.0 min; Trivy's own timeout is
     # 15 min; nais/deploy waits up to 10 min for the rollout (default TIMEOUT,
     # DefaultDeployTimeout in pkg/deployclient). 45 is a margin over those;
     # revisit after the first run.
@@ -80,7 +81,7 @@ jobs:
           fi
           echo "::error::'$REF' is neither a tag in $YGGDRASIL_REPO nor a full 40-character commit SHA"; exit 1
 
-      - name: Check out public yggdrasil at the pinned ref
+      - name: Check out public yggdrasil at the dispatched ref
         uses: actions/checkout@v4
         with:
           repository: ${{ env.YGGDRASIL_REPO }}
