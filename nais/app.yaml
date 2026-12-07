@@ -287,6 +287,13 @@ spec:
     # the day a second ingress comes back, the list follows it.
     - name: MUNINN_ALLOWED_ORIGINS
       value: "{{ ingress }}"
+    # The fag wiki search server (bots/melosys/.mcp.json) puts this in front of
+    # every page link it returns, because /chat shows only absolute http(s)
+    # links. Derived from the ingress for the same reason as the line above.
+    # Set here only: the server inherits it from the pod, and a value in
+    # .mcp.json's `env` would override this one (deploy.yml refuses that).
+    - name: WIKI_READER_BASE_URL
+      value: "{{ ingress }}"
 
     # --- the model -----------------------------------------------------------
     # Vertex, via the workload-identity SA granted above. No key anywhere.
@@ -347,6 +354,15 @@ spec:
       value: "melosys-felles=/tmp/wikis/melosys-felles,melosys-fagwiki=/tmp/wikis/melosys-fagwiki"
     - name: WIKI_READONLY_ROOTS
       value: "/tmp/wikis/melosys-felles,/tmp/wikis/melosys-fagwiki"
+    # The roots whose pages a bot's own search tool may send to the model. The
+    # fag wiki only: the melosys bot's search server (bots/melosys/.mcp.json)
+    # serves its root only when it is in both this list and
+    # WIKI_READONLY_ROOTS, both inherited from the pod, so removing this entry
+    # switches the tool off. muninn still refuses its own model features on
+    # the root and tells readers of the wiki the bot may search it. Needs a
+    # muninn ref that reads it; deploy.yml checks that.
+    - name: WIKI_MODEL_ROOTS
+      value: "/tmp/wikis/melosys-fagwiki"
     # The project NUMBER that must own each mirrored bucket; both live in
     # gcp_project. The mirror reads a bucket's owning project before it
     # mirrors anything, and refuses one owned by another project. The bucket
@@ -389,3 +405,10 @@ spec:
     # viewer's stored choice still win. An older muninn ref ignores it.
     - name: WIKI_DEFAULT_LENS
       value: "melosys-felles=overview"
+
+    # --- traces ----------------------------------------------------------------
+    # Tool results are otherwise kept on trace spans in the database for the
+    # trace retention (7 days). With the fag wiki search on, those results are
+    # wiki text; the pages are already in the bucket and need no third copy.
+    - name: TRACING_CAPTURE_TOOL_OUTPUTS
+      value: "false"

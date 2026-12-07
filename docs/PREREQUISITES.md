@@ -700,7 +700,34 @@ overview only for `melosys-felles`). It has its own private bucket
 entry in `WIKI_BUCKET_MIRRORS`, `WIKI_EXTRA` and `WIKI_READONLY_ROOTS`, and
 pinned by the same `felles_wiki_project_number`, because both buckets are in
 `gcp_project`. The same rule holds: this repo holds the bucket's name and
-nothing else. The bot does not search it yet.
+nothing else.
+
+**The bot searches it.** `bots/melosys/.mcp.json` starts the fag wiki search
+server (`build/wiki-sok.ts`) on `/tmp/wikis/melosys-fagwiki`, and the persona
+tells the model to look there first. Three entries in `nais/app.yaml` belong
+to that:
+
+- `WIKI_MODEL_ROOTS=/tmp/wikis/melosys-fagwiki`: the roots whose pages a bot's
+  own tool may send to the model. The server serves its root only when the
+  root is in both this list and `WIKI_READONLY_ROOTS`, so removing the entry
+  switches the search off. muninn keeps its own model features off on the
+  root and tells the wiki's readers that the bot may search it. The deploy
+  step "WIKI_MODEL_ROOTS in app.yaml needs a muninn ref that reads it"
+  refuses a ref whose `src/config.ts` does not name it (before muninn #938,
+  `27d96a1a`). A bot running wiki-sok also needs muninn #939 (`829da60d` or
+  later) for the `[Tool status]` line the persona answers; no step checks
+  that, so pick the ref yourself.
+- `WIKI_READER_BASE_URL="{{ ingress }}"`: the link base for the search
+  results, because `/chat` shows only absolute links. It is set in `app.yaml`
+  and never in `.mcp.json`; a deploy step refuses both a missing value and one
+  in `.mcp.json`.
+- `TRACING_CAPTURE_TOOL_OUTPUTS=false`: tool results, which are now wiki text,
+  are not kept on trace spans in the database.
+
+Memory extraction stays off for every Entra session (muninn's
+`extractionsForcedOff`), so a search answer never becomes a shared memory; no
+setting is needed for that. What the search process inherits and what it is
+blanked from is in `bot-folder-notes.md` §4.
 
 Real pages are published through huginn-nav's `scripts/wiki/publiser-fagwiki.sh`,
 which calls `scripts/publiser-felles-wiki.ts --bucket melosys-fagwiki`, so
@@ -761,8 +788,9 @@ first. Only the write proof in step 5 below calls the script directly.
 
 - **prod-gcp, since 2026-10.** v1 ran in dev-gcp as `melosys-muninn-q2`.
   Retention of colleague chat content is still open; see `SECURITY.md`.
-- **Chat-only.** No huginn on nais in v1, so the bot has no knowledge tools and
-  its persona says so. See `bot-folder-notes.md` §4.
+- **One tool, the fag wiki search.** No huginn on nais, so the bot's only
+  source is the fag wiki above, and its persona says so. See
+  `bot-folder-notes.md` §4.
 - **One replica.** A correctness constraint, not capacity. The rollout is
   surge-first: during a deploy two pods run while the new one boots, and both
   serve for a few seconds. See the comment in `nais/app.yaml`.
