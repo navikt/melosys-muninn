@@ -112,10 +112,16 @@ sets the base to `{{ ingress }}`, as it sets `MUNINN_ALLOWED_ORIGINS`, so the
 host is never typed twice. A value in the entry's `env` would override the
 pod's, and an empty one is invalid and makes both tools answer with an error.
 The deploy step "A bot that runs wiki-sok needs WIKI_READER_BASE_URL in
-app.yaml, never in .mcp.json" fails on either mistake (tested by
+app.yaml, never in .mcp.json" fails when an entry's `env` sets it, when
+`nais/app.yaml` has no `- name: WIKI_READER_BASE_URL` entry whose `value:` is
+`"{{ ingress }}"` or an `https://` URL, and when the server's root (the last
+argument) is not a whole entry of both `WIKI_MODEL_ROOTS` and
+`WIKI_READONLY_ROOTS` there (tested by
 `scripts/deploy-wiki-lenkebase-vakt.test.ts`). The persona tells the model to
-copy the `lenke:` value, character for character, into `[Sidetittel](<lenke>)`
-under «Kilder».
+copy the `lenke:` value, character for character, into a plain Markdown link
+(`[Sidetittel](https://…/wiki?wiki=melosys-fagwiki&relPath=…)`) under
+«Kilder». Never angle brackets around the URL: `/chat` shows that form as
+plain text (`scripts/persona-lenkemal.test.ts` refuses it in every persona).
 
 **When the server fails.** From muninn `829da60d` (muninn #939), a server that fails to load is cached as failed and retried later
 instead of on every turn, and the turn's system message gets a `[Tool status]`

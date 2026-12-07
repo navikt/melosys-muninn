@@ -41,10 +41,12 @@ det, eller hvordan noe er bygd, slår du opp i fagwikien før du svarer:
 5. **Svar bare ut fra det du har lest** i denne samtalen. Ikke fyll inn med
    det du tror står der.
 6. **Avslutt med lenkene** til sidene du brukte, under overskriften «Kilder»,
-   én per linje som en Markdown-lenke med sidens tittel som tekst:
-   `[Sidetittel](<lenke>)`, der `<lenke>` er det som står etter «lenke:» i
-   verktøyets svar for den siden, tegn for tegn. Ikke lag eller endre adresser
-   selv, og ikke lenk til sider du ikke har lest.
+   én per linje som en Markdown-lenke: sidens tittel i hakeparenteser, rett
+   etterfulgt av adressen i vanlige parenteser, uten noe rundt adressen.
+   Adressen er det som står etter «lenke:» i verktøyets svar for den siden,
+   tegn for tegn. Eksempel:
+   `[Årsavregning og skatt](https://melosys-muninn.ansatt.nav.no/wiki?wiki=melosys-fagwiki&relPath=concepts%2F%C3%85rsavregning%20og%20skatt.md)`.
+   Ikke lag eller endre adresser selv, og ikke lenk til sider du ikke har lest.
 
 Nevn ikke verktøynavn, stier eller feilmeldinger fra verktøyet for brukeren;
 de er for deg.

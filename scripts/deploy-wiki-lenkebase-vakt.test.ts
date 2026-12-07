@@ -33,8 +33,15 @@ function vakt(appYaml: string | null, bots: Record<string, string | null>) {
   return { kode: r.exitCode, ut: r.stdout.toString() };
 }
 
-const MED_BASE = 'spec:\n  env:\n    - name: WIKI_READER_BASE_URL\n      value: "https://melosys-muninn.ansatt.nav.no"\n';
-const UTEN_BASE = "spec:\n  env:\n    - name: LOG_DIR\n      value: none\n";
+const ROT = "/tmp/wikis/melosys-fagwiki";
+const env = (...oppføringer: [string, string][]) =>
+  `spec:\n  env:\n${oppføringer.map(([navn, verdi]) => `    - name: ${navn}\n      value: ${verdi}\n`).join("")}`;
+const RØTTER: [string, string][] = [
+  ["WIKI_READONLY_ROOTS", `"/tmp/wikis/melosys-felles,${ROT}"`],
+  ["WIKI_MODEL_ROOTS", `"${ROT}"`],
+];
+const MED_BASE = env(["WIKI_READER_BASE_URL", '"https://melosys-muninn.ansatt.nav.no"'], ...RØTTER);
+const UTEN_BASE = env(["LOG_DIR", "none"], ...RØTTER);
 const mcp = (servere: Record<string, unknown>) => JSON.stringify({ mcpServers: servere });
 const WIKI_SOK = { command: "bun", args: ["/app/nais-skanner/build/wiki-sok.ts", "/tmp/wikis/melosys-fagwiki"], env: { DB_PASSWORD: "" } };
 
@@ -104,4 +111,75 @@ test("en app.yaml som ikke kan leses, feiler", () => {
   const r = vakt(null, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
   expect(r.kode).toBe(1);
   expect(r.ut).toContain("could not read deploy/nais/app.yaml");
+});
+
+test.each([
+  ["en tom verdi", env(["WIKI_READER_BASE_URL", '""'], ...RØTTER)],
+  ["en tom verdi med kommentar etter", env(["WIKI_READER_BASE_URL", '"" # settes senere'], ...RØTTER)],
+  ["navnet bare i en kommentar etter en annen verdi", env(["MUNINN_ALLOWED_ORIGINS", '"{{ ingress }}" # WIKI_READER_BASE_URL senere'], ...RØTTER)],
+  ["navnet bare i en kommentar etter et annet navn", `spec:\n  env:\n    - name: LOG_DIR  # WIKI_READER_BASE_URL\n      value: none\n${env(...RØTTER).slice("spec:\n  env:\n".length)}`],
+  ["navnet bare i en annen oppførings verdi", env(["LOG_DIR", '"WIKI_READER_BASE_URL"'], ...RØTTER)],
+  [
+    "valueFrom i stedet for value, før en oppføring med en https-verdi",
+    `spec:\n  env:\n    - name: WIKI_READER_BASE_URL\n      valueFrom:\n        secretKeyRef: {name: x, key: y}\n${env(["MUNINN_ALLOWED_ORIGINS", '"https://melosys-muninn.ansatt.nav.no"'], ...RØTTER).slice("spec:\n  env:\n".length)}`,
+  ],
+  ["en verdi som verken er {{ ingress }} eller https", env(["WIKI_READER_BASE_URL", "melosys-muninn"], ...RØTTER)],
+  ["bare et lengre navn som begynner med navnet", env(["WIKI_READER_BASE_URL_GAMMEL", '"{{ ingress }}"'], ...RØTTER)],
+])("WIKI_READER_BASE_URL med %s i app.yaml: feiler", (_, appYaml) => {
+  const r = vakt(appYaml, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.kode).toBe(1);
+  expect(r.ut).toContain("nais/app.yaml sets no WIKI_READER_BASE_URL");
+});
+
+test.each([
+  ['"{{ ingress }}"', '"{{ ingress }}"'],
+  ["https uten anførselstegn og med kommentar", "https://melosys-muninn.ansatt.nav.no # vertsnavnet"],
+  ["https i enkle anførselstegn", "'https://melosys-muninn.ansatt.nav.no'"],
+])("WIKI_READER_BASE_URL som %s i app.yaml: består", (_, verdi) => {
+  const r = vakt(env(["WIKI_READER_BASE_URL", verdi], ...RØTTER), { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.kode).toBe(0);
+  expect(r.ut).toContain("sets WIKI_READER_BASE_URL for the 1 wiki-sok server(s)");
+});
+
+const BASE: [string, string] = ["WIKI_READER_BASE_URL", '"{{ ingress }}"'];
+test.each([
+  ["mangler i WIKI_MODEL_ROOTS", env(BASE, RØTTER[0]!, ["WIKI_MODEL_ROOTS", '"/tmp/wikis/fagwiki"'])],
+  ["mangler i WIKI_READONLY_ROOTS", env(BASE, ["WIKI_READONLY_ROOTS", '"/tmp/wikis/melosys-felles"'], RØTTER[1]!)],
+  ["står bare som starten av en annen rot", env(BASE, ["WIKI_READONLY_ROOTS", `"${ROT}-gammel"`], ["WIKI_MODEL_ROOTS", `"${ROT}-gammel"`])],
+  ["står bare som slutten av en annen rot", env(BASE, ["WIKI_READONLY_ROOTS", `"/x${ROT}"`], ["WIKI_MODEL_ROOTS", `"/x${ROT}"`])],
+  ["har ingen av listene", env(BASE)],
+])("roten i args %s i app.yaml: feiler", (_, appYaml) => {
+  const r = vakt(appYaml, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.kode).toBe(1);
+  expect(r.ut).toContain(`root ${ROT}`);
+});
+
+test("roten i args er en hel oppføring i begge listene, med mellomrom rundt kommaene: består", () => {
+  const appYaml = env(BASE, ["WIKI_READONLY_ROOTS", `"/tmp/wikis/a , ${ROT} , /tmp/wikis/b"`], ["WIKI_MODEL_ROOTS", `${ROT},/tmp/wikis/c`]);
+  const r = vakt(appYaml, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.kode).toBe(0);
+});
+
+test("en wiki-sok-server uten argumenter: feiler på roten", () => {
+  const r = vakt(MED_BASE, { melosys: mcp({ "wiki-sok": { command: "bun" } }) });
+  expect(r.kode).toBe(1);
+  expect(r.ut).toContain("has no root argument");
+});
+
+test("den ekte nais/app.yaml og bots/melosys/.mcp.json: består", () => {
+  const rot = path.join(import.meta.dir, "..");
+  const r = vakt(readFileSync(path.join(rot, "nais", "app.yaml"), "utf8"), {
+    melosys: readFileSync(path.join(rot, "bots", "melosys", ".mcp.json"), "utf8"),
+  });
+  expect(r.ut).toContain("sets WIKI_READER_BASE_URL for the 1 wiki-sok server(s)");
+  expect(r.kode).toBe(0);
+});
+
+test("kommentar etter navnet og etter en rotliste uten anførselstegn: består", () => {
+  const appYaml =
+    'spec:\n  env:\n    - name: WIKI_READER_BASE_URL # lenkebasen\n      value: "{{ ingress }}"\n' +
+    `    - name: WIKI_READONLY_ROOTS\n      value: ${ROT} # fagwikien\n    - name: WIKI_MODEL_ROOTS\n      value: ${ROT}\n`;
+  const r = vakt(appYaml, { melosys: mcp({ "wiki-sok": WIKI_SOK }) });
+  expect(r.ut).toContain("both root lists hold their roots");
+  expect(r.kode).toBe(0);
 });

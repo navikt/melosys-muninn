@@ -13,6 +13,8 @@
         "AZURE_APP_JWK": "",
         "AZURE_APP_JWKS": "",
         "AZURE_APP_NEXT_CERTIFICATE_KEY_ID": "",
+        "AZURE_APP_NEXT_CLIENT_SECRET": "",
+        "AZURE_APP_NEXT_JWK": "",
         "AZURE_APP_NEXT_PASSWORD_KEY_ID": "",
         "AZURE_APP_PASSWORD_KEY_ID": "",
         "AZURE_APP_PRE_AUTHORIZED_APPS": "",
