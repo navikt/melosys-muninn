@@ -800,6 +800,12 @@ jobs:
       # runtime carries two (libacl1, libsystemd0) that no rebuild can clear.
       # No global ignore-unfixed, so an unfixed Critical still stops.
       #
+      # build/trivy-unntak.json exempts a fixable High whose (CVE, package)
+      # pair it lists, until a date; a Critical is never exempt, listed or not.
+      # build/trivy-vurdering.jq applies the list, and a malformed list stops
+      # the deploy. See docs/runtime-image.md. Tested by
+      # scripts/deploy-trivy-unntak-vakt.test.ts, which runs this body.
+      #
       # Scans the pulled digest through `docker save`, not the daemon socket:
       # the socket path failed on a containerd image store when this was
       # measured. A scanner error, an empty report or an undetected OS stops
@@ -826,9 +832,17 @@ jobs:
           jq -r '.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or .Severity == "HIGH")
                  | [.Severity, .PkgName, .InstalledVersion, .VulnerabilityID, (.FixedVersion // "" | if . == "" then "no fix" else . end)] | @tsv' \
             "$DIR/report.json"
-          BLOCKING=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or (.Severity == "HIGH" and (.FixedVersion // "") != ""))] | length' "$DIR/report.json") || {
-            echo "::error::could not evaluate the trivy report"; exit 1
+          EVAL=$(jq -c --arg today "$(date -u +%F)" --slurpfile unntak deploy/build/trivy-unntak.json \
+                 -f deploy/build/trivy-vurdering.jq "$DIR/report.json") || {
+            echo "::error::could not evaluate the trivy report against deploy/build/trivy-unntak.json — is the list missing or not valid JSON?"; exit 1
           }
+          PROBLEMS=$(printf '%s' "$EVAL" | jq -r '.problems[]') || { echo "::error::could not read the evaluation"; exit 1; }
+          if [ -n "$PROBLEMS" ]; then
+            printf '%s\n' "$PROBLEMS" | while IFS= read -r p; do echo "::error::deploy/build/trivy-unntak.json: $p"; done
+            exit 1
+          fi
+          printf '%s' "$EVAL" | jq -r '.accepted[]' || { echo "::error::could not read the evaluation"; exit 1; }
+          BLOCKING=$(printf '%s' "$EVAL" | jq -er '.blocking') || { echo "::error::could not read the evaluation"; exit 1; }
           if [ "$BLOCKING" -ne 0 ]; then
             echo "::error::$BLOCKING Critical or fixable High finding(s) in $IMG — not deploying"; exit 1
           fi

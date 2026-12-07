@@ -1,0 +1,14 @@
+[
+  {
+    "cve": "CVE-2026-107494",
+    "packages": ["openssl", "libssl3t64", "openssl-provider-legacy"],
+    "until": "2027-01-06",
+    "reason": "Fixed in openssl 3.5.10, which no DHI bun image carries yet (dhi.io/bun:1 ships 3.5.9). Nothing muninn runs loads the system libssl/libcrypto; bun links vendored BoringSSL. Evidence: https://github.com/navikt/melosys-muninn/pull/30"
+  },
+  {
+    "cve": "CVE-2026-124709",
+    "packages": ["openssl", "libssl3t64", "openssl-provider-legacy"],
+    "until": "2027-01-06",
+    "reason": "Fixed in openssl 3.5.10, which no DHI bun image carries yet (dhi.io/bun:1 ships 3.5.9). Nothing muninn runs loads the system libssl/libcrypto; bun links vendored BoringSSL. Evidence: https://github.com/navikt/melosys-muninn/pull/30"
+  }
+]

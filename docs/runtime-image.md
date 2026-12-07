@@ -75,7 +75,7 @@ every check against that digest. The deploy uses the same reference.
 | Answer scanner | `/app/nais-skanner/build/svar-skanner.ts` does not load with no network, a read-only root filesystem and UID 1069, or does not pass clean text and a synthetic organisasjonsnummer, or does not refuse a synthetic fødselsnummer with a reason that leaves out its first six digits. |
 | Fag wiki search | `scripts/wiki-sok-bildesjekk.sh`: with a read-only root filesystem, no network, UID 1069 and a tmpfs root seeded with synthetic pages, `/app/nais-skanner/build/wiki-sok.ts` does not list its two tools, does not refuse `../../../app/nais-entrypoint.ts` and `/app/nais-entrypoint.ts`, does not read a seeded page, or serves the root without `WIKI_MODEL_ROOTS`. When `bots/melosys/.mcp.json` names the server, it must also start through muninn's `connectToServer` with the shipped `command`, `args` and `env`; until then that part prints that it skipped. |
 | Entrypoint | With no reachable database, the container exits with anything but 2, or without `build/nais-entrypoint.ts`'s own refusal line. |
-| Trivy | Any Critical, any High with a fixed version, a scanner error, or a report with no OS detected. |
+| Trivy | Any Critical, any High with a fixed version, a scanner error, or a report with no OS detected. A fixable High whose (CVE, package) pair is listed in an unexpired entry of `build/trivy-unntak.json` is exempt, a Critical never; a malformed list stops the deploy. See [Accepted findings with a fix](#accepted-findings-with-a-fix). |
 
 Trivy covers Debian packages and the npm tree under `node_modules`. It does not see inside the Bun binary or the prebuilt `.so` files that `onnxruntime-node` and `sharp` ship.
 
@@ -107,9 +107,37 @@ Docker Scout also rates `CVE-2026-85091` in `zlib1g` 1:1.3.dfsg+really1.3.1-1+dh
 
 Owner: `@navikt/teammelosys`. Next review: 2026-10-15.
 
+The gate also lets through the fixable openssl Highs listed in
+`build/trivy-unntak.json`, until the entry's date; see
+[Accepted findings with a fix](#accepted-findings-with-a-fix).
+
 Docker Scout reported 0 High for the DHI base, most likely because it applies
 DHI's VEX statements; exporting the VEX failed, so that is not verified per CVE. Trivy is the gate, so the report NAIS Console shows can differ from
 the workflow's. Explain a difference per CVE, not in total.
+
+## Accepted findings with a fix
+
+A fixable High that cannot be cleared by re-pinning can be accepted for a
+limited time in `build/trivy-unntak.json`. Only a fixable High can be accepted:
+a Critical always blocks, even when its CVE and package are listed. Each entry
+names one CVE, the exact packages it covers, an `until` date (UTC, inclusive)
+and a reason. `build/trivy-vurdering.jq` applies the list in the scan step; it
+exempts a High only when both its CVE and its package are listed in an
+unexpired entry. Every other finding blocks as before.
+
+- Add an entry only when no DHI image carries the fix yet and the package is not
+  reachable at runtime. The evidence goes in the PR that adds it.
+- `until` may be at most 60 days after the day the deploy runs. A longer date, a
+  missing field or a file that does not parse stops the deploy.
+- An expired entry exempts nothing, so the next deploy stops again. Renew it
+  with fresh evidence, or re-pin.
+- Remove the entry when you re-pin to a base that carries the fix.
+
+The run log prints each exempted finding as `accepted until <date>: …`.
+
+| CVE | Packages | Until | Evidence |
+|---|---|---|---|
+| CVE-2026-107494, CVE-2026-124709 | `openssl`, `libssl3t64`, `openssl-provider-legacy` 3.5.7 (fix 3.5.10; `dhi.io/bun:1` ships 3.5.9) | 2027-01-06 | [melosys-muninn#30](https://github.com/navikt/melosys-muninn/pull/30) |
 
 ## Debugging a pod without a shell
 
