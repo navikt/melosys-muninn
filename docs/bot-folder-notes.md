@@ -95,15 +95,19 @@ then the entry's `env` on top (`connectToServer` in muninn's
 server needs nothing in `env` to get its three values, `WIKI_MODEL_ROOTS`,
 `WIKI_READONLY_ROOTS` and `WIKI_READER_BASE_URL`: they come from
 `nais/app.yaml`, and removing `WIKI_MODEL_ROOTS` there switches the tool off.
-Every other key the pod has is set to `""` in `env`: the names in the pod
-spec, the keys of the three `envFrom` secrets (Azure, Cloud SQL, the admin
-secret) and `DATABASE_URL`, which `build/nais-entrypoint.ts` copies from
-`DB_URL`. Inside the process, `build/wiki-sok-env.ts` deletes everything but
-the three before the MCP SDK loads; the blanking keeps the secrets out of the
-child's starting environment as well. `PATH` and `HOME` come from the image,
-not the pod, and stay: muninn finds `bun` through `PATH`. A key added to the
-pod later (a new secret key, a new `env` entry) reaches the child until it is
-added here.
+`env` sets to `""` every key the deployment spec and its `envFrom` secrets
+set: the names in the pod spec, the keys of the three `envFrom` secrets (Azure,
+Cloud SQL, the admin secret) and `DATABASE_URL`, which
+`build/nais-entrypoint.ts` copies from `DB_URL` (66 names, checked against the
+pod's env names on 2026-12-07). It does not blank what Kubernetes, the image or
+muninn add: the Kubernetes service links, `HOSTNAME`, the image's `HOME`,
+`PATH`, `BUN_*` and `DASHBOARD_*`, and muninn's `HUGINN_TRACE_DEFAULT`. None
+of those is a secret, and muninn finds `bun` through `PATH`. Inside the
+process, `build/wiki-sok-env.ts` deletes everything but the three before the
+MCP SDK loads; the blanking keeps the secrets out of the child's starting
+environment as well. A key added later (a new key in an `envFrom` secret, a
+new `env` entry) reaches the child's starting environment until it is added
+here.
 
 **`WIKI_READER_BASE_URL` is set in `nais/app.yaml`, never in `.mcp.json`.**
 `/chat` makes a link only of `[text](url)` or `<url>`, and only with an
@@ -127,7 +131,9 @@ plain text (`scripts/persona-lenkemal.test.ts` refuses it in every persona).
 instead of on every turn, and the turn's system message gets a `[Tool status]`
 line naming it. The persona answers that line, a missing `fagwiki_` tool and
 `Unknown tool` the same way: the bot cannot search the fag wiki right now. A
-server that dies is not restarted; a pod restart is the way back.
+server that dies after loading is spawned again by a later turn once its last
+load is one retry interval old (`MCP_FAILED_SERVER_RETRY_MS`, default five
+minutes), and a failed one by the first turn after its interval.
 
 **Still not here: huginn.** muninn's `research_knowledge` is a proxy to huginn
 at the bot's `knowledgeApiUrl`, and huginn is not on nais. Shipping it would

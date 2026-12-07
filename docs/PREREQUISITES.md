@@ -711,9 +711,12 @@ to that:
   own tool may send to the model. The server serves its root only when the
   root is in both this list and `WIKI_READONLY_ROOTS`, so removing the entry
   switches the search off. muninn keeps its own model features off on the
-  root and tells the wiki's readers that the bot may search it. Needs a muninn
-  ref that reads it (`829da60d` or later); the deploy step "WIKI_MODEL_ROOTS
-  in app.yaml needs a muninn ref that reads it" refuses an older one.
+  root and tells the wiki's readers that the bot may search it. The deploy
+  step "WIKI_MODEL_ROOTS in app.yaml needs a muninn ref that reads it"
+  refuses a ref whose `src/config.ts` does not name it (before muninn #938,
+  `27d96a1a`). A bot running wiki-sok also needs muninn #939 (`829da60d` or
+  later) for the `[Tool status]` line the persona answers; no step checks
+  that, so pick the ref yourself.
 - `WIKI_READER_BASE_URL="{{ ingress }}"`: the link base for the search
   results, because `/chat` shows only absolute links. It is set in `app.yaml`
   and never in `.mcp.json`; a deploy step refuses both a missing value and one
