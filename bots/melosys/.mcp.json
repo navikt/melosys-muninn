@@ -74,6 +74,10 @@
         "WIKI_DEFAULT_LENS": "",
         "WIKI_EXTRA": ""
       }
+    },
+    "yggdrasil": {
+      "type": "http",
+      "url": "http://melosys-yggdrasil/mcp"
     }
   }
 }

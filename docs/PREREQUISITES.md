@@ -786,9 +786,10 @@ first. Only the write proof in step 5 below calls the script directly.
 
 - **prod-gcp, since 2026-10.** v1 ran in dev-gcp as `melosys-muninn-q2`.
   Retention of colleague chat content is still open; see `SECURITY.md`.
-- **One tool, the fag wiki search.** No huginn on nais, so the bot's only
-  source is the fag wiki above, and its persona says so. See
-  `bot-folder-notes.md` §4.
+- **Two tool servers, the fag wiki search and the code tools.** No huginn on
+  nais, so the bot's sources are the fag wiki above and the public repos
+  melosys-yggdrasil indexes, and its persona says so. See
+  `bot-folder-notes.md` §4 and `yggdrasil.md`.
 - **One replica.** A correctness constraint, not capacity. The rollout is
   surge-first: during a deploy two pods run while the new one boots, and both
   serve for a few seconds. See the comment in `nais/app.yaml`.

@@ -168,6 +168,11 @@ spec:
 
   accessPolicy:
     outbound:
+      # melosys-yggdrasil, the code tools bots/melosys/.mcp.json reaches at
+      # http://melosys-yggdrasil/mcp. Its own manifest (nais/yggdrasil/app.yaml)
+      # lets this app in; a call between two apps needs both rules.
+      rules:
+        - application: melosys-yggdrasil
       external:
         # nais egress is default-deny. Anything not listed here does not exist
         # as far as the pod is concerned — which is also the safety net under

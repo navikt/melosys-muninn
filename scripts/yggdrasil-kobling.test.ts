@@ -1,0 +1,129 @@
+// Koblingen mellom melosys-muninn og melosys-yggdrasil går gjennom fire filer
+// som ingen deploy sammenligner: oppføringen i bots/*/.mcp.json, muninns
+// utgående regel i nais/app.yaml, yggdrasils inngående regel i
+// nais/yggdrasil/app.yaml og repolista i den samme. En feil i én av dem gir
+// ingen feil ved deploy, bare en bot uten kodeverktøy.
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const rot = path.join(import.meta.dir, "..");
+const les = (...del: string[]) => readFileSync(path.join(rot, ...del), "utf8");
+
+type Regel = { application?: string; namespace?: string; cluster?: string };
+type Manifest = {
+  spec: {
+    accessPolicy?: { inbound?: { rules?: Regel[] }; outbound?: { rules?: Regel[] } };
+    env?: { name: string; value?: unknown }[];
+  };
+};
+
+/** Manifestet med `{{ nøkkel }}` fylt inn fra vars-fila, som nais/deploy gjør. */
+function manifest(app: string[], vars: string[]): { app: Manifest; vars: Record<string, string> } {
+  const v = JSON.parse(les(...vars)) as Record<string, string>;
+  const fylt = les(...app).replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => v[k] ?? `fra-arbeidsflyten-${k}`);
+  return { app: Bun.YAML.parse(fylt) as Manifest, vars: v };
+}
+
+const muninn = manifest(["nais", "app.yaml"], ["nais", "vars.json"]);
+const ygg = manifest(["nais", "yggdrasil", "app.yaml"], ["nais", "yggdrasil", "vars.json"]);
+
+/** Regelen slipper til en app i samme namespace og cluster. */
+const sammeNamespace = (r: Regel, ns: string) =>
+  (r.namespace === undefined || r.namespace === ns) && r.cluster === undefined;
+
+type Server = { type?: string; url?: string; command?: string };
+const httpServere = readdirSync(path.join(rot, "bots"), { withFileTypes: true })
+  .filter((d) => d.isDirectory())
+  .flatMap((d) => {
+    let tekst: string;
+    try {
+      tekst = les("bots", d.name, ".mcp.json");
+    } catch {
+      return [];
+    }
+    const servere = (JSON.parse(tekst) as { mcpServers?: Record<string, Server> }).mcpServers ?? {};
+    return Object.entries(servere)
+      .filter(([, s]) => s.url !== undefined)
+      .map(([navn, s]) => ({ bot: d.name, navn, server: s }));
+  });
+
+describe("bots/*/.mcp.json: HTTP-serverne", () => {
+  test("melosys-boten har yggdrasil-serveren", () => {
+    expect(httpServere.map((s) => `${s.bot}/${s.navn}`)).toContain("melosys/yggdrasil");
+  });
+
+  // muninn kjører en oppføring med en annen type (også yggdrasil-READMEs
+  // `streamable-http`) som en stdio-server, som da mangler `command`. Bare
+  // `http` får muninns nye økt når serveren har glemt den gamle.
+  test.each(httpServere.map((s) => [`${s.bot}/${s.navn}`, s.server] as const))('%s har type "http"', (_, s) => {
+    expect(s.type).toBe("http");
+  });
+
+  // En vert uten punktum er en app i namespacet, nådd gjennom Service-en på
+  // port 80. nais slipper ikke trafikken fram uten en utgående regel her og
+  // en inngående regel hos appen.
+  test.each(httpServere.map((s) => [`${s.bot}/${s.navn}`, s.server.url!] as const))(
+    "%s når en app nais/app.yaml har en utgående regel til",
+    (_, url) => {
+      const u = new URL(url);
+      expect(u.protocol).toBe("http:");
+      expect(u.hostname).not.toContain(".");
+      expect(u.port).toBe("");
+      const regler = muninn.app.spec.accessPolicy?.outbound?.rules ?? [];
+      expect(regler.filter((r) => r.application === u.hostname && sammeNamespace(r, muninn.vars.namespace!))).toHaveLength(1);
+    },
+  );
+
+  test("yggdrasil-serveren peker på appen i nais/yggdrasil/vars.json, på /mcp", () => {
+    const url = new URL(httpServere.find((s) => s.bot === "melosys" && s.navn === "yggdrasil")!.server.url!);
+    expect(url.hostname).toBe(ygg.vars.app_name!);
+    expect(url.pathname).toBe("/mcp");
+  });
+});
+
+describe("nais/yggdrasil/app.yaml", () => {
+  test("slipper inn melosys-muninn fra nais/vars.json", () => {
+    const regler = ygg.app.spec.accessPolicy?.inbound?.rules ?? [];
+    expect(regler.filter((r) => r.application === muninn.vars.app_name && sammeNamespace(r, ygg.vars.namespace!))).toHaveLength(1);
+  });
+
+  // Reglene fra parseSyncRepos i yggdrasils src/config.ts. En oppføring
+  // yggdrasil avviser, logges og hoppes over; poden blir klar uten den.
+  test("YGGDRASIL_REPOS er en liste yggdrasil godtar hele", () => {
+    const env = ygg.app.spec.env ?? [];
+    expect(env.filter((e) => e.name === "YGGDRASIL_REPOS")).toHaveLength(1);
+    const verdi = env.find((e) => e.name === "YGGDRASIL_REPOS")!.value;
+    expect(typeof verdi).toBe("string");
+    const repoer = JSON.parse(verdi as string) as { name: unknown; url: unknown; languages?: unknown; exclude?: unknown }[];
+    expect(Array.isArray(repoer)).toBe(true);
+    expect(repoer.length).toBeGreaterThan(0);
+    const navn = new Set<string>();
+    for (const r of repoer) {
+      expect(Object.keys(r).every((k) => ["name", "url", "languages", "exclude"].includes(k))).toBe(true);
+      expect(r.name).toMatch(/^[A-Za-z0-9._-]+$/);
+      expect(r.name).not.toMatch(/^\.+$/);
+      expect(navn.has(r.name as string)).toBe(false);
+      navn.add(r.name as string);
+      const m = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\.git$/.exec(r.url as string);
+      expect(m).not.toBeNull();
+      // Navnet er det boten og personaen kaller repoet; det skal være repoets eget.
+      expect(m![2]).toBe(r.name as string);
+      if (r.languages !== undefined) {
+        expect(Array.isArray(r.languages) && r.languages.length > 0).toBe(true);
+        for (const l of r.languages as unknown[]) expect(["java", "kotlin", "typescript", "tsx"]).toContain(l);
+      }
+      if (r.exclude !== undefined) {
+        expect(Array.isArray(r.exclude) && (r.exclude as unknown[]).every((g) => typeof g === "string")).toBe(true);
+      }
+    }
+  });
+
+  // Personaen sier hvilke repoer boten har kode fra; et repo lagt til eller
+  // fjernet her må stå der også.
+  test("personaen nevner hvert repo i YGGDRASIL_REPOS", () => {
+    const repoer = JSON.parse(ygg.app.spec.env!.find((e) => e.name === "YGGDRASIL_REPOS")!.value as string) as { name: string }[];
+    const persona = les("bots", "melosys", "CLAUDE.md");
+    for (const r of repoer) expect(persona).toContain(`**${r.name}**`);
+  });
+});

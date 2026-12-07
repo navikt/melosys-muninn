@@ -3,7 +3,9 @@
 # build/Dockerfile.yggdrasil; first-deploy runbook in docs/yggdrasil.md.
 #
 # Reachable only from melosys-muninn, inside the namespace: no ingress, no
-# azure block. It indexes public repos only (YGGDRASIL_REPOS below).
+# azure block. It indexes public repos only (YGGDRASIL_REPOS below). muninn
+# reaches it at http://melosys-yggdrasil/mcp (bots/melosys/.mcp.json), through
+# its outbound rule in nais/app.yaml and the inbound rule below.
 apiVersion: nais.io/v1alpha1
 kind: Application
 metadata:
@@ -94,7 +96,12 @@ spec:
     # all-digit SHA would otherwise parse as a number, which Kubernetes refuses.
     - name: YGGDRASIL_REF
       value: "{{ yggdrasil_ref }}"
-    # The public repos to clone and index, as a JSON list. Empty until the
-    # list is filled in; a yggdrasil ref that does not read it ignores it.
+    # The public repos to clone and index, as a JSON list (yggdrasil README,
+    # "Repo sync"). Public only, so no credential reaches the pod: a private
+    # repo fails its anonymous clone. Written here rather than in vars.json,
+    # because the templating escapes the quotes of a JSON value. Each repo
+    # added lengthens the first index, which the deploy TIMEOUT in
+    # deploy-yggdrasil.yml must cover. Checked by
+    # scripts/yggdrasil-kobling.test.ts.
     - name: YGGDRASIL_REPOS
-      value: "[]"
+      value: '[{"name":"melosys-eessi","url":"https://github.com/navikt/melosys-eessi.git","languages":["java","kotlin"],"exclude":["**/build/**","**/target/**","**/generated/**"]},{"name":"melosys-web","url":"https://github.com/navikt/melosys-web.git","languages":["typescript","tsx"],"exclude":["**/node_modules/**","**/dist/**","**/.next/**","**/build/**"]}]'

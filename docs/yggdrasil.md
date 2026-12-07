@@ -12,8 +12,28 @@ melosys bot can ask who calls what in the public repos it indexes.
 | `build/trivy-unntak-yggdrasil.json` | This image's Trivy exception list. Same format and rules as muninn's (`docs/runtime-image.md`, "Accepted findings with a fix"). |
 | `.github/workflows/deploy-yggdrasil.yml` | Check out yggdrasil at a tag or full SHA → resolve it to a SHA → build and push → pull the digest → check → scan → deploy. |
 
-The repo list (`YGGDRASIL_REPOS` in `app.yaml`) is empty until the public repos
-are filled in; an empty list deploys a server with nothing indexed.
+## What it indexes
+
+`YGGDRASIL_REPOS` in `app.yaml` lists the repos, as JSON (yggdrasil's README,
+"Repo sync"): melosys-eessi (Java and Kotlin) and melosys-web (TypeScript and
+TSX), both public. The pod clones each one anonymously into `/tmp/repos` at
+boot, indexes it, and fetches its default branch again every ten minutes. A
+private repo cannot be listed: its anonymous clone fails, and no credential
+reaches the pod. melosys-skjema-api is public too, and not listed.
+
+yggdrasil builds a call graph for Java and Kotlin only. melosys-web's symbols
+are searchable and readable, but `symbol_context` gives no callers for them.
+
+The pod becomes ready only once every listed repo has been indexed once. On an
+empty database that is a full index: the first deploy, and a yggdrasil ref
+that bumps `EXTRACTOR_VERSION`. Measured for these two repos, boot to ready
+with embeddings, natively on an arm64 laptop: 81.8 s, 131.7 s and under
+110 s (4,429 symbols in melosys-eessi, 2,789 in melosys-web). The deploy step
+therefore waits 20 minutes (`TIMEOUT: 20m` in `deploy-yggdrasil.yml`, against
+nais/deploy's default of 10): four times the slowest measurement is 8.8
+minutes, and the pod requests half a core where the laptop has many. A later
+deploy re-indexes only changed files. A repo added to the list adds its own
+first index to the next deploy.
 
 ## The image
 
@@ -139,14 +159,14 @@ takes several minutes.
 5. Wait for readiness:
 
    ```sh
-   kubectl --context prod-gcp -n teammelosys wait --for=condition=ready pod -l app=melosys-yggdrasil --timeout=600s
+   kubectl --context prod-gcp -n teammelosys wait --for=condition=ready pod -l app=melosys-yggdrasil --timeout=1200s
    ```
 
-   It must return `condition met`.
+   It must return `condition met`. With repos listed, readiness waits for
+   the first index (see "What it indexes").
 
 Nothing outside the namespace can reach the pod, and inside it only
-melosys-muninn may. muninn's own outbound rule and its MCP configuration for
-yggdrasil come in a later change.
+melosys-muninn may.
 
 A later deploy is the same dispatch. `Recreate` stops the old pod before the
 new one starts, so yggdrasil is down for one boot.
@@ -159,3 +179,60 @@ pulls in; all three are fixed in 7.1.1. The exception list takes no Critical,
 so the remedy is in yggdrasil: an `overrides` entry `"cross-spawn": "^7.1.1"`
 and a refreshed `bun.lock` (which gives 7.1.2). An image built that way passes
 the scan with this repo's exception list.
+
+## Connecting the melosys bot
+
+The bot reaches yggdrasil as the `yggdrasil` server in `bots/melosys/.mcp.json`,
+`{"type": "http", "url": "http://melosys-yggdrasil/mcp"}`, through the
+outbound rule `application: melosys-yggdrasil` in `nais/app.yaml` and the
+inbound rule above. Why each part looks the way it does:
+`docs/bot-folder-notes.md` §4. The persona (`bots/melosys/CLAUDE.md`, «Slik
+bruker du kodeverktøyene») tells the model when to use the tools and to link
+each symbol with the tool's `github_url`.
+
+Rune runs these steps, in this order. Both deploys need refs this repo does not
+pin: a yggdrasil commit that reads `YGGDRASIL_REPOS`
+([RuneLind/yggdrasil#16](https://github.com/RuneLind/yggdrasil/pull/16)), and
+a muninn commit that opens a new session when yggdrasil restarts
+([RuneLind/muninn#954](https://github.com/RuneLind/muninn/pull/954)).
+
+1. Deploy yggdrasil with yggdrasil#16's merge commit, as in "First deploy",
+   steps 2, 4 and 5. The log must show
+   `sync: 2 repo(s) into /tmp/repos, every 600 s: melosys-eessi, melosys-web`
+   and `Indexed melosys-eessi: …` and `Indexed melosys-web: …`, and no
+   `YGGDRASIL_REPOS[…] refused` line.
+2. Read the migrations the muninn ref brings since the one in prod, as
+   `docs/db-setup.md`, "A muninn ref that adds a table" and "Migrations while
+   the old pod writes", say. The running ref is `MUNINN_REF`
+   (`make deploy-sjekk` prints it).
+3. Deploy muninn with that ref: `scripts/deploy.sh <full sha>`, or `make
+   deploy` when muninn `main` is the ref.
+4. Connect the bot to yggdrasil through the admin route, logged in to
+   `https://melosys-muninn.ansatt.nav.no` as an admin (in the browser's
+   developer console, so the request carries the login):
+
+   ```js
+   await (await fetch("/api/mcp/connect", { method: "POST", headers: { "Content-Type": "application/json" },
+     body: JSON.stringify({ bot: "melosys", server: "yggdrasil" }) })).json()
+   ```
+
+   The answer lists ten tools, among them `search`, `symbol_context` and
+   `read_source`. `Server not found in config` means the image has no
+   `yggdrasil` entry in `.mcp.json`; a connection error or a timeout means the
+   network (one of the two access rules) or a yggdrasil pod that is not ready.
+5. The named test. In `/chat`, ask «Hvem kaller
+   SaksrelasjonService.finnVedRinaSaksnummer i melosys-eessi?». Compare the
+   callers in the answer with the tool's own answer:
+
+   ```js
+   await (await fetch("/api/mcp/call", { method: "POST", headers: { "Content-Type": "application/json" },
+     body: JSON.stringify({ bot: "melosys", server: "yggdrasil", tool: "symbol_context",
+       arguments: { qualified_name: "no.nav.melosys.eessi.service.saksrelasjon.SaksrelasjonService.finnVedRinaSaksnummer" } }) })).json()
+   ```
+
+   The callers must be the same set, and each link in the answer must open
+   the cited lines on github.com. Measured locally on 2026-12-07 at
+   melosys-eessi `8bfe9aa`: 20 callers, 7 in `src/main` and 13 in `src/test`.
+6. Redeploy yggdrasil (the same dispatch), wait for readiness, and ask one more
+   code question in `/chat` without restarting muninn. It must answer from the
+   tools: muninn opens a new session when the old one answers 404.
