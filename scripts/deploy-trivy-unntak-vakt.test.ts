@@ -8,7 +8,6 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { stegKropp } from "./arbeidsflyt-steg.ts";
 
 const rot = path.join(import.meta.dir, "..");
 const slutt = 'echo "no Critical and no fixable High in $IMG"';
@@ -209,16 +208,22 @@ describe.skipIf(!harVerktøy).each(ARBEIDSFLYTER)("$arbeidsflyt: trivy-unntak", 
 
 // Steget er kopiert til deploy-yggdrasil.yml. Kopien skal bare skille seg i
 // hvilken liste den leser, så en retting i det ene steget må gjøres i begge.
-// Hele kroppen sammenlignes, også trivy-kallet og sjekken av tom rapport før
-// utdraget testene over kjører.
+// Hele steget sammenlignes, alle nøkler: `run`, `env` (IMG) og også nøkler som
+// slår porten av uten å røre skallet, som `if` og `continue-on-error`.
+const SKANNESTEG = "Scan the pushed image; stop on Critical and fixable High";
 describe("deploy-yggdrasil.yml: trivy-steget", () => {
   test("er deploy.yml-steget med sin egen liste", () => {
     const [muninn, ygg] = ARBEIDSFLYTER.map((a) => {
       const yml = readFileSync(path.join(rot, ".github", "workflows", a.arbeidsflyt), "utf8");
-      return { ...a, kropp: stegKropp(yml, "Scan the pushed image; stop on Critical and fixable High") };
+      const jobb = (Bun.YAML.parse(yml) as { jobs: Record<string, { steps: { name?: string }[] }> }).jobs["build-and-deploy"]!;
+      const steg = jobb.steps.filter((s) => s.name === SKANNESTEG);
+      expect(steg).toHaveLength(1);
+      return { ...a, steg: steg[0] as Record<string, unknown> };
     });
-    expect(muninn!.kropp).toContain("--scanners vuln");
-    expect(muninn!.kropp).toContain("the trivy report is empty or detected no OS");
-    expect(ygg!.kropp?.replaceAll(ygg!.listenavn, muninn!.listenavn)).toBe(muninn!.kropp!);
+    expect(String(muninn!.steg.run)).toContain("--scanners vuln");
+    expect(String(muninn!.steg.run)).toContain("the trivy report is empty or detected no OS");
+    expect(muninn!.steg.env).toEqual({ IMG: "${{ steps.docker-push.outputs.image }}" });
+    const yggMedMuninnsListe = JSON.parse(JSON.stringify(ygg!.steg).replaceAll(ygg!.listenavn, muninn!.listenavn));
+    expect(yggMedMuninnsListe).toEqual(muninn!.steg);
   });
 });

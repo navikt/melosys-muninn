@@ -11,16 +11,21 @@ the process at <https://nav.no/sikkerhet> / `security.txt` on nav.no.
 
 ## What is in scope
 
-This repository is a **deploy artifact**: a nais `Application` manifest, its
-variables, a bot folder and GitHub Actions workflows. It contains no
+This repository is a **deploy artifact**: two nais `Application` manifests with
+their variables (`nais/app.yaml` + `nais/vars.json` for muninn,
+`nais/yggdrasil/app.yaml` + `nais/yggdrasil/vars.json` for yggdrasil), the
+jobs and network policies beside them in `nais/`, a bot folder, the Dockerfiles
+and checks in `build/`, and GitHub Actions workflows. It contains no
 application source. It deploys two applications, each built from its own public
-repository at a ref this repo pins:
+repository. No ref is pinned in this repo: each deploy run is dispatched by hand
+with the ref to build (a tag or a full commit SHA), which the workflow resolves
+to a commit SHA before it builds:
 
 - **muninn** (`melosys-muninn`), from the repository named in `MUNINN_REPO` in
-  `.github/workflows/deploy.yml`;
+  `.github/workflows/deploy.yml`, at the `muninn_ref` input;
 - **yggdrasil** (`melosys-yggdrasil`), from the repository named in
   `YGGDRASIL_REPO` in `.github/workflows/deploy-yggdrasil.yml`
-  (`RuneLind/yggdrasil`), at the ref the deploy run is given.
+  (`RuneLind/yggdrasil`), at the `yggdrasil_ref` input.
 
 So a report about this repository is usually one of:
 
@@ -28,18 +33,19 @@ So a report about this repository is usually one of:
 - a manifest or workflow setting that weakens the deployment — the sidecar
   configuration, the group gate, the egress allowlist, the origin list, or the
   workflow's triggers and permissions,
-- a supply-chain concern in the pipeline: the pinned muninn or yggdrasil ref,
-  the actions it uses, or what lands in the images.
+- a supply-chain concern in the pipeline: how a dispatched muninn or yggdrasil
+  ref is checked and resolved, the actions it uses, or what lands in the images.
 
 Application vulnerabilities belong in the application's own repository: muninn's
 for melosys-muninn, `RuneLind/yggdrasil` for melosys-yggdrasil.
 
 ## What is deliberately *not* a secret here
 
-Everything in `nais/vars.json` is infrastructure naming — namespace, team,
-ingress hostnames, the Entra tenant, a group object id, a GCP project id and a
-region. Those are public across `navikt` by the hundred; access is granted by
-Entra group membership and GCP IAM, not by the obscurity of an identifier.
+Everything in `nais/vars.json` and `nais/yggdrasil/vars.json` is infrastructure
+naming — namespace, team, ingress hostnames, the Entra tenant, a group object
+id, a GCP project id and a region. Those are public across `navikt` by the
+hundred; access is granted by Entra group membership and GCP IAM, not by the
+obscurity of an identifier.
 
 There is **no model credential anywhere in this repo**. The pod authenticates to
 Vertex AI with its own workload-identity service account.
