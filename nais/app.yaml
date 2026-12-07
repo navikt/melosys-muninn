@@ -28,9 +28,8 @@ spec:
   # the seconds between that and the old pod leaving the endpoints; a request in
   # that window can land on the pod that lacks its state. That is the trade for
   # no downtime: Recreate stopped the old pod first, so every deploy was down
-  # for the whole boot, and a new pod that never got ready (a migration that
-  # adds a table, docs/db-setup.md) was an outage until it did. Now the old pod
-  # keeps serving. Sockets on the old pod still drop when it stops, and its
+  # for the whole boot, and a new pod that never got ready was an outage until
+  # it did. Now the old pod keeps serving. Sockets on the old pod still drop when it stops, and its
   # in-flight turn does not come back; the client reconnects in ~2 s.
   #
   # ⚠️ The entrypoint runs `db/migrate.ts` on every boot, so every deploy
@@ -64,8 +63,9 @@ spec:
   startup:
     path: /api/live
     initialDelay: 20
-    # The entrypoint's connect budget alone is 30 s and the migrations run after
-    # it, so the startup probe has to tolerate a cold first boot.
+    # The entrypoint checks the schema, migrates and checks it again; each of
+    # the two checks retries the connection for up to 30 s, so the startup
+    # probe has to tolerate a cold first boot.
     failureThreshold: 30
     periodSeconds: 5
     timeout: 5

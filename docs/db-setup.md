@@ -210,79 +210,64 @@ app=<app>` shows when it is up.
 
 ## A muninn ref that adds a table
 
-Provisioning happens once. After it, the entrypoint's own `bun db/migrate.ts`
-carries the schema forward on every boot, with one exception: a migration that
-adds a **table**. The entrypoint runs `db/require-provisioned.ts` before
-`db/migrate.ts`, and that check refuses a database missing any table
-`db/init.sql` declares. The new image's `init.sql` already declares the table
-and the database does not have it yet, so the pod stops before the step that
-would create it, and crash-loops.
+Provisioning happens once. After it, the entrypoint carries the schema forward
+on every boot, a migration that adds a table included, with no manual step.
 
-The only prod deploy run so far, 37362902145 on 2026-10-05, shipped muninn
-`8ae738bf`. The run itself concluded *failure* (FailedMount and IAM on the
-first rollout, then a timeout waiting for the rollout). PR #9 records that the
-pod started by itself after provisioning; it does not name the image. To read
-the ref prod runs:
+The entrypoint (`build/nais-entrypoint.ts`) runs three steps before the server:
 
-```sh
-kubectl --context prod-gcp get deploy -n teammelosys melosys-muninn -o jsonpath='{.spec.template.spec.containers[?(@.name=="melosys-muninn")].env[?(@.name=="MUNINN_REF")].value}'
-```
+1. `db/require-provisioned.ts` compares the database with every table
+   `db/init.sql` declares. A new image's `init.sql` already declares the table
+   its migration adds, so the database lacks it. The check passes anyway when
+   the database is behind the image: the ledger has rows with no gap, every
+   missing table is created by a migration it has not recorded, and none of
+   those creates a table that already exists. The log names the tables:
+   `[require-provisioned] schema is behind this image; db/migrate.ts creates: …`.
+2. `db/migrate.ts` applies the pending migrations as the app user and creates
+   the tables.
+3. `db/require-provisioned.ts` runs again. Nothing is pending now, so it passes
+   only on a complete schema.
 
-`8ae738bf` predates two table-adding migrations: 079 (`summary_factchecks`) and 082
-(`wiki_answers`, answer cards). If prod runs it, the next deploy of a ref at or
-after 082 is refused with two missing tables,
-`summary_factchecks (079-summary-factchecks.sql)` and
-`wiki_answers (082-wiki-answers.sql)`, and one run of the job creates both.
-The refusal names the tables that are actually missing.
-Every later migration that adds a table needs the same step. A migration that
-only adds columns or indexes does not: the check compares tables, not columns.
+Any other incomplete schema is refused, in step 1 or step 3. The refusal
+lists each missing table and where it comes from: a migration not yet
+applied, a migration recorded as applied, or only `db/init.sql`. It names no
+command that can replay migrations or destroy data, and says to repair the
+schema by hand (`classifyIncomplete` in muninn's `db/schema-state.ts`; the
+text is `describeUnusableState` in `db/provision.ts`).
 
-### The order
+The likely case after a deploy is a bug in the muninn release: its
+`db/init.sql` declares a table that no migration creates, or its migration did
+not create the table. On the release's first boot the refusal comes in step 1,
+or, after `Done. Applied N migration(s).`, in step 3; on every later boot it
+comes in step 1. The fix is a new muninn release with a NEW migration that
+creates the table. An applied migration never runs again, editing it included.
+If a table was dropped by hand and held data, restore it from a backup
+instead; a new migration gives back an empty table.
 
-The deploy workflow builds, pushes and rolls out in one run, and nothing in
-this repo can run the job before the rollout reliably. On the last three deploy
-runs (one prod, two dev), `Deploy to nais` started 1m24s to 1m45s after
-`Build and push the image` finished (runs 36850525530 and 37136042299 on
-dev-gcp, 37362902145 on prod-gcp). That window is too short to read the image
-reference, fill two manifests, apply the policy, run and read the dry-run job,
-and run the real one. `scripts/deploy.sh` also discards the run's log: it
-prints the run URL (`kjøring: <url>`) and then nothing until the run ends.
-Run the job after the rollout starts instead. The rollout is surge-first
-(`nais/app.yaml`), so the old pod keeps serving while the new one crash-loops,
-and the app stays up. A ref deployed with Recreate is the exception; see
-"Migrations while the old pod writes" below:
+Read a refusal in the new pod's log:
+`kubectl --context prod-gcp -n teammelosys logs <new pod>` (by the pod's name,
+not `deploy/melosys-muninn`, which can pick the old pod; add `--previous` once
+the container has restarted).
 
-| # | Step | Who runs it | What you see |
-|---|---|---|---|
-| 1 | `make deploy` (or `scripts/deploy.sh <sha>`) with a muninn ref that adds a table | operator | The run builds, pushes and rolls out. The new pod starts beside the old one, and the old one keeps serving until step 6. |
-| 2 | The rollout | — | The new pod crash-loops. The workflow's `nais/deploy` step waits for the rollout and fails, so `make deploy` stops with `workflowen feilet`. On run 37362902145 that step waited about ten minutes before it failed. Do not wait for it: watch the pod in step 3. |
-| 3 | Read the pod log, in a second terminal while `make deploy` waits | operator | `kubectl --context prod-gcp -n teammelosys get pods -l app=melosys-muninn` shows two pods: the old one `Running` and the new one restarting. Read the new pod's log by its name, `kubectl --context prod-gcp -n teammelosys logs <new pod>`, not `deploy/melosys-muninn`, which can pick the old pod; add `--previous` once the container has restarted. `db/require-provisioned.ts` exits 1 and names each missing table and the migration that creates it, with `bun db/migrate.ts` as the remedy, and the entrypoint prints `[entrypoint] db/require-provisioned.ts failed (exit 1); not starting the server`. Start step 4 as soon as that refusal shows. |
-| 4 | Read the image from the Deployment, fill in and apply `nais/migrate-netpol.yaml`, then `nais/migrate-job.yaml` as shipped | operator | The Deployment names the new image even while its pod is failing; the `image:` command in `nais/migrate-job.yaml`'s header (the same one `nais/provision-job.yaml` uses) prints it. `--dry-run`: the job prints `Database: host:port/db` and the pending migrations, for example `079-summary-factchecks.sql` through `082-wiki-answers.sql`, applies none and exits 0. |
-| 5 | Delete the job, remove its last argument (`--dry-run`), apply it again | operator | The job runs `bun db/migrate.ts` **as the app user**, applies the pending migrations and exits 0. |
-| 6 | Wait for the pod | nobody | The crash-looping pod passes `db/require-provisioned.ts` on its next retry, within five minutes, finds nothing pending and starts. The old pod stops once the new one is ready (`kubectl rollout restart` is not granted to the team). |
-| 7 | Delete the job and the policy | operator | `kubectl delete -f nais/migrate-job.yaml -f nais/migrate-netpol.yaml` |
+⚠️ **The check offers `DROP SCHEMA` only when `schema_migrations` is
+missing along with other tables**: what a `psql -f db/init.sql` that died
+mid-file leaves on a new database. It destroys every row. On a database that
+holds data, read the whole message and repair by hand.
 
-The runner takes `pg_advisory_lock` for the whole pending list, so if the pod
-reaches its own migrate step while the job is still running, the two serialize
-and the second finds nothing pending.
+This needs a muninn ref with RuneLind/muninn#953. `build/upstream-dockerfile-pin.txt`
+pins the sha256 of the upstream entrypoint that runs the second check, so the
+deploy's parity check refuses an older ref.
 
-The secret in the job is read the way `nais/provision-job.yaml`'s is, with the
-command in `nais/migrate-job.yaml`'s header. The IP in the policy is read with
-the command in `nais/migrate-netpol.yaml`'s header.
+That includes a rollback. To deploy a muninn ref from before #953, first merge
+a pull request to main that sets the pin back to that ref's hashes (the re-pin
+command in `docs/runtime-image.md`, run at that ref). The three-step entrypoint
+runs on an older ref too; its first check then refuses a database that is only
+behind, as before #953. Set the pin forward again before the next deploy of a
+ref with #953, or the parity check refuses that one.
 
-⚠️ **Do not follow the `DROP SCHEMA` line in that refusal.** The check prints
-it for a half-applied `init.sql`, and it destroys every row. A database that is
-behind the image by table-adding migrations needs `bun db/migrate.ts` and
-nothing else.
-
-This is the same shape as the first rollout on 2026-10-05: an expected
-crash-loop, a Naisjob as the app user, and a pod that recovers by itself.
-
-Between steps 5 and 6 the old pod serves against the migrated schema. That is
-safe for a migration that only adds tables, because the old code ignores
-tables it does not know. The workflow run still fails in step 2. To make it pass, add a
-build-only mode to `deploy.yml` that pushes and checks the image without
-rolling out, so the job runs before the rollout. That mode does not exist yet.
+Before #953, the check refused a database that was only behind, and the pod
+crash-looped until an operator ran `db/migrate.ts` from a hand-filled Naisjob
+(`nais/migrate-job.yaml` and `nais/migrate-netpol.yaml`, deleted with this
+change; they are in git history).
 
 ## Migrations while the old pod writes
 
@@ -290,12 +275,15 @@ The rollout is surge-first (`nais/app.yaml`), and the entrypoint runs
 `db/migrate.ts` on every boot, before readiness. So every deploy migrates while
 the old pod still serves and writes, and the old pod keeps writing after the
 migrations finish, until the new pod is ready and the old one stops. The
-probes start 20 s after boot, so that is tens of seconds on a normal deploy and
-minutes on a ref that adds a table (the table above).
+probes start 20 s after boot, so that is tens of seconds on a normal deploy.
 
-Read the migrations a ref brings before you deploy it. Read the ref prod runs
-with the `MUNINN_REF` command above, then run
-`git diff --name-only <prod ref> <new ref> -- db/migrations` in a muninn
+Read the migrations a ref brings before you deploy it. Read the ref prod runs:
+
+```sh
+kubectl --context prod-gcp get deploy -n teammelosys melosys-muninn -o jsonpath='{.spec.template.spec.containers[?(@.name=="melosys-muninn")].env[?(@.name=="MUNINN_REF")].value}'
+```
+
+Then run `git diff --name-only <prod ref> <new ref> -- db/migrations` in a muninn
 checkout. Ask two questions of each file:
 
 - **Does it lock a table the old pod uses?** The wait is short on a small
@@ -320,8 +308,7 @@ If either is a real risk, deploy that ref with Recreate:
    `scripts/deploy.sh` dispatches the workflow on main, so an edit that is not
    on main does not reach the deploy.
 2. Deploy the ref. The old pod stops first, and the app is down while the new
-   pod boots. If the ref also adds a table, the app is down from step 2 to
-   step 6 of the table above.
+   pod boots and migrates.
 3. Merge `strategy` back to surge-first before the next deploy.
 
 The team cannot scale the Deployment by hand: `container.deployments.update` is
