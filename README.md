@@ -23,10 +23,11 @@ exception list (`build/trivy-unntak-yggdrasil.json`), Cloud SQL instance and
 workflow (`.github/workflows/deploy-yggdrasil.yml`, dispatched with a
 yggdrasil tag or full SHA). It has no ingress, takes traffic only from
 melosys-muninn, and reaches only `github.com`. It indexes melosys-eessi and
-melosys-web, and the melosys bot reaches it as the `yggdrasil` server in
-`bots/melosys/.mcp.json`. Everything else on this page is about muninn. The
-image, its checks, the first-deploy runbook and how the bot is connected:
-`docs/yggdrasil.md`.
+melosys-web's TypeScript (melosys-web's `.js`/`.jsx` files are reachable only
+through text search and `read_source`), and the melosys bot reaches it as the
+`yggdrasil` server in `bots/melosys/.mcp.json`. Everything else on this page
+is about muninn. The image, its checks, the first-deploy runbook and how the
+bot is connected: `docs/yggdrasil.md`.
 
 ## Why `CLAUDE.md` and `claude-cli` appear in this repo
 

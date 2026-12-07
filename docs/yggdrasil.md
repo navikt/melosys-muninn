@@ -23,6 +23,10 @@ reaches the pod. melosys-skjema-api is public too, and not listed.
 
 yggdrasil builds a call graph for Java and Kotlin only. melosys-web's symbols
 are searchable and readable, but `symbol_context` gives no callers for them.
+Its JavaScript files (`.js`, `.jsx`) are not indexed at all, since yggdrasil
+parses only `.java`, `.kt`, `.ts` and `.tsx`: `search` and `symbol_context`
+never find them, and the bot reaches them only through `search_pattern` and
+`read_source`.
 
 The pod becomes ready only once every listed repo has been indexed once. On an
 empty database that is a full index: the first deploy, and a yggdrasil ref

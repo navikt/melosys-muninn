@@ -35,3 +35,41 @@ test("alle feilsvar i wiki-sok-kjerne.ts er funnet", () => {
 test.each(feilsvar.map((t) => [kjennetegn(t)]))("personaen nevner feilsvaret «%s»", (kjenne) => {
   expect(persona.includes(kjenne), `bots/melosys/CLAUDE.md nevner ikke «${kjenne}»`).toBe(true);
 });
+
+// Hvert punkt om feil skal si hvilke verktøy det gjelder. muninn gir en feil
+// fra et kodeverktøy som `{error: …}`, og et punkt uten verktøynavn som nevner
+// `error`-felt, får boten til å si at fagwikien er nede når yggdrasil er det.
+const punkter = readFileSync(path.join(rot, "bots", "melosys", "CLAUDE.md"), "utf8")
+  .split(/\n\s*- /)
+  .map((p) => p.replace(/\s+/g, " "));
+
+test.each(["Fagwikien er ikke tilgjengelig", "Wikien lastes ennå"])(
+  "punktet om «%s» sier at det gjelder fagwiki-verktøyene",
+  (tekst) => {
+    const treff = punkter.filter((p) => p.includes(tekst));
+    expect(treff.length).toBeGreaterThan(0);
+    for (const p of treff) expect(p, p).toMatch(/^\*\*`fagwiki_sok` eller `fagwiki_les`/);
+  },
+);
+
+test("kodeverktøyene får også beskjed om å rette et feilstavet verktøynavn", () => {
+  const treff = punkter.filter((p) => p.includes("`Unknown tool`") && p.includes("Kall igjen") && !p.includes("fagwiki_"));
+  expect(treff.length).toBeGreaterThan(0);
+});
+
+test("punktet om at kodeoppslaget ikke virker, gjelder kodeverktøyene og nevner error-felt og tidsavbrudd", () => {
+  const treff = punkter.filter((p) => p.includes("kodeoppslaget ikke virker"));
+  expect(treff.length).toBe(1);
+  expect(treff[0]).toMatch(/^\*\*Et kodeverktøy svarer/);
+  expect(treff[0]).toContain("`error`-felt");
+  expect(treff[0]).toContain("tidsavbrudd");
+});
+
+// yggdrasils svar ved feil i kallet (src/mcp/server.ts) er vanlig tekst, ikke
+// et `error`-felt; boten skal rette kallet, ikke gi opp.
+test.each(["Repository not found", "File not found", "No symbol found"])(
+  "personaen sier hva boten gjør når et kodeverktøy svarer «%s»",
+  (tekst) => {
+    expect(persona).toContain(`«${tekst}»`);
+  },
+);

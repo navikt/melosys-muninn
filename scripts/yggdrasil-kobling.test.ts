@@ -127,3 +127,52 @@ describe("nais/yggdrasil/app.yaml", () => {
     for (const r of repoer) expect(persona).toContain(`**${r.name}**`);
   });
 });
+
+// Personaens kodeavsnitt mot det yggdrasil faktisk svarer, og mot
+// akseptansetesten «Hvem kaller SaksrelasjonService.finnVedRinaSaksnummer i
+// melosys-eessi?».
+describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
+  const persona = les("bots", "melosys", "CLAUDE.md").replace(/\s+/g, " ");
+
+  // yggdrasils read_source svarer `commit: <sha>\ngithub_url: <url>\n\n<kode>`.
+  // En persona som sier at svaret begynner med `github_url:`, kan få modellen
+  // til å tro at lenken mangler.
+  test("beskriver read_source-svaret med linjen commit: før github_url:", () => {
+    expect(persona).toMatch(/fra `read_source`[^.]*`commit:`[^.]*`github_url:`/);
+  });
+
+  // Eksempellenken må ikke kunne kopieres som svar for en av kallerne: den
+  // åpner da en annen commit og et annet linjespenn enn verktøyet ga.
+  const kallerfiler = [
+    "SakController",
+    "BehandleBucIdentifisertService",
+    "KopierBucService",
+    "OpprettUtgaaendeJournalpostService",
+    "JournalpostSedKoblingService",
+    "SedMottakService",
+    "SaksrelasjonService",
+  ];
+  const githubLenker = [...persona.matchAll(/https:\/\/github\.com\/[^\s)`]+/g)].map((m) => m[0]);
+
+  test("personaen har en eksempellenke til GitHub", () => {
+    expect(githubLenker.length).toBeGreaterThan(0);
+  });
+
+  test.each(kallerfiler)("ingen eksempellenke peker på %s eller testen dens", (klasse) => {
+    for (const lenke of githubLenker) {
+      const fil = new URL(lenke).pathname.split("/").pop()!;
+      expect(fil.startsWith(klasse), lenke).toBe(false);
+      expect(lenke).not.toContain(`${klasse}.`);
+    }
+  });
+
+  // yggdrasil indekserer bare .java/.kt/.ts/.tsx; melosys-webs .js/.jsx-filer
+  // finnes bare for search_pattern og read_source.
+  test("sier at melosys-webs JavaScript bare nås med search_pattern og read_source", () => {
+    expect(persona).toMatch(/I melosys-web er bare TypeScript-filene [^;]*indeksert; JavaScript-filene [^;]*`search_pattern` og `read_source`\./);
+  });
+
+  test("ber om search_pattern før boten sier at noe i melosys-web ikke finnes", () => {
+    expect(persona).toMatch(/Finner `search` [^.]*ingenting i melosys-web, søk [^.]*`search_pattern` før du sier at det ikke finnes/);
+  });
+});
