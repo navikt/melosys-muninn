@@ -74,8 +74,8 @@ section), and `wiki-sok`, the fag wiki search (`build/wiki-sok.ts`, see the
 README). `wiki-sok` gives the model two tools, `fagwiki_sok` and
 `fagwiki_les`, over the mirrored `melosys-fagwiki` root and nothing outside
 it. The persona (`CLAUDE.md`) names two tool sets as the bot's only sources:
-those two fag wiki tools, and the code tools for melosys-eessi and
-melosys-web. For each set it gives the answers for the failure cases, with
+those two fag wiki tools, and the code tools for melosys-eessi, melosys-web
+and melosys-api. For each set it gives the answers for the failure cases, with
 the tools' and muninn's own wording: for the fag wiki no tools, a tool error
 and the wiki still loading, so none of them reads as a gap in the wiki; for
 the code tools no tools, a call to correct and any other error, so a code
@@ -172,9 +172,9 @@ melosys-yggdrasil app (`docs/yggdrasil.md`):
   rules, and the repo list in `YGGDRASIL_REPOS` against what yggdrasil accepts
   and the persona names.
 
-The persona sends questions about the code in melosys-eessi and melosys-web to
-these tools instead of the fag wiki, lists every caller `symbol_context`
-gives, and links each symbol with the `github_url` the tool returns, copied
+The persona sends questions about the code in melosys-eessi, melosys-web and
+melosys-api to these tools instead of the fag wiki, lists every caller
+`symbol_context` gives, and links each symbol with the `github_url` the tool returns, copied
 into a plain Markdown link. It also says that the call graph covers Java and
 Kotlin only: yggdrasil extracts no calls from TypeScript, so for melosys-web
 `callers` is always empty.

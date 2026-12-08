@@ -15,9 +15,9 @@ melosys bot can ask who calls what in the public repos it indexes.
 ## What it indexes
 
 `YGGDRASIL_REPOS` in `app.yaml` lists the repos, as JSON (yggdrasil's README,
-"Repo sync"): melosys-eessi and melosys-api (Java and Kotlin) and melosys-web
-(TypeScript and TSX), all public. The pod clones each one anonymously into `/tmp/repos` at
-boot, indexes it, and fetches its default branch again every ten minutes. A
+"Repo sync"): melosys-eessi and melosys-api (Java and Kotlin), and
+melosys-web (TypeScript and TSX), all public. The pod clones each one
+anonymously into `/tmp/repos` at boot, indexes it, and fetches its default branch again every ten minutes. A
 private repo cannot be listed: its anonymous clone fails, and no credential
 reaches the pod. melosys-skjema-api is public too, and not listed.
 
@@ -167,11 +167,12 @@ takes several minutes.
 5. Wait for readiness:
 
    ```sh
-   kubectl --context prod-gcp -n teammelosys wait --for=condition=ready pod -l app=melosys-yggdrasil --timeout=1200s
+   kubectl --context prod-gcp -n teammelosys wait --for=condition=ready pod -l app=melosys-yggdrasil --timeout=5400s
    ```
 
    It must return `condition met`. With repos listed, readiness waits for
-   the first index (see "What it indexes").
+   the first index (see "What it indexes"), so this waits as long as the
+   deploy step's `TIMEOUT` (90 min).
 
 Nothing outside the namespace can reach the pod, and inside it only
 melosys-muninn may.
@@ -231,15 +232,16 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
    dispatched from the default branch, and `scripts/deploy.sh` reads
    `deploy.yml` and `nais/vars.json` from `navikt/melosys-muninn` `main`.
    Deployed before the merge, yggdrasil gets `YGGDRASIL_REPOS: "[]"` (its log
-   shows `sync: 0 repo(s)`, not the `sync: 2 repo(s)` line in step 1), and
+   shows `sync: 0 repo(s)`, not the `sync: N repo(s)` line in step 1), and
    the muninn image has no `yggdrasil` entry (step 5 answers `Server not found
    in config`). The stripping in muninn#960 is not verified against Vertex;
    step 4 is where that shows.
 1. Deploy yggdrasil with the commit yggdrasil#16 lands as, as in "First
-   deploy", steps 2, 4 and 5. The log must show
-   `sync: 2 repo(s) into /tmp/repos, every 600 s: melosys-eessi, melosys-web`
-   and `Indexed melosys-eessi: …` and `Indexed melosys-web: …`, and no
-   `YGGDRASIL_REPOS[…] refused` line.
+   deploy", steps 2, 4 and 5. The log must show one
+   `sync: N repo(s) into /tmp/repos, every 600 s: …` line naming every repo
+   in `YGGDRASIL_REPOS` (when this ran: `sync: 2 repo(s) … melosys-eessi,
+   melosys-web`; since melosys-api was added, 3), an `Indexed <repo>: …` line
+   for each, and no `YGGDRASIL_REPOS[…] refused` line.
 2. Read the migrations the muninn ref brings since the one in prod, as
    `docs/db-setup.md`, "A muninn ref that adds a table" and "Migrations while
    the old pod writes", say. The running ref is the deployment's `MUNINN_REF`
