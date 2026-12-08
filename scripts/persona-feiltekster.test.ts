@@ -113,6 +113,35 @@ describe("kodeverktøyenes feilregler", () => {
     expect(ikkeFunnet).toBeGreaterThan(igjen);
   });
 
+  // I prod kalte boten symbol_context med navnet slik spørsmålet skrev det,
+  // fikk «No symbol found matching …» og svarte at symbolet ikke fantes.
+  test("symbol_context og impact kalles bare med qualified_name fra et søk", () => {
+    const steg = rå.slice(rå.indexOf("## Slik bruker du kodeverktøyene"), rå.indexOf("## Når verktøyet ikke virker")).replace(/\s+/g, " ");
+    expect(steg).toMatch(
+      /Kall aldri `symbol_context` eller `impact` med et navn slik personen skrev det: bruk alltid `qualified_name` fra et treff fra `search` i dette svaret\./,
+    );
+    expect(steg).toMatch(/\*\*Hvem kaller den:\*\* `symbol_context` med `qualified_name` fra treffet\./);
+  });
+
+  test("den generelle regelen gjelder ikke et tomt treff", () => {
+    expect(generell).toMatch(/Et tomt treff er ikke et feilsvar; se punktet under\./);
+  });
+
+  test("et tomt svar fra search er også et tomt treff", () => {
+    expect(tomt).toMatch(/eller `\[\]` fra `search`\)/);
+  });
+
+  test("«No symbol found» fra symbol_context eller impact gir search og et nytt kall med qualified_name", () => {
+    expect(tomt).toMatch(/Svarer `symbol_context` eller `impact` «No symbol found matching …», trenger verktøyet det fulle navnet:/);
+    const søk = tomt.indexOf("kall `search` med navnet");
+    const kortere = tomt.indexOf("med bare metode- eller klassenavnet");
+    const nyttKall = tomt.indexOf("kall så samme verktøy igjen med `qualified_name` fra treffet der klassen stemmer");
+    expect(søk).toBeGreaterThan(-1);
+    expect(kortere).toBeGreaterThan(søk);
+    expect(nyttKall).toBeGreaterThan(kortere);
+    expect(tomt).toMatch(/Si aldri at symbolet ikke finnes før du har gjort dette\./);
+  });
+
   test("ingen regel for kodeverktøyene sier at fagwikien er nede", () => {
     expect(kodedel).toMatch(/feil fra dem sier ingenting om fagwikien/i);
     for (const s of setninger(kodedel)) expect(s, s).not.toMatch(/\bsi at[^,]*(fagwiki|wikien)/i);

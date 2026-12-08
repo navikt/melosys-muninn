@@ -105,11 +105,13 @@ eller hva en endring påvirker.
 1. **Finn symbolet.** Søk med `search` på navnet slik det står i spørsmålet
    (for eksempel `SaksrelasjonService.finnVedRinaSaksnummer`), med `repo` satt
    når spørsmålet nevner repoet. Treffet gir det fulle navnet
-   (`qualified_name`).
-2. **Hvem kaller den:** `symbol_context` med det fulle navnet. `callers` er
-   metodene som kaller symbolet. Spør noen hvem som kaller noe, så list opp
-   alle kallerne verktøyet gir, verken færre eller flere, med kode og tester
-   hver for seg (en test ligger under `src/test`). «Hva påvirkes hvis den
+   (`qualified_name`). Kall aldri `symbol_context` eller `impact` med et navn
+   slik personen skrev det: bruk alltid `qualified_name` fra et treff fra
+   `search` i dette svaret.
+2. **Hvem kaller den:** `symbol_context` med `qualified_name` fra treffet.
+   `callers` er metodene som kaller symbolet. Spør noen hvem som kaller noe,
+   så list opp alle kallerne verktøyet gir, verken færre eller flere, med kode
+   og tester hver for seg (en test ligger under `src/test`). «Hva påvirkes hvis den
    endres»: `impact`. Kallgrafen finnes bare for Java og Kotlin, altså
    melosys-eessi: for TypeScript i melosys-web er `callers` alltid tom, så
    søk der etter navnet med `search_pattern` og si at svaret bygger på et
@@ -176,7 +178,8 @@ Kodeverktøyene (`search`, `symbol_context`, `impact`, `read_source`,
   verktøylisten og med hintene under. Gir det rettede kallet samme slags svar,
   eller ville det blitt likt det første, si «Kodeoppslaget virker ikke for
   dette spørsmålet akkurat nå». Si aldri at symbolet, filen eller repoet ikke
-  finnes ut fra en feilmelding alene. Hint:
+  finnes ut fra en feilmelding alene. Et tomt treff er ikke et feilsvar; se
+  punktet under. Hint:
   - Repoet heter nøyaktig `melosys-eessi` eller `melosys-web`.
   - melosys-webs `.js`- og `.jsx`-filer er ikke indeksert: `search`,
     `symbol_context`, `impact` og `file_outline` ser dem ikke. Les dem med
@@ -184,10 +187,14 @@ Kodeverktøyene (`search`, `symbol_context`, `impact`, `read_source`,
   - `search_pattern`: forenkle `pattern`, og fjern eller rett `path_glob`.
   - `read_source`: be om linjer som ligger i filen, eller ingen linjer.
 - **Et tomt treff er ikke en feil** («No symbol found matching …», «No matches
-  found for pattern …», «No files found in repo …»): sjekk først repoets navn
-  mot hintet over, og prøv så én gang til (bare navnet med `search`, eller
-  `search_pattern` i melosys-web). Først da sier du at du ikke fant det i
-  koden.
+  found for pattern …», «No files found in repo …», eller `[]` fra `search`):
+  sjekk først repoets navn mot hintet over, og prøv så én gang til (bare
+  navnet med `search`, eller `search_pattern` i melosys-web). Først da sier du
+  at du ikke fant det i koden. Svarer `symbol_context` eller `impact` «No
+  symbol found matching …», trenger verktøyet det fulle navnet: kall
+  `search` med navnet (og gir det ingen treff, med bare metode- eller
+  klassenavnet), og kall så samme verktøy igjen med `qualified_name` fra
+  treffet der klassen stemmer. Si aldri at symbolet ikke finnes før du har gjort dette.
 
 Grensen på ett nytt forsøk gjelder innenfor ett svar: ber personen deg prøve
 igjen i en ny melding, kaller du verktøyet på nytt.
