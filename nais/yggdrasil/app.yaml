@@ -80,13 +80,15 @@ spec:
         # model API (the embedding model is in the image), no Vertex.
         - host: github.com
 
-  # Provisional until the first index of the real repo list is measured.
+  # Measured 2026-12-08 on an arm64 laptop, a full index of melosys-eessi,
+  # melosys-web and melosys-api from an empty database: peak RSS 1.22 GiB;
+  # melosys-api alone, 1.24 GiB.
   resources:
     limits:
       memory: 2Gi
     requests:
       cpu: 500m
-      memory: 1Gi
+      memory: 1536Mi
 
   env:
     - name: YGGDRASIL_HOST
@@ -104,4 +106,4 @@ spec:
     # deploy-yggdrasil.yml must cover. Checked by
     # scripts/yggdrasil-kobling.test.ts.
     - name: YGGDRASIL_REPOS
-      value: '[{"name":"melosys-eessi","url":"https://github.com/navikt/melosys-eessi.git","languages":["java","kotlin"],"exclude":["**/build/**","**/target/**","**/generated/**"]},{"name":"melosys-web","url":"https://github.com/navikt/melosys-web.git","languages":["typescript","tsx"],"exclude":["**/node_modules/**","**/dist/**","**/.next/**","**/build/**"]}]'
+      value: '[{"name":"melosys-eessi","url":"https://github.com/navikt/melosys-eessi.git","languages":["java","kotlin"],"exclude":["**/build/**","**/target/**","**/generated/**"]},{"name":"melosys-web","url":"https://github.com/navikt/melosys-web.git","languages":["typescript","tsx"],"exclude":["**/node_modules/**","**/dist/**","**/.next/**","**/build/**"]},{"name":"melosys-api","url":"https://github.com/navikt/melosys-api.git","languages":["java","kotlin"],"exclude":["**/build/**","**/target/**","**/generated/**"]}]'

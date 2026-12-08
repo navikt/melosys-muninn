@@ -15,8 +15,8 @@ melosys bot can ask who calls what in the public repos it indexes.
 ## What it indexes
 
 `YGGDRASIL_REPOS` in `app.yaml` lists the repos, as JSON (yggdrasil's README,
-"Repo sync"): melosys-eessi (Java and Kotlin) and melosys-web (TypeScript and
-TSX), both public. The pod clones each one anonymously into `/tmp/repos` at
+"Repo sync"): melosys-eessi and melosys-api (Java and Kotlin) and melosys-web
+(TypeScript and TSX), all public. The pod clones each one anonymously into `/tmp/repos` at
 boot, indexes it, and fetches its default branch again every ten minutes. A
 private repo cannot be listed: its anonymous clone fails, and no credential
 reaches the pod. melosys-skjema-api is public too, and not listed.
@@ -30,14 +30,18 @@ never find them, and the bot reaches them only through `search_pattern` and
 
 The pod becomes ready only once every listed repo has been indexed once. On an
 empty database that is a full index: the first deploy, and a yggdrasil ref
-that bumps `EXTRACTOR_VERSION`. Measured for these two repos, boot to ready
-with embeddings, natively on an arm64 laptop: 81.8 s, 131.7 s and under
-110 s (4,429 symbols in melosys-eessi, 2,789 in melosys-web). The deploy step
-therefore waits 20 minutes (`TIMEOUT: 20m` in `deploy-yggdrasil.yml`, against
-nais/deploy's default of 10): four times the slowest measurement is 8.8
-minutes, and the pod requests half a core where the laptop has many. A later
-deploy re-indexes only changed files. A repo added to the list adds its own
-first index to the next deploy.
+that bumps `EXTRACTOR_VERSION`. Measured 2026-12-08 for the three repos from
+an empty database, boot to ready with embeddings, natively on an arm64
+laptop: 416 s and 2,309 CPU-seconds, peak RSS 1.22 GiB (4,621 symbols in
+melosys-eessi, 2,789 in melosys-web, 32,545 in melosys-api). melosys-api
+alone: 281 s and 1,822 CPU-seconds, most of it embedding. The pod requests
+half a core and has no CPU limit; held to its request, the full index takes
+77 minutes and melosys-api alone 61. The deploy step therefore waits 90
+minutes (`TIMEOUT: 90m` in `deploy-yggdrasil.yml`, against nais/deploy's
+default of 10). A later deploy re-indexes only changed files. A repo added to
+the list adds its own first index to the next deploy, and the bot has no
+code tools until it is done: the pod is replaced (`Recreate`) and is not
+ready before every listed repo is indexed.
 
 ## The image
 

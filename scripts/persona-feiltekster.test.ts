@@ -86,7 +86,7 @@ describe("kodeverktøyenes feilregler", () => {
   });
 
   test("hint: repoets nøyaktige navn", () => {
-    expect(generell).toMatch(/Repoet heter nøyaktig `melosys-eessi` eller `melosys-web`\./);
+    expect(generell).toMatch(/Repoet heter nøyaktig `melosys-eessi`, `melosys-web` eller `melosys-api`\./);
   });
 
   test("hint: melosys-webs JavaScript leses med read_source og søkes i med search_pattern", () => {

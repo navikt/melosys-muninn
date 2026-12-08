@@ -41,12 +41,12 @@ env:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    # This workflow has not run yet. Known: deploy.yml's 43 runs (2026-09-12 to
+    # Known: deploy.yml's 43 runs (2026-09-12 to
     # 2026-12-07) took at most 18 min 43 s (run 37362902145, a failure), its
     # successful ones 3.6-11.0 min; Trivy's own timeout is 15 min; the deploy
-    # step waits up to its TIMEOUT (20 min, below). 60 covers 19 + 15 + 20
-    # with a margin; revisit after the first run.
-    timeout-minutes: 60
+    # step waits up to its TIMEOUT (90 min, below). 130 covers 19 + 15 + 90
+    # with a margin.
+    timeout-minutes: 130
     steps:
       - name: Check out this repo (manifest + Dockerfile)
         uses: actions/checkout@v4
@@ -325,15 +325,17 @@ jobs:
       # default is 10m). Readiness waits until every repo in YGGDRASIL_REPOS
       # has been cloned and indexed once, and on an empty database (the first
       # deploy, or an EXTRACTOR_VERSION bump) that is a full index. Measured
-      # for melosys-eessi + melosys-web, boot to ready with embeddings, natively
-      # on an arm64 laptop: 81.8 s and 131.7 s. Four times the slower one is
-      # 8.8 min; the pod requests only half a core, against the laptop's many,
-      # so 20 min. A later deploy re-indexes only changed files.
+      # 2026-12-08 for melosys-eessi + melosys-web + melosys-api, boot to ready
+      # with embeddings, natively on an arm64 laptop: 416 s wall and 2,309 s of
+      # CPU (user + sys); melosys-api alone, 281 s wall and 1,822 s of CPU. The
+      # pod requests half a core and has no CPU limit. Held to its request, the
+      # full index takes 77 min and melosys-api alone 61 min, so 90 min. A
+      # later deploy re-indexes only changed files.
       - name: Deploy to nais
         uses: nais/deploy/actions/deploy@v2
         env:
           CLUSTER: ${{ inputs.cluster }}
-          TIMEOUT: 20m
+          TIMEOUT: 90m
           RESOURCE: deploy/nais/yggdrasil/app.yaml
           VARS: deploy/nais/yggdrasil/vars.json
           # The same digest reference every check above pulled and scanned.
