@@ -23,8 +23,9 @@ exception list (`build/trivy-unntak-yggdrasil.json`), Cloud SQL instance and
 workflow (`.github/workflows/deploy-yggdrasil.yml`, dispatched with a
 yggdrasil tag or full SHA). It has no ingress, takes traffic only from
 melosys-muninn, and reaches only `github.com`. It indexes melosys-eessi and
-melosys-web's TypeScript (melosys-web's `.js`/`.jsx` files are reachable only
-through text search and `read_source`), and the melosys bot reaches it as the
+melosys-api (Java and Kotlin) and the TypeScript in melosys-web
+(melosys-web's `.js`/`.jsx` files are reachable only through text search and
+`read_source`), and the melosys bot reaches it as the
 `yggdrasil` server in `bots/melosys/.mcp.json`. Everything else on this page
 is about muninn. The image, its checks, the first-deploy runbook and how the
 bot is connected: `docs/yggdrasil.md`.
@@ -198,7 +199,8 @@ project owns the quota.
   no pinned identity in this mode.
 - **Two tool servers: the fag wiki search and the code tools.** The bot
   searches and reads the mirrored fag wiki (`fagwiki_sok`, `fagwiki_les`), and
-  looks up code in melosys-eessi and melosys-web through melosys-yggdrasil
+  looks up code in melosys-eessi, melosys-web and melosys-api through
+  melosys-yggdrasil
   (`search`, `symbol_context`, `read_source` and the rest), and nothing else;
   its persona says so.
   The root is in `WIKI_MODEL_ROOTS` as well as `WIKI_READONLY_ROOTS`, which is
