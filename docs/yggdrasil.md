@@ -12,8 +12,32 @@ melosys bot can ask who calls what in the public repos it indexes.
 | `build/trivy-unntak-yggdrasil.json` | This image's Trivy exception list. Same format and rules as muninn's (`docs/runtime-image.md`, "Accepted findings with a fix"). |
 | `.github/workflows/deploy-yggdrasil.yml` | Check out yggdrasil at a tag or full SHA → resolve it to a SHA → build and push → pull the digest → check → scan → deploy. |
 
-The repo list (`YGGDRASIL_REPOS` in `app.yaml`) is empty until the public repos
-are filled in; an empty list deploys a server with nothing indexed.
+## What it indexes
+
+`YGGDRASIL_REPOS` in `app.yaml` lists the repos, as JSON (yggdrasil's README,
+"Repo sync"): melosys-eessi (Java and Kotlin) and melosys-web (TypeScript and
+TSX), both public. The pod clones each one anonymously into `/tmp/repos` at
+boot, indexes it, and fetches its default branch again every ten minutes. A
+private repo cannot be listed: its anonymous clone fails, and no credential
+reaches the pod. melosys-skjema-api is public too, and not listed.
+
+yggdrasil builds a call graph for Java and Kotlin only. melosys-web's symbols
+are searchable and readable, but `symbol_context` gives no callers for them.
+Its JavaScript files (`.js`, `.jsx`) are not indexed at all, since yggdrasil
+parses only `.java`, `.kt`, `.ts` and `.tsx`: `search` and `symbol_context`
+never find them, and the bot reaches them only through `search_pattern` and
+`read_source`.
+
+The pod becomes ready only once every listed repo has been indexed once. On an
+empty database that is a full index: the first deploy, and a yggdrasil ref
+that bumps `EXTRACTOR_VERSION`. Measured for these two repos, boot to ready
+with embeddings, natively on an arm64 laptop: 81.8 s, 131.7 s and under
+110 s (4,429 symbols in melosys-eessi, 2,789 in melosys-web). The deploy step
+therefore waits 20 minutes (`TIMEOUT: 20m` in `deploy-yggdrasil.yml`, against
+nais/deploy's default of 10): four times the slowest measurement is 8.8
+minutes, and the pod requests half a core where the laptop has many. A later
+deploy re-indexes only changed files. A repo added to the list adds its own
+first index to the next deploy.
 
 ## The image
 
@@ -139,14 +163,14 @@ takes several minutes.
 5. Wait for readiness:
 
    ```sh
-   kubectl --context prod-gcp -n teammelosys wait --for=condition=ready pod -l app=melosys-yggdrasil --timeout=600s
+   kubectl --context prod-gcp -n teammelosys wait --for=condition=ready pod -l app=melosys-yggdrasil --timeout=1200s
    ```
 
-   It must return `condition met`.
+   It must return `condition met`. With repos listed, readiness waits for
+   the first index (see "What it indexes").
 
 Nothing outside the namespace can reach the pod, and inside it only
-melosys-muninn may. muninn's own outbound rule and its MCP configuration for
-yggdrasil come in a later change.
+melosys-muninn may.
 
 A later deploy is the same dispatch. `Recreate` stops the old pod before the
 new one starts, so yggdrasil is down for one boot.
@@ -159,3 +183,148 @@ pulls in; all three are fixed in 7.1.1. The exception list takes no Critical,
 so the remedy is in yggdrasil: an `overrides` entry `"cross-spawn": "^7.1.1"`
 and a refreshed `bun.lock` (which gives 7.1.2). An image built that way passes
 the scan with this repo's exception list.
+
+## Connecting the melosys bot
+
+The bot reaches yggdrasil as the `yggdrasil` server in `bots/melosys/.mcp.json`,
+`{"type": "http", "url": "http://melosys-yggdrasil/mcp"}`, through the
+outbound rule `application: melosys-yggdrasil` in `nais/app.yaml` and the
+inbound rule above. Why each part looks the way it does:
+`docs/bot-folder-notes.md` §4. The persona (`bots/melosys/CLAUDE.md`, «Slik
+bruker du kodeverktøyene») tells the model when to use the tools and to link
+each symbol with the tool's `github_url`.
+
+Rune runs these steps, in this order. Both deploys need refs this repo does not
+pin: a yggdrasil commit that reads `YGGDRASIL_REPOS`
+([RuneLind/yggdrasil#16](https://github.com/RuneLind/yggdrasil/pull/16), the
+commit it lands as on yggdrasil `main`), and a muninn ref that carries two
+muninn PRs, both squash-merged into muninn `main`:
+[RuneLind/muninn#954](https://github.com/RuneLind/muninn/pull/954) (opens a new
+session when yggdrasil restarts; commit `fce60b7`) and
+[RuneLind/muninn#960](https://github.com/RuneLind/muninn/pull/960) (strips
+`$schema` and `additionalProperties` from MCP tool schemas before they reach
+Gemini; commit `de254bc`, after `fce60b7`). yggdrasil's ten tool schemas
+carry `$schema`, which Gemini's function declarations may reject.
+
+Without muninn#960 the whole bot can fail, not only the code tools: muninn
+loads every MCP tool the bot has before the agent loop
+(`loadToolsForBot` in muninn's `src/ai/connectors/openai-compat-tools.ts`,
+called from `openai-compat.ts`) and sends them as `tools` in every request.
+If Vertex refuses a keyword in one schema, it refuses the request, so every
+melosys `/chat` turn answers HTTP 400, questions on the fag-wiki included,
+from the bot's first turn after the muninn deploy: muninn reads the bot's
+`.mcp.json` and connects every server in it by itself, yggdrasil included,
+without waiting for step 5. This holds for any muninn deploy after the
+melosys-muninn PR that brings this section is merged, a redeploy of the
+`MUNINN_REF` in prod included, because the image then carries the `yggdrasil`
+entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
+
+0. Merge yggdrasil#16 and the melosys-muninn PR that brings this section,
+   in either order: no workflow deploys on a push to `main` (the push runs
+   `fnr-guard.yml` and GitHub's CodeQL scan, which deploy nothing). What
+   matters is that both are merged before either deploy, because both
+   deploys read this repo's `main`, not a branch: `deploy-yggdrasil.yml` is
+   dispatched from the default branch, and `scripts/deploy.sh` reads
+   `deploy.yml` and `nais/vars.json` from `navikt/melosys-muninn` `main`.
+   Deployed before the merge, yggdrasil gets `YGGDRASIL_REPOS: "[]"` (its log
+   shows `sync: 0 repo(s)`, not the `sync: 2 repo(s)` line in step 1), and
+   the muninn image has no `yggdrasil` entry (step 5 answers `Server not found
+   in config`). The stripping in muninn#960 is not verified against Vertex;
+   step 4 is where that shows.
+1. Deploy yggdrasil with the commit yggdrasil#16 lands as, as in "First
+   deploy", steps 2, 4 and 5. The log must show
+   `sync: 2 repo(s) into /tmp/repos, every 600 s: melosys-eessi, melosys-web`
+   and `Indexed melosys-eessi: …` and `Indexed melosys-web: …`, and no
+   `YGGDRASIL_REPOS[…] refused` line.
+2. Read the migrations the muninn ref brings since the one in prod, as
+   `docs/db-setup.md`, "A muninn ref that adds a table" and "Migrations while
+   the old pod writes", say. The running ref is the deployment's `MUNINN_REF`
+   (`make deploy-sjekk` does not print it; it prints the tip of muninn `main`):
+
+   ```sh
+   kubectl --context prod-gcp -n teammelosys get deploy melosys-muninn \
+     -o jsonpath='{.spec.template.spec.containers[?(@.name=="melosys-muninn")].env[?(@.name=="MUNINN_REF")].value}'
+   ```
+
+   Note it: step 8 redeploys it.
+3. Deploy muninn with the new ref: `scripts/deploy.sh <full sha>`, or `make
+   deploy` when the tip of muninn `main` is the ref. Check first that the ref
+   carries muninn#960 (and with it #954, which is older):
+
+   ```sh
+   gh api repos/RuneLind/muninn/compare/de254bc3bee4b7ba44031ec862b7bbdaed40c3c0...<ref> -q .status
+   ```
+
+   Give it a full SHA of a commit on muninn `main`. `identical` or `ahead`
+   means the ref is `de254bc` or a later commit on `main`, and carries both.
+   `behind` means an older commit on `main` (`fce60b7` answers `behind`).
+   `diverged` means a commit off `main`'s line, a PR's head commit included,
+   even one with the fix in it (#960's own head `9de3361` answers
+   `diverged`): deploy the commit on `main` instead. A ref GitHub does not
+   find (a mistyped or too-short SHA, a deleted branch) prints a JSON body
+   with `"status":"404"` and `gh: Not Found (HTTP 404)`, and exits 1.
+4. Right after the deploy, ask the melosys bot any question in `/chat`, a
+   fag-wiki question will do. yggdrasil is ready since step 1, so this turn
+   connects it and sends its ten tools to Vertex; the muninn log
+   (`kubectl --context prod-gcp -n teammelosys logs -l app=melosys-muninn
+   --tail=200`) shows a `Loaded 10 tools from MCP server` line for
+   yggdrasil. An answer means Vertex took the schemas. HTTP 400 from the
+   model means it did not: go to step 8.
+5. Connect the bot to yggdrasil through the admin route, logged in to
+   `https://melosys-muninn.ansatt.nav.no` as an admin (in the browser's
+   developer console, so the request carries the login):
+
+   ```js
+   await (await fetch("/api/mcp/connect", { method: "POST", headers: { "Content-Type": "application/json" },
+     body: JSON.stringify({ bot: "melosys", server: "yggdrasil" }) })).json()
+   ```
+
+   The answer lists ten tools, among them `search`, `symbol_context` and
+   `read_source` (after step 4 the route returns the connection muninn
+   already holds). `Server not found in config` means the image has no
+   `yggdrasil` entry in `.mcp.json`; a connection error or a timeout means the
+   network (one of the two access rules) or a yggdrasil pod that is not ready.
+6. The named test. In `/chat`, ask «Hvem kaller
+   SaksrelasjonService.finnVedRinaSaksnummer i melosys-eessi?». Compare the
+   callers in the answer with the tool's own answer:
+
+   ```js
+   await (await fetch("/api/mcp/call", { method: "POST", headers: { "Content-Type": "application/json" },
+     body: JSON.stringify({ bot: "melosys", server: "yggdrasil", tool: "symbol_context",
+       arguments: { qualified_name: "no.nav.melosys.eessi.service.saksrelasjon.SaksrelasjonService.finnVedRinaSaksnummer" } }) })).json()
+   ```
+
+   The callers must be the same set, and each link in the answer must open
+   the cited lines on github.com. Measured locally on 2026-12-07 at
+   melosys-eessi `8bfe9aa`: 20 callers, 7 in `src/main` and 13 in `src/test`
+   (melosys-eessi's `exclude` keeps test code in the index).
+
+   If the turn answers with an error instead (HTTP 400 from the model), read
+   the muninn log for the Vertex error: a rejected function declaration means
+   the deployed ref lacks muninn#960, or that its stripping does not cover
+   what Vertex refuses. Then every melosys turn fails, not only code
+   questions (see above): go to step 8. Redeploying an older muninn ref does
+   not help: the image still carries the `yggdrasil` entry.
+7. Redeploy yggdrasil (the same dispatch), wait for readiness, and ask one more
+   code question in `/chat` without restarting muninn. It must answer from the
+   tools: muninn opens a new session when the old one answers 404.
+8. Rollback, only when step 4 or 6 answers HTTP 400. Take the `yggdrasil`
+   entry out of the image:
+
+   1. On melosys-muninn `main` (a PR, merged), delete the `yggdrasil` entry
+      from `bots/melosys/.mcp.json`. In the same commit, change
+      `describe("bots/*/.mcp.json: HTTP-serverne"` in
+      `scripts/yggdrasil-kobling.test.ts` to `describe.skip(`: two of its
+      tests read the entry, and `fnr-guard.yml` runs them.
+   2. Redeploy muninn with the ref step 2 noted, `scripts/deploy.sh <full
+      sha>`. The new pod's `.mcp.json` has no `yggdrasil` server, so muninn
+      never connects it and sends only the fag-wiki tools. The persona still
+      describes the code tools; the bot has none to call.
+
+   Two things that look quicker do not help. `/api/mcp/disconnect` (bot
+   `melosys`, server `yggdrasil`) holds the tools back only until five
+   minutes after muninn loaded them (`MCP_FAILED_SERVER_RETRY_MS`, unset in
+   `nais/app.yaml`); the next turn after that reconnects from `.mcp.json` and
+   sends them again. Scaling melosys-yggdrasil down does not either: an HTTP
+   server leaves muninn's connection map only through a disconnect, so the
+   cached tools still go out with every request.

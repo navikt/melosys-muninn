@@ -67,15 +67,19 @@ Unlike the chat connector, this backend derives nothing from `baseUrl`:
 muninn's own names, with the SDK's names left unset so the `claude-sdk` path
 stays off.
 
-## 4. `.mcp.json` holds the fag wiki search, and nothing else
+## 4. `.mcp.json` holds the fag wiki search and the code tools, and nothing else
 
-The bot has one tool server: `wiki-sok`, the fag wiki search (`build/wiki-sok.ts`,
-see the README). It gives the model two tools, `fagwiki_sok` and `fagwiki_les`,
-over the mirrored `melosys-fagwiki` root and nothing outside it. The persona
-(`CLAUDE.md`) names those two tools as the bot's only source and gives the
-answers for the three failure cases (no tools, a tool error, the wiki still
-loading), with the tool's and muninn's own wording, so none of them reads as a
-gap in the wiki.
+The bot has two tool servers: `yggdrasil`, the code tools (at the end of this
+section), and `wiki-sok`, the fag wiki search (`build/wiki-sok.ts`, see the
+README). `wiki-sok` gives the model two tools, `fagwiki_sok` and
+`fagwiki_les`, over the mirrored `melosys-fagwiki` root and nothing outside
+it. The persona (`CLAUDE.md`) names two tool sets as the bot's only sources:
+those two fag wiki tools, and the code tools for melosys-eessi and
+melosys-web. For each set it gives the answers for the failure cases, with
+the tools' and muninn's own wording: for the fag wiki no tools, a tool error
+and the wiki still loading, so none of them reads as a gap in the wiki; for
+the code tools no tools, a call to correct and any other error, so a code
+failure never reads as the fag wiki being down.
 
 ```json
 "wiki-sok": {
@@ -145,11 +149,41 @@ server that dies after loading is spawned again by a later turn once its last
 load is one retry interval old (`MCP_FAILED_SERVER_RETRY_MS`, default five
 minutes), and a failed one by the first turn after its interval.
 
+**The code tools: `yggdrasil`.** The second entry is an HTTP server, the
+melosys-yggdrasil app (`docs/yggdrasil.md`):
+
+```json
+"yggdrasil": { "type": "http", "url": "http://melosys-yggdrasil/mcp" }
+```
+
+- **`type` must be `http`.** muninn opens a remote connection only for `http`
+  and `sse`, and runs any other entry as a stdio command, so yggdrasil's own
+  README example (`streamable-http`) fails here with "has no command". Only
+  `http` gets muninn's new session when yggdrasil restarts and forgets the old
+  one (muninn #954).
+- **No `env`.** An HTTP server is another pod; it inherits none of muninn's
+  environment, so there is nothing to blank.
+- **The host is the app name**, through its Service on port 80, which nais
+  points at the container's 9130. nais lets the call through only with the
+  outbound rule `application: melosys-yggdrasil` in `nais/app.yaml` and the
+  inbound rule `application: melosys-muninn` in `nais/yggdrasil/app.yaml`.
+  `scripts/yggdrasil-kobling.test.ts` checks the four places against each
+  other: the entry's type, its host against `nais/yggdrasil/vars.json`, both
+  rules, and the repo list in `YGGDRASIL_REPOS` against what yggdrasil accepts
+  and the persona names.
+
+The persona sends questions about the code in melosys-eessi and melosys-web to
+these tools instead of the fag wiki, lists every caller `symbol_context`
+gives, and links each symbol with the `github_url` the tool returns, copied
+into a plain Markdown link. It also says that the call graph covers Java and
+Kotlin only: yggdrasil extracts no calls from TypeScript, so for melosys-web
+`callers` is always empty.
+
 **Still not here: huginn.** muninn's `research_knowledge` is a proxy to huginn
 at the bot's `knowledgeApiUrl`, and huginn is not on nais. Shipping it would
 give the model a tool that connection-refuses on every call. The Jira
-composer's `Full` depth stays unreachable (it needs the `code` and `yggdrasil`
-servers); its pre-flight fails cleanly, but says "the server is down" rather
+composer's `Full` depth stays unreachable (it needs a `code` server as well
+as `yggdrasil`); its pre-flight fails cleanly, but says "the server is down" rather
 than "not in this instance". When huginn lands, the entry is
 
 ```json

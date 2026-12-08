@@ -702,7 +702,8 @@ nothing else.
 
 **The bot searches it.** `bots/melosys/.mcp.json` starts the fag wiki search
 server (`build/wiki-sok.ts`) on `/tmp/wikis/melosys-fagwiki`, and the persona
-tells the model to look there first. Three entries in `nais/app.yaml` belong
+tells the model to look there first, unless the question is about the code
+itself (`yggdrasil.md`). Three entries in `nais/app.yaml` belong
 to that:
 
 - `WIKI_MODEL_ROOTS=/tmp/wikis/melosys-fagwiki`: the roots whose pages a bot's
@@ -786,9 +787,10 @@ first. Only the write proof in step 5 below calls the script directly.
 
 - **prod-gcp, since 2026-10.** v1 ran in dev-gcp as `melosys-muninn-q2`.
   Retention of colleague chat content is still open; see `SECURITY.md`.
-- **One tool, the fag wiki search.** No huginn on nais, so the bot's only
-  source is the fag wiki above, and its persona says so. See
-  `bot-folder-notes.md` §4.
+- **Two tool servers, the fag wiki search and the code tools.** No huginn on
+  nais, so the bot's sources are the fag wiki above and the public repos
+  melosys-yggdrasil indexes, and its persona says so. See
+  `bot-folder-notes.md` §4 and `yggdrasil.md`.
 - **One replica.** A correctness constraint, not capacity. The rollout is
   surge-first: during a deploy two pods run while the new one boots, and both
   serve for a few seconds. See the comment in `nais/app.yaml`.

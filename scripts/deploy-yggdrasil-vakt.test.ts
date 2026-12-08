@@ -71,6 +71,18 @@ describe("deploy-yggdrasil.yml: tidsgrenser", () => {
     expect(jobb["timeout-minutes"] as number).toBeLessThan(360);
   });
 
+  // Første indeksering holder poden uklar i minutter, og nais/deploy venter
+  // bare 10 min uten TIMEOUT. Jobben må rekke bygg og sjekker (inntil 19 min
+  // i deploy.yml), Trivys 15 min og hele TIMEOUT.
+  test("deploy-steget har en TIMEOUT over 10 min, og jobben rekker den", () => {
+    const steg = (jobb.steps as { name?: string; env?: Record<string, unknown> }[]).find((s) => s.name === "Deploy to nais")!;
+    const m = /^([0-9]+)m$/.exec(String(steg.env?.TIMEOUT));
+    expect(m).not.toBeNull();
+    const minutter = Number(m![1]);
+    expect(minutter).toBeGreaterThan(10);
+    expect(jobb["timeout-minutes"] as number).toBeGreaterThanOrEqual(19 + 15 + minutter);
+  });
+
   test("git-klonen i bildesjekken avbrytes når overføringen står", () => {
     const kropp = stegKropp(ygg, "rg, the embedding model and git work in the image")!;
     const klone = kropp.slice(0, kropp.indexOf('"clone"'));
