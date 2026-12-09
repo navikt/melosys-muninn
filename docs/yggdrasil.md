@@ -121,6 +121,12 @@ for HTTP/1.1 or HTTP/2 over TCP and never enables HTTP/3 or Alt-Svc, so no QUIC
 connection is opened. Remove the entries when the base moves to a DHI release
 with openssl 3.5.10.
 
+The `libc6` High finding CVE-2026-136270 (fixed in 2.41-12+deb13u6) is listed
+in `build/trivy-unntak-yggdrasil.json` until 2027-01-06, as in muninn's
+`build/trivy-unntak.json` (`docs/runtime-image.md`). It needs a setuid or setgid program, and the image
+has none and runs as user 65532. Remove the entry when the base moves to a DHI
+release with libc6 deb13u6.
+
 ## First deploy
 
 Rune runs it. It creates the Cloud SQL instance `melosys-yggdrasil`, which
