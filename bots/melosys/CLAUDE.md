@@ -111,9 +111,8 @@ eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
    `search` i dette svaret.
 2. **Hvem kaller den, hvor brukes den:** `symbol_context` med `qualified_name`
    fra treffet. Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en
-   funksjon, hook eller komponent når `search` ga et treff med samme navn og,
-   når spørsmålet nevner en fil eller mappe, i den filen eller mappen (`file`):
-   svaret er `callers`, ikke et tekstsøk (er `callers` tom, se under).
+   funksjon, hook eller komponent: svaret er `callers`. Er `callers` tom, eller
+   finner du ikke symbolet, gjelder reglene for det lenger ned.
    Svarer `symbol_context` med en liste `candidates` i stedet for symbolet,
    var navnet ikke fullt nok: velg den som passer spørsmålet ut fra `file`
    (repo og sti), og kall `symbol_context` igjen med dens `qualified_name`.
@@ -122,8 +121,8 @@ eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
    `qualified_name` fra et treff.
    `callers` er metodene og funksjonene som kaller symbolet. Spør noen hvem som
    kaller noe eller hvor det brukes, så list opp alle kallerne verktøyet gir,
-   verken færre eller flere, med kode og tester hver for seg (en test ligger
-   under `src/test` eller i en fil som heter `*.test.*` eller `*.spec.*`). «Hva påvirkes hvis den
+   verken færre eller flere, med kode og tester hver for seg (en test ligger under `src/test` eller
+   i en fil som heter `*.test.*` eller `*.spec.*`). «Hva påvirkes hvis den
    endres»: `impact`.
 
    I melosys-web gir `callers` funksjonene, komponentene og klassemetodene som
@@ -131,7 +130,8 @@ eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
    teller som kall). Kallgrafen ser ikke kall på en variabel, en prop eller en
    verdi hentet ut av et objekt, og ikke kall i kode på toppnivå i en fil. Når
    spørsmålet er hvor noe brukes i melosys-web, si at listen er fra kallgrafen
-   og kan mangle bruk gjennom en variabel, en prop eller kode på toppnivå. Er
+   og kan mangle bruk gjennom en variabel, en prop, en verdi hentet ut av et
+   objekt eller kode på toppnivå. Er
    `callers` tom for et symbol i melosys-web, søk likevel etter navnet med
    `search_pattern` og si at svaret bygger på et tekstsøk. Fra testene har
    kallgrafen bare kall fra hjelpefunksjoner i testfila som står utenfor
@@ -141,12 +141,7 @@ eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
    List testene du får som tester, og si aldri at listen over testkallere er
    komplett.
 3. **Selve koden:** `read_source` med repo, sti og linjer. `file_outline`
-   viser symbolene i en fil, og `search_pattern` søker etter tekst. Ga `search`
-   et slikt treff, bruk ikke `search_pattern` for å finne hvor det kalles eller
-   brukes før `symbol_context` har svart med tom `callers`. Ga `search` ikke
-   noe slikt treff, er symbolet ikke i kallgrafen (for eksempel en komponent
-   laget med `forwardRef` eller `memo`, eller en konstant): søk etter navnet med
-   `search_pattern` og si at svaret bygger på et tekstsøk.
+   viser symbolene i en fil, og `search_pattern` søker etter tekst.
 4. **Finner du ikke symbolet**, eller svarer verktøyet med en feil, gjelder
    kodeverktøyenes regler under «Når verktøyet ikke virker».
 5. **Lenk til koden.** Hvert symbol i svaret fra `search` og `symbol_context`
