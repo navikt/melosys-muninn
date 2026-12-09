@@ -225,15 +225,23 @@ describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
 
   // I prod 2026-12-09 gikk «Hvor brukes Alert fra navFrontend i melosys-web?»
   // til search_pattern i 2 av 3 kjøringer: steg 2 nevnte bare «hvem kaller».
+  // Forbudet mot search_pattern gjelder bare et symbol search fant: en
+  // komponent pakket i forwardRef/connect og en konstant er ikke symboler.
   test("«hvor brukes» og «hvor vises» går til symbol_context, ikke search_pattern", () => {
-    expect(persona).toMatch(/\*\*Hvem kaller den, hvor brukes den:\*\* `symbol_context`/);
-    expect(persona).toMatch(
-      /Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en funksjon, hook eller komponent: svaret er `callers`, ikke et tekstsøk\./,
-    );
-    expect(persona).toMatch(/Spør noen hvem som kaller noe eller hvor det brukes, så list opp alle kallerne/);
+    const rå = les("bots", "melosys", "CLAUDE.md");
+    const steg2 = rå.slice(rå.indexOf("2. **Hvem kaller den"), rå.indexOf("3. **Selve koden")).replace(/\s+/g, " ");
+    const steg3 = rå.slice(rå.indexOf("3. **Selve koden"), rå.indexOf("4. **Finner du ikke")).replace(/\s+/g, " ");
     expect(persona).toMatch(/hvem som kaller en metode, hvor en funksjon eller komponent brukes, hvor en klasse/);
-    expect(persona).toMatch(
-      /Bruk ikke `search_pattern` for å finne kallere eller bruk av et symbol før `symbol_context` har svart med tom `callers`\./,
+    expect(steg2).toMatch(/^2\. \*\*Hvem kaller den, hvor brukes den:\*\* `symbol_context`/);
+    expect(steg2).toMatch(
+      /Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en funksjon, hook eller komponent som `search` fant med samme navn: svaret er `callers`, ikke et tekstsøk \(er `callers` tom, se under\)\./,
+    );
+    expect(steg2).toMatch(/Spør noen hvem som kaller noe eller hvor det brukes, så list opp alle kallerne/);
+    expect(steg2).toMatch(
+      /Når spørsmålet er hvor noe brukes i melosys-web, si at listen er fra kallgrafen og kan mangle bruk gjennom en variabel, en prop eller kode på toppnivå\./,
+    );
+    expect(steg3).toMatch(
+      /Har `search` funnet symbolet med samme navn, bruk ikke `search_pattern` for å finne hvor det kalles eller brukes før `symbol_context` har svart med tom `callers`\. Fant ikke `search` symbolet, gjelder punkt 4\./,
     );
   });
 
