@@ -30,18 +30,25 @@ never find them, and the bot reaches them only through `search_pattern` and
 
 The pod becomes ready only once every listed repo has been indexed once. On an
 empty database that is a full index: the first deploy, and a yggdrasil ref
-that bumps `EXTRACTOR_VERSION`. Measured 2026-12-08 for the three repos from
-an empty database, boot to ready with embeddings, natively on an arm64
-laptop: 416 s and 2,309 CPU-seconds, peak RSS 1.22 GiB (4,621 symbols in
-melosys-eessi, 2,789 in melosys-web, 32,545 in melosys-api). melosys-api
-alone: 281 s and 1,822 CPU-seconds, most of it embedding. The pod requests
-half a core and has no CPU limit; held to its request, the full index takes
-77 minutes and melosys-api alone 61. The deploy step therefore waits 90
-minutes (`TIMEOUT: 90m` in `deploy-yggdrasil.yml`, against nais/deploy's
-default of 10). A later deploy re-indexes only changed files. A repo added to
-the list adds its own first index to the next deploy, and the bot has no
-code tools until it is done: the pod is replaced (`Recreate`) and is not
-ready before every listed repo is indexed.
+that bumps `EXTRACTOR_VERSION`. Measured 2026-12-09 at yggdrasil 57e336c
+(`EXTRACTOR_VERSION` 12) for the three repos from an empty database, one
+server process from boot to ready with embeddings, natively on an arm64
+laptop: 366 s and 2,290 CPU-seconds (user + sys), peak RSS 1.52 GiB.
+melosys-eessi: 544 files, 4,621 symbols, 6,526 edges, indexed in 40.7 s
+(36.0 s of it embedding). melosys-web: 1,958 files including 435 `.js` and
+`.jsx`, 4,482 symbols, 6,745 edges, 47.0 s (33.1 s embedding). melosys-api:
+2,193 files, 32,545 symbols, 53,747 edges, 265.3 s (236.0 s embedding).
+Embedding takes most of the time; the TypeScript call graph adds little. The
+pod requests half a core and has no CPU limit; held to its request
+(CPU-seconds / 0.5), the full index takes 76 minutes, against 77 by the same
+method on 2026-12-08. The deploy step therefore waits 95 minutes, about 25 %
+above that (`TIMEOUT: 95m` in `deploy-yggdrasil.yml`, against nais/deploy's
+default of 10). A run that still overruns is reported red by nais/deploy
+while the pod keeps indexing: read the pod, not the run. A later deploy
+re-indexes only changed files. A repo added to the list adds its own first
+index to the next deploy, and the bot has no code tools until it is done:
+the pod is replaced (`Recreate`) and is not ready before every listed repo
+is indexed.
 
 ## The image
 
@@ -167,12 +174,12 @@ takes several minutes.
 5. Wait for readiness:
 
    ```sh
-   kubectl --context prod-gcp -n teammelosys wait --for=condition=ready pod -l app=melosys-yggdrasil --timeout=5400s
+   kubectl --context prod-gcp -n teammelosys wait --for=condition=ready pod -l app=melosys-yggdrasil --timeout=5700s
    ```
 
    It must return `condition met`. With repos listed, readiness waits for
    the first index (see "What it indexes"), so this waits as long as the
-   deploy step's `TIMEOUT` (90 min).
+   deploy step's `TIMEOUT` (95 min).
 
 Nothing outside the namespace can reach the pod, and inside it only
 melosys-muninn may.
