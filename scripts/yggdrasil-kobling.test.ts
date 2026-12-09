@@ -240,8 +240,17 @@ describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
     expect(steg2).not.toMatch(/gjelder reglene for det lenger ned/);
     expect(steg2).toMatch(/Spør noen hvem som kaller noe eller hvor det brukes, så list opp alle kallerne/);
     expect(steg2).toMatch(
-      /Når spørsmålet er hvor noe brukes eller vises, eller hvem som bruker det, i melosys-web, si at listen er fra kallgrafen og bare viser kall og JSX-bruk: en funksjon eller komponent som sendes videre som verdi \(som prop eller tilbakekall\) og bruk i kode på toppnivå er ikke med\./,
+      /Når spørsmålet er hvor noe brukes eller vises, eller hvem som bruker det, i melosys-web, si at listen er fra kallgrafen og ikke er komplett: kall gjennom en variabel, en prop eller en verdi hentet ut av et objekt, en funksjon eller komponent som sendes videre som verdi \(som prop eller tilbakekall\), og bruk i kode på toppnivå er ikke med\./,
     );
+    // Forbeholdet skal nevne hvert hull setningen foran nevner.
+    const forbehold = steg2.slice(steg2.indexOf("Når spørsmålet er hvor noe brukes"));
+    const forbeholdet = forbehold.slice(0, forbehold.indexOf("er ikke med.") + "er ikke med.".length);
+    const foran = steg2.slice(steg2.indexOf("Kallgrafen ser ikke kall på"), steg2.indexOf("Når spørsmålet er hvor noe brukes"));
+    for (const hull of ["en variabel", "en prop", "en verdi hentet ut av et objekt", "toppnivå"]) {
+      expect(foran, hull).toContain(hull);
+      expect(forbeholdet, hull).toContain(hull);
+    }
+    expect(forbeholdet).not.toMatch(/bare viser kall/);
     expect(steg3).toBe("3. **Selve koden:** `read_source` med repo, sti og linjer. `file_outline` viser symbolene i en fil, og `search_pattern` søker etter tekst. ");
   });
 

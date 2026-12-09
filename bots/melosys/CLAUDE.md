@@ -129,9 +129,10 @@ eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
    teller som kall). Kallgrafen ser ikke kall på en variabel, en prop eller en
    verdi hentet ut av et objekt, og ikke kall i kode på toppnivå i en fil. Når
    spørsmålet er hvor noe brukes eller vises, eller hvem som bruker det, i
-   melosys-web, si at listen er fra kallgrafen og bare viser kall og
-   JSX-bruk: en funksjon eller komponent som sendes videre som verdi (som prop
-   eller tilbakekall) og bruk i kode på toppnivå er ikke med. Er
+   melosys-web, si at listen er fra kallgrafen og ikke er komplett: kall
+   gjennom en variabel, en prop eller en verdi hentet ut av et objekt, en
+   funksjon eller komponent som sendes videre som verdi (som prop eller
+   tilbakekall), og bruk i kode på toppnivå er ikke med. Er
    `callers` tom for et symbol i melosys-web, søk likevel etter navnet med
    `search_pattern` og si at svaret bygger på et tekstsøk. Fra testene har
    kallgrafen bare kall fra hjelpefunksjoner i testfila som står utenfor
