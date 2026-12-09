@@ -154,7 +154,7 @@ describe("kodeverktøyenes feilregler", () => {
     expect(steg).toMatch(
       /Kall aldri `symbol_context` eller `impact` med et navn slik personen skrev det: bruk alltid `qualified_name` fra et treff fra `search` i dette svaret\./,
     );
-    expect(steg).toMatch(/\*\*Hvem kaller den:\*\* `symbol_context` med `qualified_name` fra treffet\./);
+    expect(steg).toMatch(/\*\*Hvem kaller den, hvor brukes den:\*\* `symbol_context` med `qualified_name` fra treffet\./);
   });
 
   test("den generelle regelen gjelder ikke et tomt treff", () => {
