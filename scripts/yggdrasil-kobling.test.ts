@@ -182,10 +182,29 @@ describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
     }
   });
 
-  // yggdrasil indekserer bare .java/.kt/.ts/.tsx; melosys-webs .js/.jsx-filer
-  // finnes bare for search_pattern og read_source.
-  test("sier at melosys-webs JavaScript bare nås med search_pattern og read_source", () => {
-    expect(persona).toMatch(/I melosys-web er bare TypeScript-filene [^;]*indeksert; JavaScript-filene [^;]*`search_pattern` og `read_source`\./);
+  // yggdrasil indekserer .js/.jsx som TSX og bygger kallgrafen for
+  // TypeScript.
+  test("sier ikke at melosys-webs JavaScript mangler i indeksen", () => {
+    expect(persona).not.toMatch(/bare TypeScript-filene/);
+    expect(persona).not.toMatch(/`\.jsx?`[^.]*ikke indeksert/);
+  });
+
+  test("kallerne i melosys-web kommer fra symbol_context, med search_pattern når callers er tom", () => {
+    expect(persona).not.toMatch(/Kallgrafen finnes bare for Java og Kotlin/);
+    expect(persona).not.toMatch(/`callers` alltid tom/);
+    expect(persona).toMatch(/I melosys-web gir `callers` /);
+    expect(persona).toMatch(
+      /Er `callers` tom for et symbol i melosys-web, søk likevel etter navnet med `search_pattern` og si at svaret bygger på et tekstsøk/,
+    );
+  });
+
+  // Kall i describe/it-tilbakekall har ingen eier i yggdrasil og lagres ikke;
+  // kall i en hjelpefunksjon på toppnivå i testfila eller i en `function` gjør.
+  test("testkallere i melosys-web: *.test.*, bare hjelpefunksjoner, aldri en komplett liste", () => {
+    expect(persona).toMatch(/en test ligger under `src\/test` eller i en fil som heter `\*\.test\.\*`/);
+    expect(persona).toMatch(/hjelpefunksjoner [^.]*utenfor `describe`\/`it` \(som `renderComponent` i en `\*\.test\.tsx`\)[^.]*`function`/);
+    expect(persona).toMatch(/ikke kall rett inne i `describe`- og `it`-tilbakekallene/);
+    expect(persona).toMatch(/si aldri at listen over testkallere er komplett/);
   });
 
   test("ber om search_pattern i melosys-web før boten sier at den ikke fant noe", () => {

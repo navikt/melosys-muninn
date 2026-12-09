@@ -23,9 +23,8 @@ exception list (`build/trivy-unntak-yggdrasil.json`), Cloud SQL instance and
 workflow (`.github/workflows/deploy-yggdrasil.yml`, dispatched with a
 yggdrasil tag or full SHA). It has no ingress, takes traffic only from
 melosys-muninn, and reaches only `github.com`. It indexes melosys-eessi and
-melosys-api (Java and Kotlin) and the TypeScript in melosys-web
-(melosys-web's `.js`/`.jsx` files are reachable only through text search and
-`read_source`), and the melosys bot reaches it as the
+melosys-api (Java and Kotlin) and melosys-web (TypeScript, with its `.js` and
+`.jsx` files parsed as TSX), and the melosys bot reaches it as the
 `yggdrasil` server in `bots/melosys/.mcp.json`. Everything else on this page
 is about muninn. The image, its checks, the first-deploy runbook and how the
 bot is connected: `docs/yggdrasil.md`.

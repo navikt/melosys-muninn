@@ -16,17 +16,26 @@ melosys bot can ask who calls what in the public repos it indexes.
 
 `YGGDRASIL_REPOS` in `app.yaml` lists the repos, as JSON (yggdrasil's README,
 "Repo sync"): melosys-eessi and melosys-api (Java and Kotlin), and
-melosys-web (TypeScript and TSX), all public. The pod clones each one
+melosys-web (TypeScript and TSX; yggdrasil parses `.js` and `.jsx` as TSX),
+all public. The pod clones each one
 anonymously into `/tmp/repos` at boot, indexes it, and fetches its default branch again every ten minutes. A
 private repo cannot be listed: its anonymous clone fails, and no credential
 reaches the pod. melosys-skjema-api is public too, and not listed.
 
-yggdrasil builds a call graph for Java and Kotlin only. melosys-web's symbols
-are searchable and readable, but `symbol_context` gives no callers for them.
-Its JavaScript files (`.js`, `.jsx`) are not indexed at all, since yggdrasil
-parses only `.java`, `.kt`, `.ts` and `.tsx`: `search` and `symbol_context`
-never find them, and the bot reaches them only through `search_pattern` and
-`read_source`.
+yggdrasil builds a call graph for all three repos (yggdrasil's README,
+"TypeScript calls"). In melosys-web, `symbol_context` gives as callers the
+functions, components and class methods that call a symbol or render it as
+JSX (`<Nav.Alert>` counts), through an import, a namespace re-export or the
+same file. A TypeScript symbol's qualified name is `<file path without
+extension>.<name>` (`src/hooks/useCallbackState.useAsyncCallbackState`); a
+short name works too, and when it does not single out one symbol,
+`symbol_context` answers with a `candidates` list instead of context. The
+graph has no edge for a call on a variable, prop or destructured value, nor
+for code at the top level of a module, which includes the `describe`/`it`
+callbacks of a test: a test file's calls appear only from its helpers
+declared outside them, such as `renderComponent`, or as a `function`. The
+persona therefore falls back to `search_pattern` when `callers` is empty,
+says so, and never calls the list of test callers complete.
 
 The pod becomes ready only once every listed repo has been indexed once. On an
 empty database that is a full index: the first deploy, and a yggdrasil ref
