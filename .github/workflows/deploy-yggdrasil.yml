@@ -44,8 +44,8 @@ jobs:
     # Known: deploy.yml's 43 runs (2026-09-12 to
     # 2026-12-07) took at most 18 min 43 s (run 37362902145, a failure), its
     # successful ones 3.6-11.0 min; Trivy's own timeout is 15 min; the deploy
-    # step waits up to its TIMEOUT (90 min, below). 130 covers 19 + 15 + 90
-    # with a margin.
+    # step waits up to its TIMEOUT (95 min, below). 130 covers 19 + 15 + 95
+    # = 129 with a minute to spare.
     timeout-minutes: 130
     steps:
       - name: Check out this repo (manifest + Dockerfile)
@@ -325,17 +325,20 @@ jobs:
       # default is 10m). Readiness waits until every repo in YGGDRASIL_REPOS
       # has been cloned and indexed once, and on an empty database (the first
       # deploy, or an EXTRACTOR_VERSION bump) that is a full index. Measured
-      # 2026-12-08 for melosys-eessi + melosys-web + melosys-api, boot to ready
-      # with embeddings, natively on an arm64 laptop: 416 s wall and 2,309 s of
-      # CPU (user + sys); melosys-api alone, 281 s wall and 1,822 s of CPU. The
-      # pod requests half a core and has no CPU limit. Held to its request, the
-      # full index takes 77 min and melosys-api alone 61 min, so 90 min. A
-      # later deploy re-indexes only changed files.
+      # 2026-12-09 at yggdrasil 57e336c (EXTRACTOR_VERSION 12, with
+      # melosys-web's TypeScript call graph and its .js/.jsx files) for
+      # melosys-eessi + melosys-web + melosys-api, one server process from boot
+      # to ready with embeddings, natively on an arm64 laptop: 366 s wall and
+      # 2,290 s of CPU (user + sys). The pod requests half a core and has no
+      # CPU limit. Held to its request (CPU / 0.5, the method of the
+      # 2026-12-08 measurement, which gave 77 min), the full index takes 76
+      # min; 95 min is that plus about 24 %. A later deploy re-indexes only
+      # changed files.
       - name: Deploy to nais
         uses: nais/deploy/actions/deploy@v2
         env:
           CLUSTER: ${{ inputs.cluster }}
-          TIMEOUT: 90m
+          TIMEOUT: 95m
           RESOURCE: deploy/nais/yggdrasil/app.yaml
           VARS: deploy/nais/yggdrasil/vars.json
           # The same digest reference every check above pulled and scanned.
