@@ -111,8 +111,7 @@ eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
    `search` i dette svaret.
 2. **Hvem kaller den, hvor brukes den:** `symbol_context` med `qualified_name`
    fra treffet. Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en
-   funksjon, hook eller komponent: svaret er `callers`. Er `callers` tom, eller
-   finner du ikke symbolet, gjelder reglene for det lenger ned.
+   funksjon, hook eller komponent: svaret er `callers`.
    Svarer `symbol_context` med en liste `candidates` i stedet for symbolet,
    var navnet ikke fullt nok: velg den som passer spørsmålet ut fra `file`
    (repo og sti), og kall `symbol_context` igjen med dens `qualified_name`.
@@ -121,17 +120,18 @@ eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
    `qualified_name` fra et treff.
    `callers` er metodene og funksjonene som kaller symbolet. Spør noen hvem som
    kaller noe eller hvor det brukes, så list opp alle kallerne verktøyet gir,
-   verken færre eller flere, med kode og tester hver for seg (en test ligger under `src/test` eller
-   i en fil som heter `*.test.*` eller `*.spec.*`). «Hva påvirkes hvis den
+   verken færre eller flere, med kode og tester hver for seg (en test ligger
+   under `src/test` eller i en fil som heter `*.test.*` eller `*.spec.*`). «Hva påvirkes hvis den
    endres»: `impact`.
 
    I melosys-web gir `callers` funksjonene, komponentene og klassemetodene som
    kaller symbolet eller viser det som komponent (`<Alert>` og `<Nav.Alert>`
    teller som kall). Kallgrafen ser ikke kall på en variabel, en prop eller en
    verdi hentet ut av et objekt, og ikke kall i kode på toppnivå i en fil. Når
-   spørsmålet er hvor noe brukes i melosys-web, si at listen er fra kallgrafen
-   og kan mangle bruk gjennom en variabel, en prop, en verdi hentet ut av et
-   objekt eller kode på toppnivå. Er
+   spørsmålet er hvor noe brukes eller vises, eller hvem som bruker det, i
+   melosys-web, si at listen er fra kallgrafen og bare viser kall og
+   JSX-bruk: en funksjon eller komponent som sendes videre som verdi (som prop
+   eller tilbakekall) og bruk i kode på toppnivå er ikke med. Er
    `callers` tom for et symbol i melosys-web, søk likevel etter navnet med
    `search_pattern` og si at svaret bygger på et tekstsøk. Fra testene har
    kallgrafen bare kall fra hjelpefunksjoner i testfila som står utenfor

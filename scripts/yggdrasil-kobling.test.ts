@@ -225,8 +225,8 @@ describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
 
   // I prod 2026-12-09 gikk «Hvor brukes Alert fra navFrontend i melosys-web?»
   // til search_pattern i 2 av 3 kjøringer: steg 2 nevnte bare «hvem kaller».
-  // Steg 3 får ingen egen regel om når tekstsøk er lov: reglene for tom
-  // `callers` og for et symbol search ikke finner, gjelder som før.
+  // Steg 3 får ingen egen regel om når tekstsøk er lov. yggdrasil lagrer bare
+  // kall og JSX-elementer som kanter, så en verdi som sendes videre er ikke med.
   test("«hvor brukes» og «hvor vises» går til symbol_context", () => {
     const rå = les("bots", "melosys", "CLAUDE.md");
     const steg2 = rå.slice(rå.indexOf("2. **Hvem kaller den"), rå.indexOf("3. **Selve koden")).replace(/\s+/g, " ");
@@ -234,11 +234,13 @@ describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
     expect(persona).toMatch(/hvem som kaller en metode, hvor en funksjon eller komponent brukes, hvor en klasse/);
     expect(steg2).toMatch(/^2\. \*\*Hvem kaller den, hvor brukes den:\*\* `symbol_context`/);
     expect(steg2).toMatch(
-      /Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en funksjon, hook eller komponent: svaret er `callers`\. Er `callers` tom, eller finner du ikke symbolet, gjelder reglene for det lenger ned\./,
+      /Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en funksjon, hook eller komponent: svaret er `callers`\./,
     );
+    // Regelen for tom `callers` gjelder bare melosys-web; ingen henvisning skal love mer.
+    expect(steg2).not.toMatch(/gjelder reglene for det lenger ned/);
     expect(steg2).toMatch(/Spør noen hvem som kaller noe eller hvor det brukes, så list opp alle kallerne/);
     expect(steg2).toMatch(
-      /Når spørsmålet er hvor noe brukes i melosys-web, si at listen er fra kallgrafen og kan mangle bruk gjennom en variabel, en prop, en verdi hentet ut av et objekt eller kode på toppnivå\./,
+      /Når spørsmålet er hvor noe brukes eller vises, eller hvem som bruker det, i melosys-web, si at listen er fra kallgrafen og bare viser kall og JSX-bruk: en funksjon eller komponent som sendes videre som verdi \(som prop eller tilbakekall\) og bruk i kode på toppnivå er ikke med\./,
     );
     expect(steg3).toBe("3. **Selve koden:** `read_source` med repo, sti og linjer. `file_outline` viser symbolene i en fil, og `search_pattern` søker etter tekst. ");
   });
