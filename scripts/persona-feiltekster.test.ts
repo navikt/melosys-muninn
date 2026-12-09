@@ -89,10 +89,44 @@ describe("kodeverktøyenes feilregler", () => {
     expect(generell).toMatch(/Repoet heter nøyaktig `melosys-eessi`, `melosys-web` eller `melosys-api`\./);
   });
 
-  test("hint: melosys-webs JavaScript leses med read_source og søkes i med search_pattern", () => {
-    expect(generell).toMatch(
-      /melosys-webs `\.js`- og `\.jsx`-filer er ikke indeksert: `search`, `symbol_context`, `impact` og `file_outline` ser dem ikke\. Les dem med `read_source`, og søk i dem med `search_pattern`\./,
-    );
+  // yggdrasil indekserer melosys-webs .js/.jsx.
+  test("ingen hint sier at melosys-webs JavaScript ikke er indeksert", () => {
+    expect(generell).not.toMatch(/`\.jsx?`/);
+    expect(generell).not.toMatch(/ikke indeksert/);
+  });
+
+  // symbol_context svarer på et kort navn med `{ candidates, total, note }`
+  // når flere symboler passer. Det er et vanlig svar, ikke en feil: leser boten
+  // det som «en tekst i stedet for treff», sier den at kodeoppslaget ikke virker.
+  describe("kandidatlisten fra symbol_context", () => {
+    const steg = rå.slice(rå.indexOf("## Slik bruker du kodeverktøyene"), rå.indexOf("## Når verktøyet ikke virker")).replace(/\s+/g, " ");
+
+    test("den generelle regelen sier at kandidatlisten ikke er et feilsvar", () => {
+      expect(generell).toMatch(/En liste `candidates` fra `symbol_context` er heller ikke et feilsvar; se punkt 2 under «Slik bruker du kodeverktøyene»\./);
+      for (const s of setninger(generell).filter((s) => s.includes("candidates"))) expect(s, s).toMatch(/ikke et feilsvar/);
+    });
+
+    test("boten velger én kandidat etter fil eller repo og kaller symbol_context igjen med dens qualified_name", () => {
+      expect(steg).toMatch(/Svarer `symbol_context` med en liste `candidates`/);
+      expect(steg).toMatch(/velg den som passer spørsmålet ut fra `file` \(repo og sti\), og kall `symbol_context` igjen med dens `qualified_name`/);
+    });
+
+    // En kandidatliste kommer bare etter et kall med et navn som ikke var
+    // fullt, altså når steg 1 ble hoppet over. Å sende samme korte navn
+    // tilbake (med `repo` satt) bryter steg 1; boten går tilbake dit.
+    test("passer ingen kandidat, går boten tilbake til steg 1: search og qualified_name fra et treff", () => {
+      expect(steg).toMatch(/Passer ingen, gå tilbake til steg 1: søk med `search`, og kall `symbol_context` med `qualified_name` fra et treff\./);
+      expect(steg).not.toMatch(/kall igjen med `repo` satt/);
+    });
+
+    test("passer flere kandidater like godt, spør boten personen", () => {
+      expect(steg).toMatch(/Passer flere like godt, spør personen hvilken som menes\./);
+    });
+
+    // yggdrasils egne tekster endrer seg; personaen beskriver formen, ikke teksten.
+    test("personaen siterer ikke yggdrasils note-tekster", () => {
+      expect(rå).not.toMatch(/several symbols match|matches by name only/);
+    });
   });
 
   test("hint: search_pattern retter både pattern og path_glob", () => {
