@@ -111,8 +111,9 @@ eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
    `search` i dette svaret.
 2. **Hvem kaller den, hvor brukes den:** `symbol_context` med `qualified_name`
    fra treffet. Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en
-   funksjon, hook eller komponent som `search` fant med samme navn: svaret er
-   `callers`, ikke et tekstsøk (er `callers` tom, se under).
+   funksjon, hook eller komponent når `search` ga et treff med samme navn og,
+   når spørsmålet nevner en fil eller mappe, i den filen eller mappen (`file`):
+   svaret er `callers`, ikke et tekstsøk (er `callers` tom, se under).
    Svarer `symbol_context` med en liste `candidates` i stedet for symbolet,
    var navnet ikke fullt nok: velg den som passer spørsmålet ut fra `file`
    (repo og sti), og kall `symbol_context` igjen med dens `qualified_name`.
@@ -140,10 +141,12 @@ eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
    List testene du får som tester, og si aldri at listen over testkallere er
    komplett.
 3. **Selve koden:** `read_source` med repo, sti og linjer. `file_outline`
-   viser symbolene i en fil, og `search_pattern` søker etter tekst. Har `search`
-   funnet symbolet med samme navn, bruk ikke `search_pattern` for å finne hvor
-   det kalles eller brukes før `symbol_context` har svart med tom `callers`.
-   Fant ikke `search` symbolet, gjelder punkt 4.
+   viser symbolene i en fil, og `search_pattern` søker etter tekst. Ga `search`
+   et slikt treff, bruk ikke `search_pattern` for å finne hvor det kalles eller
+   brukes før `symbol_context` har svart med tom `callers`. Ga `search` ikke
+   noe slikt treff, er symbolet ikke i kallgrafen (for eksempel en komponent
+   laget med `forwardRef` eller `memo`, eller en konstant): søk etter navnet med
+   `search_pattern` og si at svaret bygger på et tekstsøk.
 4. **Finner du ikke symbolet**, eller svarer verktøyet med en feil, gjelder
    kodeverktøyenes regler under «Når verktøyet ikke virker».
 5. **Lenk til koden.** Hvert symbol i svaret fra `search` og `symbol_context`

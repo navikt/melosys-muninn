@@ -225,8 +225,10 @@ describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
 
   // I prod 2026-12-09 gikk «Hvor brukes Alert fra navFrontend i melosys-web?»
   // til search_pattern i 2 av 3 kjøringer: steg 2 nevnte bare «hvem kaller».
-  // Forbudet mot search_pattern gjelder bare et symbol search fant: en
-  // komponent pakket i forwardRef/connect og en konstant er ikke symboler.
+  // Forbudet mot search_pattern gjelder bare et symbol search fant i filen
+  // spørsmålet nevner. `const X = forwardRef(…)`/`memo(…)`/`connect(…)` og en
+  // konstant lagres ikke som symbol i yggdrasil; da gir search andre treff, og
+  // svaret må komme fra search_pattern.
   test("«hvor brukes» og «hvor vises» går til symbol_context, ikke search_pattern", () => {
     const rå = les("bots", "melosys", "CLAUDE.md");
     const steg2 = rå.slice(rå.indexOf("2. **Hvem kaller den"), rå.indexOf("3. **Selve koden")).replace(/\s+/g, " ");
@@ -234,14 +236,14 @@ describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
     expect(persona).toMatch(/hvem som kaller en metode, hvor en funksjon eller komponent brukes, hvor en klasse/);
     expect(steg2).toMatch(/^2\. \*\*Hvem kaller den, hvor brukes den:\*\* `symbol_context`/);
     expect(steg2).toMatch(
-      /Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en funksjon, hook eller komponent som `search` fant med samme navn: svaret er `callers`, ikke et tekstsøk \(er `callers` tom, se under\)\./,
+      /Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en funksjon, hook eller komponent når `search` ga et treff med samme navn og, når spørsmålet nevner en fil eller mappe, i den filen eller mappen \(`file`\): svaret er `callers`, ikke et tekstsøk \(er `callers` tom, se under\)\./,
     );
     expect(steg2).toMatch(/Spør noen hvem som kaller noe eller hvor det brukes, så list opp alle kallerne/);
     expect(steg2).toMatch(
       /Når spørsmålet er hvor noe brukes i melosys-web, si at listen er fra kallgrafen og kan mangle bruk gjennom en variabel, en prop eller kode på toppnivå\./,
     );
     expect(steg3).toMatch(
-      /Har `search` funnet symbolet med samme navn, bruk ikke `search_pattern` for å finne hvor det kalles eller brukes før `symbol_context` har svart med tom `callers`\. Fant ikke `search` symbolet, gjelder punkt 4\./,
+      /Ga `search` et slikt treff, bruk ikke `search_pattern` for å finne hvor det kalles eller brukes før `symbol_context` har svart med tom `callers`\. Ga `search` ikke noe slikt treff, er symbolet ikke i kallgrafen \(for eksempel en komponent laget med `forwardRef` eller `memo`, eller en konstant\): søk etter navnet med `search_pattern` og si at svaret bygger på et tekstsøk\./,
     );
   });
 
