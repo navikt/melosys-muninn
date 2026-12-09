@@ -10,5 +10,11 @@
     "packages": ["openssl", "libssl3t64", "openssl-provider-legacy"],
     "until": "2027-01-06",
     "reason": "Fixed in openssl 3.5.10, which no DHI bun image carries yet (dhi.io/bun:1 ships 3.5.9). Nothing muninn runs loads the system libssl/libcrypto; bun links vendored BoringSSL. Evidence: https://github.com/navikt/melosys-muninn/pull/30"
+  },
+  {
+    "cve": "CVE-2026-136270",
+    "packages": ["libc6"],
+    "until": "2027-01-06",
+    "reason": "Fixed in glibc 2.41-12+deb13u6, which no DHI bun image carries yet (dhi.io/bun:1 at sha256:0209c860 ships 2.41-12+deb13u5, checked 2026-12-09). The flaw lets a crafted OUTPUT_CHARSET reach an AT_SECURE program; exploiting it needs both control of the environment and a program the kernel runs with AT_SECURE (for example setuid, setgid, file capabilities, or an LSM domain transition on exec). The image has no setuid, setgid or file-capability file and runs as user 65532 with no shell; an LSM exec transition depends on the node's security policy, not on the image. Evidence: the pull request that added this entry."
   }
 ]
