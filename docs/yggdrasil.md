@@ -25,15 +25,16 @@ reaches the pod. melosys-skjema-api is public too, and not listed.
 yggdrasil builds a call graph for all three repos (yggdrasil's README,
 "TypeScript calls"). In melosys-web, `symbol_context` gives as callers the
 functions, components and class methods that call a symbol or render it as
-JSX (`<Nav.Alert>` counts), through an import, a namespace re-export or the
-same file. A TypeScript symbol's qualified name is `<file path without
+JSX (`<Nav.Alert>` counts), through an import, a namespace chain (`Nav.Alert`,
+`Api.Trygdeavgift.hentBeregnetTrygdeavgift`) or the same file. A TypeScript symbol's qualified name is `<file path without
 extension>.<name>` (`src/hooks/useCallbackState.useAsyncCallbackState`); a
 short name works too, and when it does not single out one symbol,
 `symbol_context` answers with a `candidates` list instead of context. The
 graph has no edge for a call on a variable, prop or destructured value, nor
-for code at the top level of a module, which includes the `describe`/`it`
-callbacks of a test: a test file's calls appear only from its helpers
-declared outside them, such as `renderComponent`, or as a `function`. The
+for code at the top level of a module, which includes calls directly inside
+test-framework callbacks (`describe`, `it`, `test`, `test.describe` and
+similar): a test file's calls appear only from its helpers declared outside
+them, such as `renderComponent`, or as a `function`. The
 persona therefore falls back to `search_pattern` when `callers` is empty,
 says so, and never calls the list of test callers complete.
 
