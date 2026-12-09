@@ -204,6 +204,14 @@ describe.skipIf(!harVerktøy).each(ARBEIDSFLYTER)("$arbeidsflyt: trivy-unntak", 
     expect(r.kode).toBe(0);
     expect(r.godtatt).toHaveLength(6);
   });
+
+  test("den innsjekkede lista slipper gjennom libc6 CVE-2026-136270 til 2027-01-06", () => {
+    const liste = JSON.parse(readFileSync(path.join(rot, "build", a.listenavn), "utf8"));
+    const libc = funn("HIGH", "libc6", "CVE-2026-136270", "2.41-12+deb13u6");
+    const r = kjør(a, rapport([...KJØRINGEN, libc]), liste, "2026-12-09");
+    expect(r.kode).toBe(0);
+    expect(r.godtatt).toContain("accepted until 2027-01-06: HIGH libc6 1.0 CVE-2026-136270 fixed in 2.41-12+deb13u6");
+  });
 });
 
 // Steget er kopiert til deploy-yggdrasil.yml. Kopien skal bare skille seg i

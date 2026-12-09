@@ -15,6 +15,6 @@
     "cve": "CVE-2026-136270",
     "packages": ["libc6"],
     "until": "2027-01-06",
-    "reason": "Fixed in glibc 2.41-12+deb13u6, which no DHI bun image carries yet (dhi.io/bun:1 at sha256:0209c860 ships 2.41-12+deb13u5, checked 2026-12-09). The flaw lets a crafted OUTPUT_CHARSET reach a setuid (AT_SECURE) program; exploiting it needs both control of the environment and a setuid or setgid program to run. The image has no setuid or setgid file and runs as user 65532 with no shell. Evidence: the pull request that added this entry."
+    "reason": "Fixed in glibc 2.41-12+deb13u6, which no DHI bun image carries yet (dhi.io/bun:1 at sha256:0209c860 ships 2.41-12+deb13u5, checked 2026-12-09). The flaw lets a crafted OUTPUT_CHARSET reach an AT_SECURE program; exploiting it needs both control of the environment and a program the kernel runs with AT_SECURE (setuid, setgid or file capabilities). The image has no setuid, setgid or file-capability file and runs as user 65532 with no shell. Evidence: the pull request that added this entry."
   }
 ]

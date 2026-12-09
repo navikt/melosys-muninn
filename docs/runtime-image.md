@@ -113,8 +113,8 @@ Docker Scout also rates `CVE-2026-85091` in `zlib1g` 1:1.3.dfsg+really1.3.1-1+dh
 
 Owner: `@navikt/teammelosys`. Next review: 2026-10-15.
 
-The gate also lets through the fixable openssl Highs listed in
-`build/trivy-unntak.json`, until the entry's date; see
+The gate also lets through the fixable Highs listed in
+`build/trivy-unntak.json` (openssl and libc6), until the entry's date; see
 [Accepted findings with a fix](#accepted-findings-with-a-fix).
 
 Docker Scout reported 0 High for the DHI base, most likely because it applies
@@ -145,7 +145,7 @@ The run log prints each exempted finding as `accepted until <date>: …`.
 | CVE | Packages | Until | Evidence |
 |---|---|---|---|
 | CVE-2026-107494, CVE-2026-124709 | `openssl`, `libssl3t64`, `openssl-provider-legacy` 3.5.7 (fix 3.5.10; `dhi.io/bun:1` ships 3.5.9) | 2027-01-06 | [melosys-muninn#30](https://github.com/navikt/melosys-muninn/pull/30) |
-| CVE-2026-136270 | `libc6` 2.41-12+deb13u4 (fix deb13u6; `dhi.io/bun:1` ships deb13u5, checked 2026-12-09). Needs a setuid or setgid program; the image has none and runs as user 65532 | 2027-01-06 | [melosys-muninn#39](https://github.com/navikt/melosys-muninn/pull/39) |
+| CVE-2026-136270 | `libc6` 2.41-12+deb13u4 (fix deb13u6; `dhi.io/bun:1` ships deb13u5, checked 2026-12-09). Needs an AT_SECURE program (setuid, setgid or file capabilities); the image has none and runs as user 65532 | 2027-01-06 | [melosys-muninn#39](https://github.com/navikt/melosys-muninn/pull/39) |
 
 ## Debugging a pod without a shell
 
