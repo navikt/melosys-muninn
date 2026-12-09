@@ -38,10 +38,10 @@ melosys-eessi: 544 files, 4,621 symbols, 6,526 edges, indexed in 40.7 s
 (36.0 s of it embedding). melosys-web: 1,958 files including 435 `.js` and
 `.jsx`, 4,482 symbols, 6,745 edges, 47.0 s (33.1 s embedding). melosys-api:
 2,193 files, 32,545 symbols, 53,747 edges, 265.3 s (236.0 s embedding).
-Embedding takes most of the time; the TypeScript call graph adds little. The
+Embedding takes most of the time (305 of the 353 s the three repos took). The
 pod requests half a core and has no CPU limit; held to its request
 (CPU-seconds / 0.5), the full index takes 76 minutes, against 77 by the same
-method on 2026-12-08. The deploy step therefore waits 95 minutes, about 25 %
+method on 2026-12-08. The deploy step therefore waits 95 minutes, about 24 %
 above that (`TIMEOUT: 95m` in `deploy-yggdrasil.yml`, against nais/deploy's
 default of 10). A run that still overruns is reported red by nais/deploy
 while the pod keeps indexing: read the pod, not the run. A later deploy

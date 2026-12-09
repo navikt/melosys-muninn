@@ -332,7 +332,7 @@ jobs:
       # 2,290 s of CPU (user + sys). The pod requests half a core and has no
       # CPU limit. Held to its request (CPU / 0.5, the method of the
       # 2026-12-08 measurement, which gave 77 min), the full index takes 76
-      # min; 95 min is that plus about 25 %. A later deploy re-indexes only
+      # min; 95 min is that plus about 24 %. A later deploy re-indexes only
       # changed files.
       - name: Deploy to nais
         uses: nais/deploy/actions/deploy@v2

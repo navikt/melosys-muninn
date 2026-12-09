@@ -84,7 +84,8 @@ spec:
   # of melosys-eessi, melosys-web and melosys-api from an empty database:
   # peak RSS 1.52 GiB (macOS, not identical to the container's), 76 % of the
   # 2Gi limit and 95 % of its 80 % mark (1.6 GiB). Above that mark the limit
-  # goes up: an out-of-memory kill under Recreate restarts the full index.
+  # goes up: an out-of-memory kill restarts the container mid-index, and the
+  # bot has no code tools until every repo settles again.
   resources:
     limits:
       memory: 2Gi
