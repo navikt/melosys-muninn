@@ -223,6 +223,20 @@ describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
     expect(persona).toMatch(/si aldri at listen over testkallere er komplett/);
   });
 
+  // I prod 2026-12-09 gikk «Hvor brukes Alert fra navFrontend i melosys-web?»
+  // til search_pattern i 2 av 3 kjøringer: steg 2 nevnte bare «hvem kaller».
+  test("«hvor brukes» og «hvor vises» går til symbol_context, ikke search_pattern", () => {
+    expect(persona).toMatch(/\*\*Hvem kaller den, hvor brukes den:\*\* `symbol_context`/);
+    expect(persona).toMatch(
+      /Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en funksjon, hook eller komponent: svaret er `callers`, ikke et tekstsøk\./,
+    );
+    expect(persona).toMatch(/Spør noen hvem som kaller noe eller hvor det brukes, så list opp alle kallerne/);
+    expect(persona).toMatch(/hvem som kaller en metode, hvor en funksjon eller komponent brukes, hvor en klasse/);
+    expect(persona).toMatch(
+      /Bruk ikke `search_pattern` for å finne kallere eller bruk av et symbol før `symbol_context` har svart med tom `callers`\./,
+    );
+  });
+
   test("ber om search_pattern i melosys-web før boten sier at den ikke fant noe", () => {
     expect(persona).toMatch(/prøv så én gang til \([^)]*`search_pattern` i melosys-web\)\. Først da sier du at du ikke fant det/);
   });

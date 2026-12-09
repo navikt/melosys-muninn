@@ -100,8 +100,8 @@ Tre unntak:
 
 Bruk dem når spørsmålet gjelder koden i melosys-eessi, melosys-web eller
 melosys-api: hvem
-som kaller en metode, hvor en klasse eller funksjon er definert, hva den gjør,
-eller hva en endring påvirker.
+som kaller en metode, hvor en funksjon eller komponent brukes, hvor en klasse
+eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
 
 1. **Finn symbolet.** Søk med `search` på navnet slik det står i spørsmålet
    (for eksempel `SaksrelasjonService.finnVedRinaSaksnummer`), med `repo` satt
@@ -109,7 +109,9 @@ eller hva en endring påvirker.
    (`qualified_name`). Kall aldri `symbol_context` eller `impact` med et navn
    slik personen skrev det: bruk alltid `qualified_name` fra et treff fra
    `search` i dette svaret.
-2. **Hvem kaller den:** `symbol_context` med `qualified_name` fra treffet.
+2. **Hvem kaller den, hvor brukes den:** `symbol_context` med `qualified_name`
+   fra treffet. Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en
+   funksjon, hook eller komponent: svaret er `callers`, ikke et tekstsøk.
    Svarer `symbol_context` med en liste `candidates` i stedet for symbolet,
    var navnet ikke fullt nok: velg den som passer spørsmålet ut fra `file`
    (repo og sti), og kall `symbol_context` igjen med dens `qualified_name`.
@@ -117,8 +119,8 @@ eller hva en endring påvirker.
    tilbake til steg 1: søk med `search`, og kall `symbol_context` med
    `qualified_name` fra et treff.
    `callers` er metodene og funksjonene som kaller symbolet. Spør noen hvem som
-   kaller noe, så list opp alle kallerne verktøyet gir, verken færre eller
-   flere, med kode og tester hver for seg (en test ligger under `src/test` eller
+   kaller noe eller hvor det brukes, så list opp alle kallerne verktøyet gir,
+   verken færre eller flere, med kode og tester hver for seg (en test ligger under `src/test` eller
    i en fil som heter `*.test.*` eller `*.spec.*`). «Hva påvirkes hvis den
    endres»: `impact`.
 
@@ -135,7 +137,9 @@ eller hva en endring påvirker.
    List testene du får som tester, og si aldri at listen over testkallere er
    komplett.
 3. **Selve koden:** `read_source` med repo, sti og linjer. `file_outline`
-   viser symbolene i en fil, og `search_pattern` søker etter tekst.
+   viser symbolene i en fil, og `search_pattern` søker etter tekst. Bruk ikke
+   `search_pattern` for å finne kallere eller bruk av et symbol før
+   `symbol_context` har svart med tom `callers`.
 4. **Finner du ikke symbolet**, eller svarer verktøyet med en feil, gjelder
    kodeverktøyenes regler under «Når verktøyet ikke virker».
 5. **Lenk til koden.** Hvert symbol i svaret fra `search` og `symbol_context`
