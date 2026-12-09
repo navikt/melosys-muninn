@@ -198,16 +198,51 @@ describe("bots/melosys/CLAUDE.md: kodeverktøyene", () => {
     );
   });
 
-  // Kall i describe/it-tilbakekall har ingen eier i yggdrasil og lagres ikke;
-  // kall i en hjelpefunksjon på toppnivå i testfila eller i en `function` gjør.
-  test("testkallere i melosys-web: *.test.*, bare hjelpefunksjoner, aldri en komplett liste", () => {
-    expect(persona).toMatch(/en test ligger under `src\/test` eller i en fil som heter `\*\.test\.\*`/);
-    expect(persona).toMatch(/hjelpefunksjoner [^.]*utenfor `describe`\/`it` \(som `renderComponent` i en `\*\.test\.tsx`\)[^.]*`function`/);
-    expect(persona).toMatch(/ikke kall rett inne i `describe`- og `it`-tilbakekallene/);
+  // I melosys-web teller JSX som kall, og grafen mangler kall den ikke kan
+  // knytte til et symbol (yggdrasils README, «TypeScript calls»).
+  test("forklarer hva kallgrafen i melosys-web ser og ikke ser", () => {
+    expect(persona).toMatch(/\(`<Alert>` og `<Nav\.Alert>` teller som kall\)/);
+    expect(persona).toMatch(
+      /Kallgrafen ser ikke kall på en variabel, en prop eller en verdi hentet ut av et objekt, og ikke kall i kode på toppnivå i en fil\./,
+    );
+  });
+
+  // Kode rett inne i et tilbakekall til testrammeverket (describe/it i
+  // *.test.*, test/test.describe i Playwrights *.spec.*) er kode på toppnivå
+  // for yggdrasil og har ingen eier; kall i en hjelpefunksjon på toppnivå i
+  // testfila eller i en `function` lagres.
+  test("testkallere i melosys-web: *.test.* og *.spec.*, bare hjelpefunksjoner, aldri en komplett liste", () => {
+    expect(persona).toMatch(/en test ligger under `src\/test` eller i en fil som heter `\*\.test\.\*` eller `\*\.spec\.\*`/);
+    expect(persona).toMatch(
+      /hjelpefunksjoner [^.]*utenfor testrammeverkets tilbakekall \(som `renderComponent` i en `\*\.test\.tsx`\)[^.]*`function`/,
+    );
+    expect(persona).toMatch(
+      /Kall rett inne i testrammeverkets tilbakekall \(`describe`, `it`, `test`, `test\.describe` og lignende\) er ikke i kallgrafen\./,
+    );
+    expect(persona).not.toMatch(/`describe`- og `it`-tilbakekallene/);
     expect(persona).toMatch(/si aldri at listen over testkallere er komplett/);
   });
 
   test("ber om search_pattern i melosys-web før boten sier at den ikke fant noe", () => {
     expect(persona).toMatch(/prøv så én gang til \([^)]*`search_pattern` i melosys-web\)\. Først da sier du at du ikke fant det/);
+  });
+});
+
+// docs/ beskriver personaen; en side som sier at kallgrafen bare dekker Java
+// og Kotlin, gir den som leser den et feil bilde av melosys-web.
+describe("docs/*.md: kallgrafen", () => {
+  const sider = readdirSync(path.join(rot, "docs")).filter((f) => f.endsWith(".md"));
+
+  test("docs/ har sider", () => {
+    expect(sider.length).toBeGreaterThan(0);
+  });
+
+  test.each(sider)("%s sier ikke at kallgrafen bare dekker Java og Kotlin, eller at callers er tom i melosys-web", (side) => {
+    const tekst = les("docs", side).replace(/\s+/g, " ");
+    expect(tekst).not.toMatch(/(Java and Kotlin|Java\/Kotlin|Java or Kotlin) only/i);
+    expect(tekst).not.toMatch(/only (for )?(Java and Kotlin|Java\/Kotlin)/i);
+    expect(tekst).not.toMatch(/no calls from TypeScript/i);
+    expect(tekst).not.toMatch(/`callers` is always empty/i);
+    expect(tekst).not.toMatch(/melosys-web[^.]*callers[^.]*always empty/i);
   });
 });

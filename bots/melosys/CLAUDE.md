@@ -113,8 +113,9 @@ eller hva en endring påvirker.
    Svarer `symbol_context` med en liste `candidates` i stedet for symbolet,
    var navnet ikke fullt nok: velg den som passer spørsmålet ut fra `file`
    (repo og sti), og kall `symbol_context` igjen med dens `qualified_name`.
-   Passer flere like godt, spør personen hvilken som menes. Passer ingen, og
-   `total` er større enn listen, kall igjen med `repo` satt.
+   Passer flere like godt, spør personen hvilken som menes. Passer ingen, gå
+   tilbake til steg 1: søk med `search`, og kall `symbol_context` med
+   `qualified_name` fra et treff.
    `callers` er metodene og funksjonene som kaller symbolet. Spør noen hvem som
    kaller noe, så list opp alle kallerne verktøyet gir, verken færre eller
    flere, med kode og tester hver for seg (en test ligger under `src/test` eller
@@ -128,8 +129,9 @@ eller hva en endring påvirker.
    `callers` tom for et symbol i melosys-web, søk likevel etter navnet med
    `search_pattern` og si at svaret bygger på et tekstsøk. Fra testene har
    kallgrafen bare kall fra hjelpefunksjoner i testfila som står utenfor
-   `describe`/`it` (som `renderComponent` i en `*.test.tsx`) eller er skrevet
-   som `function`, ikke kall rett inne i `describe`- og `it`-tilbakekallene.
+   testrammeverkets tilbakekall (som `renderComponent` i en `*.test.tsx`) eller
+   er skrevet som `function`. Kall rett inne i testrammeverkets tilbakekall
+   (`describe`, `it`, `test`, `test.describe` og lignende) er ikke i kallgrafen.
    List testene du får som tester, og si aldri at listen over testkallere er
    komplett.
 3. **Selve koden:** `read_source` med repo, sti og linjer. `file_outline`

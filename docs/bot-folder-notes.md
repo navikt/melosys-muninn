@@ -175,9 +175,17 @@ melosys-yggdrasil app (`docs/yggdrasil.md`):
 The persona sends questions about the code in melosys-eessi, melosys-web and
 melosys-api to these tools instead of the fag wiki, lists every caller
 `symbol_context` gives, and links each symbol with the `github_url` the tool returns, copied
-into a plain Markdown link. It also says that the call graph covers Java and
-Kotlin only: yggdrasil extracts no calls from TypeScript, so for melosys-web
-`callers` is always empty.
+into a plain Markdown link. For melosys-web, too, the callers come from
+yggdrasil's call graph: functions, components and class methods that call a
+symbol or render it as JSX. The persona says what the graph misses (calls on a
+variable, a prop or a destructured value, top-level code, and calls directly
+inside test-framework callbacks such as `describe`, `it` and `test`), so when
+`callers` is empty for a melosys-web symbol the bot searches for the name with
+`search_pattern` and says the answer rests on a text search, and it never
+calls a list of test callers complete. When `symbol_context` answers a short
+name with a list of `candidates`, the bot picks one by its `file` and calls
+again with that `qualified_name`; when none fits, it goes back to `search` and
+uses the `qualified_name` of a hit.
 
 **Still not here: huginn.** muninn's `research_knowledge` is a proxy to huginn
 at the bot's `knowledgeApiUrl`, and huginn is not on nais. Shipping it would

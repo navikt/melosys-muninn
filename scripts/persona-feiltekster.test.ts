@@ -111,6 +111,18 @@ describe("kodeverktøyenes feilregler", () => {
       expect(steg).toMatch(/velg den som passer spørsmålet ut fra `file` \(repo og sti\), og kall `symbol_context` igjen med dens `qualified_name`/);
     });
 
+    // En kandidatliste kommer bare etter et kall med et navn som ikke var
+    // fullt, altså når steg 1 ble hoppet over. Å sende samme korte navn
+    // tilbake (med `repo` satt) bryter steg 1; boten går tilbake dit.
+    test("passer ingen kandidat, går boten tilbake til steg 1: search og qualified_name fra et treff", () => {
+      expect(steg).toMatch(/Passer ingen, gå tilbake til steg 1: søk med `search`, og kall `symbol_context` med `qualified_name` fra et treff\./);
+      expect(steg).not.toMatch(/kall igjen med `repo` satt/);
+    });
+
+    test("passer flere kandidater like godt, spør boten personen", () => {
+      expect(steg).toMatch(/Passer flere like godt, spør personen hvilken som menes\./);
+    });
+
     // yggdrasils egne tekster endrer seg; personaen beskriver formen, ikke teksten.
     test("personaen siterer ikke yggdrasils note-tekster", () => {
       expect(rå).not.toMatch(/several symbols match|matches by name only/);
