@@ -229,7 +229,61 @@ describe("stien til et funn", () => {
   test("to nøkler uten funn som sammen danner et fødselsnummer, gir et skjult sted", () => {
     const v = vurder(JSON.stringify(lagKart((k) => (k.ekstra = { [FNR.slice(0, 6)]: { [FNR.slice(6)]: "Z990123" } }))), true);
     expect(v.advarsler).toEqual([`${KART}:[skjult sted]: NAVident *****23 (tillatt med --tillat-ident)`]);
-    expect(v.avslag).toEqual([]);
+    // Det rå passet ser de to nøklene side om side i teksten som lastes opp.
+    expect(v.avslag).toEqual([`${KART}:1: fødselsnummer *********${FNR.slice(-2)}`]);
+  });
+});
+
+describe("det rå passet: byteene som lastes opp", () => {
+  test("en dobbel nøkkel der JSON.parse beholder den siste, avvises på fødselsnummeret i den første", () => {
+    const tekst = `{"kind":"areas","x":"${FNR}","x":"ok"}`;
+    expect(JSON.parse(tekst).x).toBe("ok");
+    expect(vurder(tekst, true).avslag).toEqual([`${KART}:1: fødselsnummer *********${FNR.slice(-2)}`]);
+  });
+
+  test("et tall med eksponent som dekodes til et annet tall, avvises på sifrene i teksten", () => {
+    const tekst = `{"kind":"areas","a":${FNR[0]}.${FNR.slice(1)}e-5}`;
+    expect(String(JSON.parse(tekst).a)).not.toContain(FNR);
+    expect(vurder(tekst).avslag).toEqual([`${KART}:1: fødselsnummer *********${FNR.slice(-2)}`]);
+  });
+
+  test("sifre delt på to strenger avvises, på riktig linje i et kart med innrykk", () => {
+    const tekst = JSON.stringify(lagKart((k) => (k.ekstra = [FNR.slice(0, 6), FNR.slice(6)])));
+    expect(vurder(tekst).avslag).toEqual([`${KART}:1: fødselsnummer *********${FNR.slice(-2)}`]);
+    const linjer = `{\n  "kind": "areas",\n  "ekstra": ["${FNR.slice(0, 6)}", "${FNR.slice(6)}"]\n}\n`;
+    expect(vurder(linjer).avslag).toEqual([`${KART}:3: fødselsnummer *********${FNR.slice(-2)}`]);
+  });
+
+  test("en NAVident bare det rå passet ser, følger --tillat-ident", () => {
+    const tekst = `{"kind":"areas","p":"Z990123","p":"Person A"}`;
+    expect(vurder(tekst).avslag).toEqual([`${KART}:1: NAVident *****23 (bruk --tillat-ident hvis dette er med vilje)`]);
+    const med = vurder(tekst, true);
+    expect(med.avslag).toEqual([]);
+    expect(med.advarsler).toEqual([`${KART}:1: NAVident *****23 (tillatt med --tillat-ident)`]);
+  });
+
+  test("et UTF-8-merke (BOM) foran kartet avvises; poden kan ikke lese det", () => {
+    const tekst = "\ufeff" + JSON.stringify(lagKart());
+    expect(() => JSON.parse(tekst)).toThrow();
+    const v = vurder(tekst);
+    expect(v.avslag).toEqual(["områdekartet starter med et UTF-8-merke (BOM), som poden ikke kan lese — lagre filen uten merket"]);
+    expect(v.bytes).toBeUndefined();
+  });
+});
+
+describe("linjeskift inne i én verdi", () => {
+  test.each([
+    ["\\n", "\n"],
+    ["\\r\\n", "\r\n"],
+  ])("et fødselsnummer delt med %s i en streng avvises med JSON-stien; den rå teksten har bare escapen", (_navn, skift) => {
+    const tekst = JSON.stringify(lagKart((k) => (k.areas[1].log[2].title = `${FNR.slice(0, 6)}${skift}${FNR.slice(6)}`)));
+    expect(skannTekst(tekst).filter((f) => f.type === "fødselsnummer")).toEqual([]);
+    expect(vurder(tekst).avslag).toEqual([`${KART}:areas[1].log[2].title: fødselsnummer *********${FNR.slice(-2)}`]);
+  });
+
+  test("et fødselsnummer delt med linjeskift i en nøkkel avvises, og stien nevner nøkkelen bare ved nummer", () => {
+    const tekst = JSON.stringify(lagKart((k) => (k.pageJira[`${FNR.slice(0, 6)}\n${FNR.slice(6)}`] = [])));
+    expect(vurder(tekst).avslag).toEqual([`${KART}:pageJira[nøkkel nr. 2]: fødselsnummer *********${FNR.slice(-2)}`]);
   });
 });
 

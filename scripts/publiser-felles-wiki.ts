@@ -94,10 +94,15 @@
  *     Bilder og uttrekk (.json .tsv .xlsx .txt) publiseres aldri; en
  *     archify-fil (under) og de to filene på rotnivå er ikke uttrekk.
  *   - områdekartet (`.work-map.json`, grensen for en side): må være et
- *     JSON-objekt med `kind: "areas"`, ellers avvises det. Det skannes dekodet
- *     (`skannJson`): hver nøkkel, streng og hvert tall for seg, med reglene
- *     under «innhold», og et funn oppgis med JSON-sti i stedet for linje.
- *     `--tillat-ident` virker som i en side. Filen lastes opp byte for byte.
+ *     JSON-objekt med `kind: "areas"`, ellers avvises det, og et som starter
+ *     med et UTF-8-merke (BOM) avvises, siden poden ikke kan lese det. Det
+ *     skannes to ganger med reglene under «innhold»: dekodet (`skannJson`),
+ *     hver nøkkel, streng og hvert tall for seg, med linjeskift inne i en
+ *     verdi som mellomrom, og et funn oppgis med JSON-sti; og rått, teksten
+ *     som lastes opp, med linjenummer. Det rå passet ser det dekodingen
+ *     skjuler: en dobbel nøkkel, et tall med eksponent, sifre delt på to
+ *     verdier. `--tillat-ident` virker som i en side. Filen lastes opp byte
+ *     for byte.
  *   - datafiler: en side lastes opp sammen med filene dens `<Query csv= sql=>`,
  *     `<CaseBoard src=>`, `<DeltaTable src=>`, `<Diagram src=>` og
  *     `<Steps src=>` navngir (.csv .sql .yaml .yml, og for de to siste
@@ -1007,6 +1012,7 @@ export interface JsonFunn {
 }
 
 const ENKEL_NØKKEL = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const enLinje = (t: string) => t.replace(/[\r\n]+/g, " ");
 
 /**
  * Skanner en dekodet JSON-verdi: hver nøkkel, hver streng og hvert tall (som
@@ -1015,6 +1021,8 @@ const ENKEL_NØKKEL = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
  * skanneren verdiene etter `\uXXXX`-escapes, og sifre fra to verdier slås ikke
  * sammen (målt: `[150,385,12345]` gir en 11-sifret kandidat i kompakt rå
  * JSON; UTC-tider og `YYYY-MM-DD` side om side gir ingen, heller ikke rått).
+ * Linjeskift inne i én nøkkel eller streng blir et mellomrom, slik HTML viser
+ * verdien på siden; ellers ville `skannTekst` lest de to delene som to linjer.
  * En nøkkel med funn står som `[nøkkel nr. N]` i stedet, og et sted som likevel
  * har et funn, som `[skjult sted]`.
  */
@@ -1029,7 +1037,7 @@ export function skannJson(verdi: unknown): JsonFunn[] {
   const stakk: { v: unknown; sted: string }[] = [{ v: verdi, sted: "" }];
   while (stakk.length > 0) {
     const { v, sted } = stakk.pop()!;
-    if (typeof v === "string") legg(sted, v);
+    if (typeof v === "string") legg(sted, enLinje(v));
     else if (typeof v === "number") {
       const t = String(v);
       legg(sted, /^\d{10}$/.test(t) ? `${t}\n0${t}` : t);
@@ -1039,9 +1047,9 @@ export function skannJson(verdi: unknown): JsonFunn[] {
       const par = Object.entries(v);
       for (let i = par.length - 1; i >= 0; i--) {
         const [k, barn] = par[i]!;
-        const medFunn = skannTekst(k).length > 0;
+        const medFunn = skannTekst(enLinje(k)).length > 0;
         const ledd = medFunn ? `[nøkkel nr. ${i + 1}]` : ENKEL_NØKKEL.test(k) ? `${sted ? "." : ""}${k}` : `[${JSON.stringify(k)}]`;
-        if (medFunn) legg(`${sted}${ledd}`, k);
+        if (medFunn) legg(`${sted}${ledd}`, enLinje(k));
         stakk.push({ v: barn, sted: `${sted}${ledd}` });
       }
     }
@@ -1138,12 +1146,25 @@ export function vurderFil(abs: string, rel: string, tillatIdent: boolean, nr?: n
   }
   let tekst = new TextDecoder("utf-8").decode(bytes);
   if (rel.normalize("NFC") === OMRÅDEKART) {
+    // TextDecoder fjerner merket, men byteene lastes opp med det, og poden
+    // leser kartet med JSON.parse, som avviser U+FEFF: da vises ingen områder.
+    if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+      v.avslag.push("områdekartet starter med et UTF-8-merke (BOM), som poden ikke kan lese — lagre filen uten merket");
+      return v;
+    }
     const lest = lesOmrådekart(tekst);
     if (typeof lest === "string") {
       v.avslag.push(lest);
       return v;
     }
-    for (const f of skannJson(lest.kart)) {
+    // To pass. Det dekodede (`skannJson`) ser verdiene etter escapes. Det rå
+    // (`skannTekst` over teksten) ser byteene som lastes opp: en dobbel nøkkel
+    // der JSON.parse beholder den siste, et tall med eksponent og sifre delt
+    // på to verdier. Et funn begge passene gir, oppgis én gang, med JSON-stien.
+    const verdifunn = skannJson(lest.kart);
+    const sett = new Set(verdifunn.map((f) => `${f.type}\u0000${f.maskert}`));
+    const råfunn = skannTekst(tekst).filter((f) => !sett.has(`${f.type}\u0000${f.maskert}`));
+    for (const f of [...verdifunn, ...råfunn.map((f) => ({ ...f, sted: String(f.linje) }))]) {
       const linje = `${visning}:${f.sted}: ${f.type} ${f.maskert}${f.antall > 1 ? ` (${f.antall} forekomster)` : ""}`;
       if (f.ident && tillatIdent) v.advarsler.push(`${linje} (tillatt med --tillat-ident)`);
       else v.avslag.push(f.ident ? `${linje} (bruk --tillat-ident hvis dette er med vilje)` : linje);
@@ -1152,7 +1173,7 @@ export function vurderFil(abs: string, rel: string, tillatIdent: boolean, nr?: n
     v.bytes = bytes;
     return v;
   }
-  const skann =datafil && datatype(rel) === "csv" ? skannCsv : skannTekst;
+  const skann = datafil && datatype(rel) === "csv" ? skannCsv : skannTekst;
   // Uten --tillat-ident fjernes kolonner bare når alle funnene i kildefilen er
   // NAVident. Ellers avvises filen på funnene i kildefilen, så et
   // fødselsnummer i en kolonne som også har en NAVident, ikke forsvinner med

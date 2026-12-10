@@ -556,12 +556,16 @@ every team member, so it refuses rather than warns:
   with the flag.
 - **The areas map** (root `.work-map.json`, the page size limit) must be a
   JSON object with `kind: "areas"`, the only map the pod reads from the
-  bucket; a work or themes map is refused. It is scanned decoded: every key,
-  string and number on its own, under the content rules below, so a `\u0040`
-  escape hides nothing. A hit is reported by its JSON path
-  (`areas[0].issues[3].summary`) instead of a line, and `--tillat-ident` works
-  as in a page. The file is uploaded byte for byte. `--status` and `--synk`
-  follow it like `.wiki-reader.json`.
+  bucket; a work or themes map is refused, and so is one that starts with a
+  UTF-8 byte order mark, which the pod's `JSON.parse` cannot read. It is
+  scanned twice under the content rules below. Decoded: every key, string and
+  number on its own, so a `\u0040` escape hides nothing, with a line break
+  inside one value read as a space, as the page shows it; a hit is reported by
+  its JSON path (`areas[0].issues[3].summary`). Raw: the text that is
+  uploaded, so a duplicate key (`JSON.parse` keeps the last), a number with an
+  exponent and digits split over two values are seen too; a hit is reported by
+  line. `--tillat-ident` works as in a page. The file is uploaded byte for
+  byte. `--status` and `--synk` follow it like `.wiki-reader.json`.
 - **Size**: over 2 MB for a page, or 1 MB for a data file, the mirror skips the
   object, so the script refuses it.
 - **Encoding**: a UTF-16 or UTF-32 file (a byte-order mark or NUL bytes) is
