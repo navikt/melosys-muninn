@@ -509,7 +509,7 @@ the bucket's name and the owning project's number, and nothing else.
 every team member, so it refuses rather than warns:
 
 - **Paths** follow the mirror's own rules: `.md`, `.mdx`, `.html`, a root
-  `.wiki-reader.json`, and the data files a published page names, with each
+  `.wiki-reader.json` and a root `.work-map.json`, and the data files a published page names, with each
   diagram's HTML sibling (below); no
   hidden segments, `..`, backslashes, control or
   bidi characters, or segments over 211 bytes. It also refuses the wildcard
@@ -554,6 +554,14 @@ every team member, so it refuses rather than warns:
   file are refused. An identity number, a D- or H-number or an organisation
   number is refused in every data file, before any column is dropped, also
   with the flag.
+- **The areas map** (root `.work-map.json`, the page size limit) must be a
+  JSON object with `kind: "areas"`, the only map the pod reads from the
+  bucket; a work or themes map is refused. It is scanned decoded: every key,
+  string and number on its own, under the content rules below, so a `\u0040`
+  escape hides nothing. A hit is reported by its JSON path
+  (`areas[0].issues[3].summary`) instead of a line, and `--tillat-ident` works
+  as in a page. The file is uploaded byte for byte. `--status` and `--synk`
+  follow it like `.wiki-reader.json`.
 - **Size**: over 2 MB for a page, or 1 MB for a data file, the mirror skips the
   object, so the script refuses it.
 - **Encoding**: a UTF-16 or UTF-32 file (a byte-order mark or NUL bytes) is

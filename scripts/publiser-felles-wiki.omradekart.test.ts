@@ -1,0 +1,282 @@
+// Områdekartet `.work-map.json` på rotnivå: stien, sjekken av `kind`, den
+// dekodede skanningen og at --status og --synk følger det. CLI-testene kjører
+// skriptet mot en falsk `gcloud` først på PATH, som i
+// publiser-felles-wiki.synk.test.ts. Ingen test her når Google.
+//
+// Alt innhold er SYNTETISK: numrene bygges fra kontrollsifferalgoritmen, og
+// navn, saksnøkler og områder er oppdiktet.
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { sjekkSti, skannTekst, vurderFil } from "./publiser-felles-wiki.ts";
+
+const SKRIPT = path.join(import.meta.dir, "publiser-felles-wiki.ts");
+const KART = ".work-map.json";
+
+function lagNummer(ddmmyy: string): string {
+  const mod11 = (d: number[], w: number[]) => {
+    const k = 11 - (w.reduce((a, x, i) => a + x * d[i]!, 0) % 11);
+    return k === 11 ? 0 : k === 10 ? null : k;
+  };
+  for (let ind = 500; ind < 1000; ind++) {
+    const ni = ddmmyy + String(ind).padStart(3, "0");
+    const d = [...ni].map(Number);
+    const k1 = mod11(d, [3, 7, 6, 1, 8, 9, 4, 5, 2]);
+    if (k1 === null) continue;
+    const k2 = mod11([...d, k1], [5, 4, 3, 2, 7, 6, 5, 4, 3, 2]);
+    if (k2 === null) continue;
+    return ni + k1 + k2;
+  }
+  throw new Error("fant ikke et gyldig nummer");
+}
+const FNR = lagNummer("150385");
+const FNR_NULL_FØRST = lagNummer("050385");
+
+const sak = (n: number, dag: string, ekstra: object = {}) => ({
+  key: `TEST-${100 + n}`,
+  summary: `Oppdiktet sak ${n}`,
+  status: n % 2 ? "Ferdig" : "Under arbeid",
+  assignee: `Person ${String.fromCharCode(65 + (n % 26))}`,
+  reporter: `Person ${String.fromCharCode(66 + (n % 25))}`,
+  updated: `${dag}T${String(n % 24).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}:07Z`,
+  ...ekstra,
+});
+
+/** Et områdekart med samme form som muninns `areas`-skjema, mange tider og dager. */
+function lagKart(endre?: (k: Record<string, any>) => void): Record<string, any> {
+  const dager = Array.from({ length: 40 }, (_, i) => `2026-${String(10 + Math.floor(i / 28)).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}`);
+  const område = (o: number) => ({
+    id: `omrade-${o}`,
+    name: `Område ${o}`,
+    pages: [`emner/side-${o}a.md`, `emner/side-${o}b.mdx`],
+    efforts: [{ id: `innsats-${o}`, name: `Innsats ${o}`, oneLine: "En linje", state: "active", pages: [{ relPath: `emner/side-${o}a.md`, via: ["sister", `jira:TEST-${o}`] }] }],
+    epics: [{ key: `TEST-${o}`, summary: `Epos ${o}`, status: "Åpen", efforts: [`innsats-${o}`], issues: dager.slice(0, 12).map((d, n) => sak(n + o, d)) }],
+    issues: dager.map((d, n) => sak(n, d)),
+    people: ["Person A", "Person B"],
+    log: dager.map((d, n) => ({ date: d, kind: "update", title: `Endring ${n}`, pages: [`emner/side-${o}a.md`], effort: `innsats-${o}` })),
+  });
+  const kart: Record<string, any> = {
+    version: 1,
+    kind: "areas",
+    runAtMs: 1765360987654,
+    windows: { logDays: 45, jiraDays: 60 },
+    workWiki: { name: "test-kode-wiki", runAtMs: 1765274587123 },
+    snapshotAt: "2026-12-09T23:59:58Z",
+    areas: [1, 2, 3, 4, 5].map(område),
+    wholeWiki: [],
+    pageJira: { "emner/side-1a.md": [sak(7, "2026-12-01")] },
+    warnings: [],
+  };
+  endre?.(kart);
+  return kart;
+}
+
+let tmp: string;
+let rot: string;
+let falsk: string;
+
+const LISTE_TS = `
+import { existsSync, readFileSync } from "node:fs";
+const [fil, url, format] = process.argv.slice(2);
+const data = existsSync(fil) ? JSON.parse(readFileSync(fil, "utf8")) : [];
+const rekursiv = url.endsWith("/**");
+const ut = data
+  .filter((x) => rekursiv || !x.name.includes("/"))
+  .map((x) => {
+    const y = { ...x };
+    if (!/noncurrent_time/.test(format ?? "")) delete y.noncurrent_time;
+    if (!/md5_hash/.test(format ?? "")) delete y.md5_hash;
+    return y;
+  });
+console.log(JSON.stringify(ut));
+`;
+
+const FALSK_GCLOUD = `#!/bin/bash
+d="$FAKE_GCLOUD_DIR"
+n=$(( $(cat "$d/n" 2>/dev/null || echo 0) + 1 )); echo $n > "$d/n"
+printf '%s\\n' "$@" > "$d/kall-$n.args"
+if [ "$1 $2 $3" = "storage objects list" ]; then
+  exec bun "$d/../liste.ts" "$d/liste.json" "$4" "$5"
+fi
+for a in "$@"; do if [ "$a" = "-" ]; then cat > "$d/kall-$n.stdin"; fi; done
+exit 0
+`;
+
+beforeEach(() => {
+  tmp = mkdtempSync(path.join(tmpdir(), "felles-wiki-omradekart-"));
+  rot = path.join(tmp, "wiki");
+  falsk = path.join(tmp, "falsk");
+  mkdirSync(rot);
+  mkdirSync(path.join(tmp, "bin"));
+  mkdirSync(falsk);
+  writeFileSync(path.join(tmp, "bin", "gcloud"), FALSK_GCLOUD);
+  writeFileSync(path.join(tmp, "liste.ts"), LISTE_TS);
+  chmodSync(path.join(tmp, "bin", "gcloud"), 0o755);
+});
+afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+function skriv(rel: string, innhold: string): string {
+  const abs = path.join(rot, rel);
+  mkdirSync(path.dirname(abs), { recursive: true });
+  writeFileSync(abs, innhold);
+  return abs;
+}
+const vurder = (innhold: string, tillatIdent = false) => vurderFil(skriv(KART, innhold), KART, tillatIdent);
+const md5 = (s: string | Uint8Array) => createHash("md5").update(s).digest("base64");
+
+function bøtte(objekter: Record<string, string>): void {
+  writeFileSync(path.join(falsk, "liste.json"), JSON.stringify(Object.entries(objekter).map(([name, innhold]) => ({ name, md5_hash: md5(innhold) }))));
+}
+function kjør(args: string[]) {
+  const r = Bun.spawnSync(["bun", SKRIPT, ...args], {
+    env: { ...process.env, PATH: `${path.join(tmp, "bin")}:${process.env.PATH}`, FAKE_GCLOUD_DIR: falsk, FELLES_WIKI_BUCKET: "felles-test" },
+  });
+  return { kode: r.exitCode, stdout: r.stdout.toString(), ut: r.stdout.toString() + r.stderr.toString() };
+}
+function opplastinger(): { args: string[]; stdin: string | null }[] {
+  const n = existsSync(path.join(falsk, "n")) ? Number(readFileSync(path.join(falsk, "n"), "utf8")) : 0;
+  const ut = [];
+  for (let i = 1; i <= n; i++) {
+    const args = readFileSync(path.join(falsk, `kall-${i}.args`), "utf8").split("\n").slice(0, -1);
+    const s = path.join(falsk, `kall-${i}.stdin`);
+    if (args[1] === "cp") ut.push({ args, stdin: existsSync(s) ? readFileSync(s, "utf8") : null });
+  }
+  return ut;
+}
+
+describe("sti", () => {
+  test("områdekartet er tillatt på rotnivå, ikke i en mappe", () => {
+    expect(sjekkSti(KART)).toBeNull();
+    expect(sjekkSti(`sub/${KART}`)).toContain("skjult");
+  });
+});
+
+describe("sjekken før skanningen", () => {
+  test.each([
+    ["ugyldig JSON", '{"kind":"areas",', "ikke gyldig JSON"],
+    ["en liste", '[{"kind":"areas"}]', "ikke et JSON-objekt"],
+    ["en streng", '"areas"', "ikke et JSON-objekt"],
+    ["null", "null", "ikke et JSON-objekt"],
+    ["kind mangler", '{"version":1}', "ingen gyldig kind"],
+    ["et arbeidskart", '{"version":1,"kind":"work"}', "kind «work»"],
+    ["et temakart", '{"version":1,"kind":"themes"}', "kind «themes»"],
+  ])("%s avvises", (_navn, innhold, grunn) => {
+    const v = vurder(innhold);
+    expect(v.avslag).toHaveLength(1);
+    expect(v.avslag[0]).toContain(grunn);
+    expect(v.bytes).toBeUndefined();
+  });
+});
+
+describe("den dekodede skanningen", () => {
+  test("et realistisk syntetisk kart med UTC-tider, dager og runAtMs på 13 sifre slipper gjennom byte for byte", () => {
+    const tekst = JSON.stringify(lagKart(), null, 2) + "\n";
+    const v = vurder(tekst);
+    expect(v.avslag).toEqual([]);
+    expect(v.advarsler).toEqual([]);
+    expect(Buffer.from(v.bytes!).toString("utf8")).toBe(tekst);
+  });
+
+  test("en e-postadresse skrevet med \\u0040 i en streng avvises; den rå teksten har ingen @", () => {
+    const tekst = JSON.stringify(lagKart()).replace('"Oppdiktet sak 3"', '"ola.nordmann\\u0040example.com"');
+    expect(skannTekst(tekst)).toEqual([]);
+    const v = vurder(tekst);
+    expect(v.avslag).toEqual([`${KART}:areas[0].epics[0].issues[2].summary: e-post ${"*".repeat(22)}om (bruk --tillat-ident hvis dette er med vilje)`]);
+  });
+
+  test("et fødselsnummer skrevet med \\u-escapes i en streng avvises, også med --tillat-ident", () => {
+    const escaped = [...FNR].map((c) => `\\u00${c.charCodeAt(0).toString(16)}`).join("");
+    const tekst = JSON.stringify(lagKart()).replace('"Oppdiktet sak 3"', `"saken gjelder ${escaped}"`);
+    expect(skannTekst(tekst).filter((f) => f.type === "fødselsnummer")).toEqual([]);
+    const v = vurder(tekst, true);
+    expect(v.avslag).toEqual([`${KART}:areas[0].epics[0].issues[2].summary: fødselsnummer *********${FNR.slice(-2)}`]);
+  });
+
+  test("et fødselsnummer i en streng avvises med JSON-stien, maskert", () => {
+    const v = vurder(JSON.stringify(lagKart((k) => (k.areas[1].log[2].title = `Gjelder ${FNR}`))));
+    expect(v.avslag).toEqual([`${KART}:areas[1].log[2].title: fødselsnummer *********${FNR.slice(-2)}`]);
+    expect(v.avslag.join("")).not.toContain(FNR);
+  });
+
+  test("et fødselsnummer som JSON-tall avvises, også et som har mistet nullen foran", () => {
+    const tekst = JSON.stringify(lagKart((k) => (k.windows.logDays = Number(FNR)))).replace('"jiraDays":60', `"jiraDays":${Number(FNR_NULL_FØRST)}`);
+    const v = vurder(tekst);
+    expect(v.avslag).toEqual([
+      `${KART}:windows.logDays: fødselsnummer *********${FNR.slice(-2)}`,
+      `${KART}:windows.jiraDays: fødselsnummer *********${FNR_NULL_FØRST.slice(-2)}`,
+    ]);
+  });
+
+  test("en NAVident avvises uten --tillat-ident og er en advarsel med; filen lastes opp uendret", () => {
+    const tekst = JSON.stringify(lagKart((k) => (k.areas[0].people = ["Person A", "Z990123", "Z990123"])));
+    const uten = vurder(tekst);
+    expect(uten.avslag).toEqual([`${KART}:areas[0].people[1]: NAVident *****23 (2 forekomster) (bruk --tillat-ident hvis dette er med vilje)`]);
+    const med = vurder(tekst, true);
+    expect(med.avslag).toEqual([]);
+    expect(med.advarsler).toEqual([`${KART}:areas[0].people[1]: NAVident *****23 (2 forekomster) (tillatt med --tillat-ident)`]);
+    expect(Buffer.from(med.bytes!).toString("utf8")).toBe(tekst);
+  });
+
+  test("en nøkkel med et fødselsnummer avvises, og stien nevner nøkkelen bare ved nummer", () => {
+    const v = vurder(JSON.stringify(lagKart((k) => (k.pageJira[`emner/${FNR}.md`] = [])), null, 2));
+    expect(v.avslag).toEqual([`${KART}:pageJira[nøkkel nr. 2]: fødselsnummer *********${FNR.slice(-2)}`]);
+  });
+});
+
+describe("stien til et funn", () => {
+  test("to nøkler uten funn som sammen danner et fødselsnummer, gir et skjult sted", () => {
+    const v = vurder(JSON.stringify(lagKart((k) => (k.ekstra = { [FNR.slice(0, 6)]: { [FNR.slice(6)]: "Z990123" } }))), true);
+    expect(v.advarsler).toEqual([`${KART}:[skjult sted]: NAVident *****23 (tillatt med --tillat-ident)`]);
+    expect(v.avslag).toEqual([]);
+  });
+});
+
+describe("--status, --synk, publisering og --fjern", () => {
+  const TEKST = JSON.stringify(lagKart(), null, 2) + "\n";
+
+  test("--status følger områdekartet på rotnivå, ikke et i en mappe", () => {
+    skriv(KART, TEKST);
+    skriv("a.md", "# A\n");
+    bøtte({ [KART]: "{}", "x/.work-map.json": "{}", "a.md": "# A\n" });
+    const r = kjør(["--status", "--json", rot]);
+    expect(r.kode).toBe(0);
+    const data = JSON.parse(r.stdout);
+    expect(data.sider.map((s: { relPath: string; tilstand: string }) => [s.relPath, s.tilstand])).toEqual([
+      [KART, "endret"],
+      ["a.md", "uendret"],
+    ]);
+    const tekst = kjør(["--status", rot]);
+    expect(tekst.ut).toMatch(/ENDRET +\.work-map\.json/);
+  });
+
+  test("--status viser et arbeidskart i stedet for et områdekart som avvist", () => {
+    skriv(KART, '{"version":1,"kind":"work"}\n');
+    bøtte({ [KART]: TEKST });
+    const data = JSON.parse(kjør(["--status", "--json", rot]).stdout);
+    expect(data.sider).toEqual([{ relPath: KART, tilstand: "avvist", endredeFiler: [], avslag: [expect.stringContaining("kind «work»")], advarsler: [] }]);
+  });
+
+  test("--synk laster opp et endret områdekart som JSON, byte for byte", () => {
+    skriv(KART, TEKST);
+    bøtte({ [KART]: "{}" });
+    const r = kjør(["--synk", rot]);
+    expect(r.kode).toBe(0);
+    const opp = opplastinger();
+    expect(opp.map((k) => k.args.at(-1))).toEqual([`gs://felles-test/${KART}`]);
+    expect(opp[0]!.args).toContain("--content-type=application/json; charset=utf-8");
+    expect(opp[0]!.stdin).toBe(TEKST);
+  });
+
+  test("publiseres med navn i en tørrkjøring, og --fjern godtar det", () => {
+    skriv(KART, TEKST);
+    bøtte({});
+    const r = kjør(["--dry-run", rot, KART]);
+    expect(r.kode).toBe(0);
+    expect(r.ut).toMatch(/OK +\.work-map\.json/);
+    const f = kjør(["--fjern", "--dry-run", KART]);
+    expect(f.kode).toBe(0);
+    expect(f.ut).toContain(`vil slette gs://felles-test/${KART}`);
+  });
+});

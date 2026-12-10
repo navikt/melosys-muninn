@@ -14,8 +14,8 @@
  * HTML-fila til hvert diagram, må oppgis i tillegg til siden, ellers blir de
  * liggende i bøtta.
  *
- * Bøtta er synklisten: hver side (.md .mdx .html) og `.wiki-reader.json` på
- * rotnivå som ligger i bøtta, følges. En side legges til ved å publisere den
+ * Bøtta er synklisten: hver side (.md .mdx .html), og `.wiki-reader.json` og
+ * `.work-map.json` på rotnivå, som ligger i bøtta, følges. En side legges til ved å publisere den
  * én gang og tas ut med `--fjern`.
  *
  * `--status` endrer ingenting. Den lister bøtta med MD5, vurderer hver fulgte
@@ -83,8 +83,8 @@
  * Skanneren er det eneste automatiske vernet mot personopplysninger: poden viser
  * alt i bøtta til hele teamet. Hver fil sjekkes, og en fil som feiler, lastes
  * ikke opp:
- *   - sti: speilets egne regler — bare .md, .mdx, .html og `.wiki-reader.json`
- *     på rotnivå, og datafilene en side viser, med HTML-fila til hvert
+ *   - sti: speilets egne regler — bare .md, .mdx, .html, og `.wiki-reader.json`
+ *     og `.work-map.json` på rotnivå, og datafilene en side viser, med HTML-fila til hvert
  *     diagram (se under); ingen skjulte
  *     segmenter, `..`, omvendt skråstrek, kontroll-
  *     eller retningstegn, eller segmenter over 211 byte. I tillegg avvises
@@ -92,7 +92,12 @@
  *     på `#<sifre>` (gcloud leser det som en objektversjon), symlenker og navn
  *     som kolliderer med et annet levende objekt under små bokstaver + NFC.
  *     Bilder og uttrekk (.json .tsv .xlsx .txt) publiseres aldri; en
- *     archify-fil (under) er ikke et uttrekk.
+ *     archify-fil (under) og de to filene på rotnivå er ikke uttrekk.
+ *   - områdekartet (`.work-map.json`, grensen for en side): må være et
+ *     JSON-objekt med `kind: "areas"`, ellers avvises det. Det skannes dekodet
+ *     (`skannJson`): hver nøkkel, streng og hvert tall for seg, med reglene
+ *     under «innhold», og et funn oppgis med JSON-sti i stedet for linje.
+ *     `--tillat-ident` virker som i en side. Filen lastes opp byte for byte.
  *   - datafiler: en side lastes opp sammen med filene dens `<Query csv= sql=>`,
  *     `<CaseBoard src=>`, `<DeltaTable src=>`, `<Diagram src=>` og
  *     `<Steps src=>` navngir (.csv .sql .yaml .yml, og for de to siste
@@ -178,6 +183,8 @@ export const SIDE_ENDELSER = new Set([".md", ".mdx", ".html"]);
 export const BILDE_ENDELSER = new Set([".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".bmp", ".ico", ".tif", ".tiff"]);
 export const UTTREKK_ENDELSER = new Set([".tsv", ".json", ".xlsx", ".xls", ".txt"]);
 export const LESER_KONFIG = ".wiki-reader.json";
+/** Områdekartet poden leser (`kind: "areas"`); bare på rotnivå, som leserkonfigen. */
+export const OMRÅDEKART = ".work-map.json";
 /** Speilet hopper over objekter større enn dette (MAX_OBJECT_BYTES i muninn). */
 export const MAKS_BYTES = 2 * 1024 * 1024;
 /** Grensen for en datafil: speilet og leseren tar ikke større (PAGE_FILE_MAX_BYTES i muninn). */
@@ -494,7 +501,7 @@ export function sjekkSti(rel: string, navngitt = false): string | null {
   const form = sjekkStiform(rel);
   if (form) return form;
   const nfc = rel.normalize("NFC");
-  if (nfc === LESER_KONFIG) return null;
+  if (nfc === LESER_KONFIG || nfc === OMRÅDEKART) return null;
   if (nfc.split("/").some((d) => d.startsWith("."))) return "skjult fil eller mappe";
   const ext = endelse(nfc);
   if (datatype(nfc) !== null) {
@@ -990,6 +997,81 @@ function ikkeUtf8(b: Uint8Array): string | null {
   return null;
 }
 
+export interface JsonFunn {
+  /** Første verdi med funnet, som JSON-sti (`areas[0].issues[3].summary`). */
+  sted: string;
+  type: FunnType;
+  maskert: string;
+  ident: boolean;
+  antall: number;
+}
+
+const ENKEL_NØKKEL = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/**
+ * Skanner en dekodet JSON-verdi: hver nøkkel, hver streng og hvert tall (som
+ * desimaltekst, og et 10-sifret heltall også med en null foran, som JSON ikke
+ * kan skrive) står på hver sin linje i teksten `skannTekst` leser. Da ser
+ * skanneren verdiene etter `\uXXXX`-escapes, og sifre fra to verdier slås ikke
+ * sammen (målt: `[150,385,12345]` gir en 11-sifret kandidat i kompakt rå
+ * JSON; UTC-tider og `YYYY-MM-DD` side om side gir ingen, heller ikke rått).
+ * En nøkkel med funn står som `[nøkkel nr. N]` i stedet, og et sted som likevel
+ * har et funn, som `[skjult sted]`.
+ */
+export function skannJson(verdi: unknown): JsonFunn[] {
+  const linjer: string[] = [];
+  const steder: { start: number; sted: string }[] = [];
+  const legg = (sted: string, tekst: string) => {
+    steder.push({ start: linjer.length + 1, sted: sted || "(rot)" });
+    linjer.push(...tekst.split(/\r?\n/));
+  };
+  // Uten rekursjon: et dypt nestet kart skal ikke sprenge kallstakken.
+  const stakk: { v: unknown; sted: string }[] = [{ v: verdi, sted: "" }];
+  while (stakk.length > 0) {
+    const { v, sted } = stakk.pop()!;
+    if (typeof v === "string") legg(sted, v);
+    else if (typeof v === "number") {
+      const t = String(v);
+      legg(sted, /^\d{10}$/.test(t) ? `${t}\n0${t}` : t);
+    } else if (Array.isArray(v)) {
+      for (let i = v.length - 1; i >= 0; i--) stakk.push({ v: v[i], sted: `${sted}[${i}]` });
+    } else if (v !== null && typeof v === "object") {
+      const par = Object.entries(v);
+      for (let i = par.length - 1; i >= 0; i--) {
+        const [k, barn] = par[i]!;
+        const medFunn = skannTekst(k).length > 0;
+        const ledd = medFunn ? `[nøkkel nr. ${i + 1}]` : ENKEL_NØKKEL.test(k) ? `${sted ? "." : ""}${k}` : `[${JSON.stringify(k)}]`;
+        if (medFunn) legg(`${sted}${ledd}`, k);
+        stakk.push({ v: barn, sted: `${sted}${ledd}` });
+      }
+    }
+  }
+  return skannTekst(linjer.join("\n")).map((f) => {
+    let sted = steder[0]!.sted;
+    for (const s of steder) if (s.start <= f.linje) sted = s.sted;
+    return { sted: skannTekst(sted).length > 0 ? "[skjult sted]" : sted, type: f.type, maskert: f.maskert, ident: f.ident, antall: f.antall };
+  });
+}
+
+/**
+ * Områdekartet dekodet, eller avslaget: det må være JSON, et objekt og ha
+ * `kind: "areas"`. Poden leser bare et områdekart herfra, så et arbeids- eller
+ * temakart lastes ikke opp ved en feil.
+ */
+function lesOmrådekart(tekst: string): { kart: object } | string {
+  let kart: unknown;
+  try {
+    kart = JSON.parse(tekst);
+  } catch {
+    return "områdekartet er ikke gyldig JSON";
+  }
+  if (kart === null || typeof kart !== "object" || Array.isArray(kart)) return "områdekartet er ikke et JSON-objekt";
+  const kind = (kart as Record<string, unknown>).kind;
+  if (kind === "areas") return { kart };
+  const har = typeof kind === "string" && /^[a-z]{1,20}$/.test(kind) ? `kind «${kind}»` : "ingen gyldig kind";
+  return `områdekartet har ${har}, ikke «areas» — poden viser bare et områdekart`;
+}
+
 /**
  * Vurderer én fil på disk. `abs` må ligge under roten; symlenker avvises.
  * `datafil`: filen er navngitt av en side (se `navngitteDatafiler`). Da gjelder
@@ -1055,7 +1137,22 @@ export function vurderFil(abs: string, rel: string, tillatIdent: boolean, nr?: n
     return v;
   }
   let tekst = new TextDecoder("utf-8").decode(bytes);
-  const skann = datafil && datatype(rel) === "csv" ? skannCsv : skannTekst;
+  if (rel.normalize("NFC") === OMRÅDEKART) {
+    const lest = lesOmrådekart(tekst);
+    if (typeof lest === "string") {
+      v.avslag.push(lest);
+      return v;
+    }
+    for (const f of skannJson(lest.kart)) {
+      const linje = `${visning}:${f.sted}: ${f.type} ${f.maskert}${f.antall > 1 ? ` (${f.antall} forekomster)` : ""}`;
+      if (f.ident && tillatIdent) v.advarsler.push(`${linje} (tillatt med --tillat-ident)`);
+      else v.avslag.push(f.ident ? `${linje} (bruk --tillat-ident hvis dette er med vilje)` : linje);
+    }
+    // Byteene som lastes opp, er filens egne.
+    v.bytes = bytes;
+    return v;
+  }
+  const skann =datafil && datatype(rel) === "csv" ? skannCsv : skannTekst;
   // Uten --tillat-ident fjernes kolonner bare når alle funnene i kildefilen er
   // NAVident. Ellers avvises filen på funnene i kildefilen, så et
   // fødselsnummer i en kolonne som også har en NAVident, ikke forsvinner med
@@ -1705,9 +1802,9 @@ function kommando(args: string[]): string {
 const FJERN_RÅD = "sjekk at ingen publisert side viser filen før du fjerner den med --fjern";
 const stor = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Følges: en side (.md .mdx .html) hvor som helst, eller leserkonfigen på rotnivå. */
+/** Følges: en side (.md .mdx .html) hvor som helst, eller leserkonfigen eller områdekartet på rotnivå. */
 function erFulgt(navn: string): boolean {
-  return navn === LESER_KONFIG || SIDE_ENDELSER.has(endelse(navn));
+  return navn === LESER_KONFIG || navn === OMRÅDEKART || SIDE_ENDELSER.has(endelse(navn));
 }
 
 /**
