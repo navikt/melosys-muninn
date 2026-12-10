@@ -50,7 +50,8 @@ const sak = (n: number, dag: string, ekstra: object = {}) => ({
  * (versjon, form og `aliasert`), som JSON-tekst uten klammer: de rå testene
  * under skriver sine egne små kart med dem foran sine egne felt.
  */
-const FORM = '"version":1,"aliasert":true,"runAtMs":1765360987654,"areas":[],"wholeWiki":[],"pageJira":{},"warnings":[]';
+const FORM =
+  '"version":1,"aliasert":true,"runAtMs":1765360987654,"windows":{"logDays":45,"jiraDays":60},"workWiki":{"name":"test-kode-wiki","runAtMs":1765274587123},"snapshotAt":null,"areas":[],"wholeWiki":[],"pageJira":{},"warnings":[]';
 const formKart = (felt: string) => `{"kind":"areas",${FORM},${felt}}`;
 
 /** Et områdekart med samme form som muninns `areas`-skjema, mange tider og dager, merket aliasert. */
@@ -185,7 +186,7 @@ describe("versjon og form på toppnivå: poden viser ingen områder ellers", () 
     ["bare kind", '{"kind":"areas"}', "ingen gyldig versjon"],
     ["versjon 2", JSON.stringify(lagKart((k) => (k.version = 2))), "versjon 2, ikke 1"],
     ["versjon som streng", JSON.stringify(lagKart((k) => (k.version = "1"))), "ingen gyldig versjon"],
-    ["runAtMs som streng", JSON.stringify(lagKart((k) => (k.runAtMs = "1765360987654"))), "(runAtMs er ikke et tall)"],
+    ["runAtMs som streng", JSON.stringify(lagKart((k) => (k.runAtMs = "1765360987654"))), "(runAtMs er ikke et endelig tall)"],
     ["areas som objekt", JSON.stringify(lagKart((k) => (k.areas = {}))), "(areas er ikke en liste)"],
     ["wholeWiki mangler", JSON.stringify(lagKart((k) => delete k.wholeWiki)), "(wholeWiki er ikke en liste)"],
     ["warnings som streng", JSON.stringify(lagKart((k) => (k.warnings = "ingen"))), "(warnings er ikke en liste)"],
@@ -200,9 +201,75 @@ describe("versjon og form på toppnivå: poden viser ingen områder ellers", () 
     }
   });
 
-  test("en versjon som ikke er et lite heltall, vises ikke i avslaget", () => {
-    const v = vurder(JSON.stringify(lagKart((k) => (k.version = Number(FNR)))));
+  test.each([
+    ["et stort heltall", Number(FNR)],
+    ["et lite desimaltall med sifrene i", Number(`0.${FNR}`)],
+    ["et negativt stort heltall", -Number(FNR)],
+  ])("en versjon som ikke er et lite heltall (%s), vises ikke i avslaget", (_navn, versjon) => {
+    const v = vurder(JSON.stringify(lagKart((k) => (k.version = versjon))));
     expect(v.avslag).toEqual(["områdekartet har ingen gyldig versjon, ikke 1 — poden viser ingen områder fra et kart med en annen versjon"]);
+  });
+
+  const runAt = (tekst: string, verdi: string) => tekst.replace('"runAtMs":1765360987654', `"runAtMs":${verdi}`);
+  test.each([
+    ["windows mangler", JSON.stringify(lagKart((k) => delete k.windows)), "(windows er ikke et objekt med tallene logDays og jiraDays)"],
+    ["windows som liste", JSON.stringify(lagKart((k) => (k.windows = [45, 60]))), "(windows er ikke et objekt med tallene logDays og jiraDays)"],
+    ["windows.logDays som streng", JSON.stringify(lagKart((k) => (k.windows.logDays = "45"))), "(windows er ikke et objekt med tallene logDays og jiraDays)"],
+    ["windows.jiraDays uendelig", JSON.stringify(lagKart()).replace('"jiraDays":60', '"jiraDays":1e999'), "(windows er ikke et objekt med tallene logDays og jiraDays)"],
+    ["workWiki mangler", JSON.stringify(lagKart((k) => delete k.workWiki)), "(workWiki er ikke et objekt med strengen name og tallet runAtMs)"],
+    ["workWiki.name som tall", JSON.stringify(lagKart((k) => (k.workWiki.name = 7))), "(workWiki er ikke et objekt med strengen name og tallet runAtMs)"],
+    ["workWiki.runAtMs mangler", JSON.stringify(lagKart((k) => delete k.workWiki.runAtMs)), "(workWiki er ikke et objekt med strengen name og tallet runAtMs)"],
+    ["snapshotAt mangler", JSON.stringify(lagKart((k) => delete k.snapshotAt)), "(snapshotAt er verken null eller en UTC-tid)"],
+    ["snapshotAt som dag", JSON.stringify(lagKart((k) => (k.snapshotAt = "2026-12-09"))), "(snapshotAt er verken null eller en UTC-tid)"],
+    ["snapshotAt med tidssone", JSON.stringify(lagKart((k) => (k.snapshotAt = "2026-12-09T23:59:58+0100"))), "(snapshotAt er verken null eller en UTC-tid)"],
+    ["runAtMs uendelig", runAt(JSON.stringify(lagKart()), "1e999"), "(runAtMs er ikke et endelig tall)"],
+  ])("%s avvises før skanningen; poden parser ikke kartet", (_navn, innhold, grunn) => {
+    const v = vurder(innhold);
+    expect(v.avslag).toHaveLength(1);
+    expect(v.avslag[0]).toContain(grunn);
+    expect(v.bytes).toBeUndefined();
+  });
+
+  test("snapshotAt kan være null, som når ingen sak har en dato", () => {
+    const v = vurder(JSON.stringify(lagKart((k) => (k.snapshotAt = null))));
+    expect(v.avslag).toEqual([]);
+    expect(v.bytes).toBeDefined();
+  });
+
+  // Med MUNINN_KILDE satt til en muninn-arbeidskopi: sjekken her avviser et
+  // kart nøyaktig når muninns parseAreasMap gir null, for hvert felt på
+  // toppnivå i areasMapSchema (borte eller med feil type) og i windows/workWiki.
+  const kilde = process.env.MUNINN_KILDE?.trim();
+  test.skipIf(!kilde)("formsjekken er lik muninns areasMapSchema på toppnivå (MUNINN_KILDE)", async () => {
+    const skjema = path.join(kilde!, "src", "wiki", "work-map", "areas-schema.ts");
+    expect(existsSync(skjema)).toBe(true);
+    const { areasMapSchema, parseAreasMap } = (await import(skjema)) as { areasMapSchema: { shape: Record<string, unknown> }; parseAreasMap: (t: string) => unknown };
+    const feiltyper: unknown[] = ["x", 7, -1, [], {}, null, true];
+    const tilfeller: [string, string][] = [["gyldig", JSON.stringify(lagKart())]];
+    const nøkler = Object.keys(areasMapSchema.shape);
+    expect(nøkler).toContain("snapshotAt");
+    for (const n of nøkler) {
+      tilfeller.push([`${n} borte`, JSON.stringify(lagKart((k) => delete k[n]))]);
+      for (const f of feiltyper) tilfeller.push([`${n} = ${JSON.stringify(f)}`, JSON.stringify(lagKart((k) => (k[n] = f)))]);
+    }
+    for (const [o, felt] of [["windows", ["logDays", "jiraDays"]], ["workWiki", ["name", "runAtMs"]]] as const) {
+      for (const n of felt) {
+        tilfeller.push([`${o}.${n} borte`, JSON.stringify(lagKart((k) => delete k[o][n]))]);
+        for (const f of feiltyper) tilfeller.push([`${o}.${n} = ${JSON.stringify(f)}`, JSON.stringify(lagKart((k) => (k[o][n] = f)))]);
+      }
+    }
+    tilfeller.push(["runAtMs = 1e999", runAt(JSON.stringify(lagKart()), "1e999")]);
+    tilfeller.push(["windows.logDays = 1e999", JSON.stringify(lagKart()).replace('"logDays":45', '"logDays":1e999')]);
+    tilfeller.push(["workWiki.runAtMs = -1e999", JSON.stringify(lagKart()).replace('"runAtMs":1765274587123', '"runAtMs":-1e999')]);
+    for (const s of ["2026-12-09", "2026-12-09T23:59:58.000Z", "2026-12-09T23:59:58+0100", "", " 2026-12-09T23:59:58Z"]) {
+      tilfeller.push([`snapshotAt = ${s}`, JSON.stringify(lagKart((k) => (k.snapshotAt = s)))]);
+    }
+    tilfeller.push(["snapshotAt = null", JSON.stringify(lagKart((k) => (k.snapshotAt = null)))]);
+    const ulike = tilfeller
+      .map(([navn, tekst]) => ({ navn, skript: vurder(tekst).avslag.length > 0, muninn: parseAreasMap(tekst) === null }))
+      .filter((t) => t.skript !== t.muninn);
+    expect(ulike).toEqual([]);
+    expect(tilfeller.length).toBeGreaterThan(100);
   });
 });
 
@@ -325,6 +392,35 @@ describe("det rå passet: byteene som lastes opp", () => {
     expect(med.advarsler).toEqual([`${KART}:1: NAVident *****23 (tillatt med --tillat-ident)`]);
   });
 
+  test.each(["\\n", "\\t", "\\r", "\\b", "\\f"])("bokstaven i escapen %s leses ikke som starten på en e-postadresse", (esc) => {
+    const tekst = formKart(`"t":"Svar til${esc}@nav.no"`);
+    const v = vurder(tekst);
+    expect(v.avslag).toEqual([]);
+    expect(v.advarsler).toEqual([]);
+  });
+
+  test("en e-postadresse etter en \\n-escape gir ett funn, ikke også ett med escapens bokstav", () => {
+    const v = vurder(formKart(`"t":"se\\nola@nav.no"`));
+    expect(v.avslag).toEqual([`${KART}:t: e-post ********no (bruk --tillat-ident hvis dette er med vilje)`]);
+  });
+
+  test("en \\n-escape flytter ikke linjenummeret til et funn bare det rå passet gir", () => {
+    const tekst = `{\n  "kind": "areas", ${FORM},\n  "t": "a\\nb\\r\\nc",\n  "x": "${FNR}", "x": "ok"\n}\n`;
+    expect(vurder(tekst).avslag).toEqual([`${KART}:4: fødselsnummer *********${FNR.slice(-2)}`]);
+  });
+
+  test("en escapet bokstav mellom to siffergrupper slår ikke sammen sifrene", () => {
+    const tekst = formKart(`"t":"${FNR.slice(0, 6)}\\u0041${FNR.slice(6)}"`);
+    expect(JSON.parse(tekst).t).toBe(`${FNR.slice(0, 6)}A${FNR.slice(6)}`);
+    expect(vurder(tekst).avslag).toEqual([]);
+  });
+
+  test("et funn bare det rå passet gir, vises også når det dekodede har et funn av samme type", () => {
+    const tekst = formKart(`"a":"${FNR}","x":"${FNR_NULL_FØRST}","x":"ok"`);
+    expect(FNR.slice(-2)).not.toBe(FNR_NULL_FØRST.slice(-2));
+    expect(vurder(tekst).avslag).toEqual([`${KART}:a: fødselsnummer *********${FNR.slice(-2)}`, `${KART}:1: fødselsnummer *********${FNR_NULL_FØRST.slice(-2)}`]);
+  });
+
   test("et UTF-8-merke (BOM) foran kartet avvises; poden kan ikke lese det", () => {
     const tekst = "\ufeff" + JSON.stringify(lagKart());
     expect(() => JSON.parse(tekst)).toThrow();
@@ -342,6 +438,16 @@ describe("linjeskift inne i én verdi", () => {
     const tekst = JSON.stringify(lagKart((k) => (k.areas[1].log[2].title = `${FNR.slice(0, 6)}${skift}${FNR.slice(6)}`)));
     expect(skannTekst(tekst).filter((f) => f.type === "fødselsnummer")).toEqual([]);
     expect(vurder(tekst).avslag).toEqual([`${KART}:areas[1].log[2].title: fødselsnummer *********${FNR.slice(-2)}`]);
+  });
+
+  test("et linjeskift mellom en bokstav og seks sifre gir ingen NAVident", () => {
+    const v = vurder(JSON.stringify(lagKart((k) => (k.areas[0].people = ["Z\n990123"]))));
+    expect(v.avslag).toEqual([]);
+  });
+
+  test("en NAVident rett før et linjeskift og en bokstav finnes med JSON-stien", () => {
+    const v = vurder(JSON.stringify(lagKart((k) => (k.areas[0].people = ["Z990123\nA"]))));
+    expect(v.avslag).toEqual([`${KART}:areas[0].people[0]: NAVident *****23 (bruk --tillat-ident hvis dette er med vilje)`]);
   });
 
   test("et fødselsnummer delt med linjeskift i en nøkkel avvises, og stien nevner nøkkelen bare ved nummer", () => {

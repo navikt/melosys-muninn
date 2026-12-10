@@ -558,10 +558,15 @@ every team member, so it refuses rather than warns:
   JSON object with `kind: "areas"`, the only map the pod reads from the
   bucket; a work or themes map is refused, and so is one that starts with a
   UTF-8 byte order mark, which the pod's `JSON.parse` cannot read. Its
-  `version` must equal muninn's `AREAS_MAP_VERSION` and its top level must
-  have the shape the pod parses (`runAtMs` a number; `areas`, `wholeWiki` and
-  `warnings` arrays; `pageJira` an object), since the pod shows no areas for a
-  map its schema refuses. It must also carry `"aliasert": true`: only the
+  `version` must equal muninn's `AREAS_MAP_VERSION`, and every other
+  top-level field of muninn's `areasMapSchema` must have its type: `runAtMs` a
+  finite number; `windows` an object with finite numbers `logDays` and
+  `jiraDays`; `workWiki` an object with a string `name` and a finite number
+  `runAtMs`; `snapshotAt` `null` or a UTC time `YYYY-MM-DDTHH:MM:SSZ`;
+  `areas`, `wholeWiki` and `warnings` arrays; `pageJira` an object. The pod
+  shows no areas for a map its schema refuses. What is inside `areas`,
+  `wholeWiki`, `pageJira` and `warnings` is not checked here; the schema in the
+  pod is still the full check. It must also carry `"aliasert": true`: only the
   aliased copy from the fag wiki publishing may go up, never the map built on
   the laptop, because the scanner cannot find people's names. A map refused
   on any of these is not scanned, and `--tillat-ident` does not lift them. It is
@@ -569,7 +574,9 @@ every team member, so it refuses rather than warns:
   number on its own, so a `\u0040` escape hides nothing, with a line break
   inside one value read as a space, as the page shows it; a hit is reported by
   its JSON path (`areas[0].issues[3].summary`). Raw: the text that is
-  uploaded, so a duplicate key (`JSON.parse` keeps the last), a number with an
+  uploaded, with each escape read as the character it stands for (`\n` as a
+  space, so line numbers hold and the `n` is never read as part of an e-mail
+  address), so a duplicate key (`JSON.parse` keeps the last), a number with an
   exponent and digits split over two values are seen too; a hit is reported by
   line. `--tillat-ident` works as in a page. The file is uploaded byte for
   byte. `--status` and `--synk` follow it like `.wiki-reader.json`.

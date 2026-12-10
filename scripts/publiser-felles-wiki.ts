@@ -1068,6 +1068,20 @@ export function skannJson(verdi: unknown): JsonFunn[] {
 }
 
 /**
+ * JSON-teksten med hver escape byttet mot tegnet den står for, og `\n`/`\r`
+ * mot et mellomrom, så linjene står der de står. Det rå passet leser da ikke
+ * bokstaven i en escape som en del av en e-postadresse (`til\n@nav.no`).
+ * Dekodet på stedet, ikke et mellomrom: et mellomrom ville slått sammen sifre
+ * over en escapet bokstav (`150385A12345`), som det dekodede passet ikke gjør.
+ */
+export function dekodEscapes(json: string): string {
+  return json.replace(/\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))/g, (_, hex: string | undefined, c: string | undefined) => {
+    const t = hex ? String.fromCharCode(parseInt(hex, 16)) : ({ b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" } as Record<string, string>)[c!] ?? c!;
+    return t === "\n" || t === "\r" ? " " : t;
+  });
+}
+
+/**
  * Versjonen av områdekartet poden leser: `AREAS_MAP_VERSION` i muninns
  * `src/wiki/work-map/areas-schema.ts`. Endres den der, må den endres her.
  */
@@ -1076,9 +1090,11 @@ export const OMRÅDEKART_VERSJON = 1;
 /**
  * Områdekartet dekodet, eller avslaget: det må være JSON, et objekt og ha
  * `kind: "areas"`. Poden leser bare et områdekart herfra, så et arbeids- eller
- * temakart lastes ikke opp ved en feil. Så en lett sjekk av versjonen og
- * feltene på toppnivå: poden parser kartet med muninns zod-skjema og viser
- * ingen områder når det ikke passer; skjemaet er fortsatt den fulle sjekken.
+ * temakart lastes ikke opp ved en feil. Så versjonen og hvert felt på toppnivå
+ * i muninns `areasMapSchema` (med de to små objektene `windows` og `workWiki`;
+ * tall må være endelige): poden parser kartet med zod-skjemaet og viser ingen
+ * områder når det ikke passer. Innholdet i `areas`, `wholeWiki`, `pageJira`
+ * og `warnings` sjekkes ikke; der er skjemaet fortsatt den fulle sjekken.
  * Til sist må kartet være merket `"aliasert": true`: skanneren finner ikke
  * navn på personer, og bare den aliaserte kopien fra fagwiki-publiseringen har
  * byttet dem ut. Et avslag viser ingen verdi fra filen, bortsett fra en
@@ -1103,10 +1119,15 @@ function lesOmrådekart(tekst: string): { kart: object } | string {
     return `områdekartet har ${har}, ikke ${OMRÅDEKART_VERSJON} — poden viser ingen områder fra et kart med en annen versjon`;
   }
   const feil: string[] = [];
-  if (typeof k.runAtMs !== "number") feil.push("runAtMs er ikke et tall");
+  const tall = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+  const objekt = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (!tall(k.runAtMs)) feil.push("runAtMs er ikke et endelig tall");
+  if (!objekt(k.windows) || !tall(k.windows.logDays) || !tall(k.windows.jiraDays)) feil.push("windows er ikke et objekt med tallene logDays og jiraDays");
+  if (!objekt(k.workWiki) || typeof k.workWiki.name !== "string" || !tall(k.workWiki.runAtMs)) feil.push("workWiki er ikke et objekt med strengen name og tallet runAtMs");
+  if (k.snapshotAt !== null && !(typeof k.snapshotAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(k.snapshotAt))) feil.push("snapshotAt er verken null eller en UTC-tid");
   for (const felt of ["areas", "wholeWiki", "warnings"]) if (!Array.isArray(k[felt])) feil.push(`${felt} er ikke en liste`);
-  if (k.pageJira === null || typeof k.pageJira !== "object" || Array.isArray(k.pageJira)) feil.push("pageJira er ikke et objekt");
-  if (feil.length > 0) return `områdekartet har ikke formen poden leser (${feil.join(", ")}) — poden ville ikke vist noen områder`;
+  if (!objekt(k.pageJira)) feil.push("pageJira er ikke et objekt");
+  if (feil.length > 0) return `områdekartet har ikke formen poden leser på toppnivå (${feil.join(", ")}) — poden ville ikke vist noen områder`;
   if (k.aliasert !== true) {
     return 'områdekartet er ikke merket «"aliasert": true» — publiser bare den aliaserte kopien fra fagwiki-publiseringen, aldri kartet fra den lokale maskinen: skanneren finner ikke navn på personer';
   }
@@ -1193,10 +1214,12 @@ export function vurderFil(abs: string, rel: string, tillatIdent: boolean, nr?: n
     // To pass. Det dekodede (`skannJson`) ser verdiene etter escapes. Det rå
     // (`skannTekst` over teksten) ser byteene som lastes opp: en dobbel nøkkel
     // der JSON.parse beholder den siste, et tall med eksponent og sifre delt
-    // på to verdier. Et funn begge passene gir, oppgis én gang, med JSON-stien.
+    // på to verdier. Et funn begge passene gir (samme type og maske), oppgis
+    // én gang, med JSON-stien; to ulike verdier med samme maske slås da også
+    // sammen til ett funn, men avslaget er det samme.
     const verdifunn = skannJson(lest.kart);
     const sett = new Set(verdifunn.map((f) => `${f.type}\u0000${f.maskert}`));
-    const råfunn = skannTekst(tekst).filter((f) => !sett.has(`${f.type}\u0000${f.maskert}`));
+    const råfunn = skannTekst(dekodEscapes(tekst)).filter((f) => !sett.has(`${f.type}\u0000${f.maskert}`));
     for (const f of [...verdifunn, ...råfunn.map((f) => ({ ...f, sted: String(f.linje) }))]) {
       const linje = `${visning}:${f.sted}: ${f.type} ${f.maskert}${f.antall > 1 ? ` (${f.antall} forekomster)` : ""}`;
       if (f.ident && tillatIdent) v.advarsler.push(`${linje} (tillatt med --tillat-ident)`);
