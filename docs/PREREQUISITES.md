@@ -509,7 +509,7 @@ the bucket's name and the owning project's number, and nothing else.
 every team member, so it refuses rather than warns:
 
 - **Paths** follow the mirror's own rules: `.md`, `.mdx`, `.html`, a root
-  `.wiki-reader.json`, and the data files a published page names, with each
+  `.wiki-reader.json` and a root `.work-map.json`, and the data files a published page names, with each
   diagram's HTML sibling (below); no
   hidden segments, `..`, backslashes, control or
   bidi characters, or segments over 211 bytes. It also refuses the wildcard
@@ -554,6 +554,32 @@ every team member, so it refuses rather than warns:
   file are refused. An identity number, a D- or H-number or an organisation
   number is refused in every data file, before any column is dropped, also
   with the flag.
+- **The areas map** (root `.work-map.json`, the page size limit) must be a
+  JSON object with `kind: "areas"`, the only map the pod reads from the
+  bucket; a work or themes map is refused, and so is one that starts with a
+  UTF-8 byte order mark, which the pod's `JSON.parse` cannot read. Its
+  `version` must equal muninn's `AREAS_MAP_VERSION`, and every other
+  top-level field of muninn's `areasMapSchema` must have its type: `runAtMs` a
+  finite number; `windows` an object with finite numbers `logDays` and
+  `jiraDays`; `workWiki` an object with a string `name` and a finite number
+  `runAtMs`; `snapshotAt` `null` or a UTC time `YYYY-MM-DDTHH:MM:SSZ`;
+  `areas`, `wholeWiki` and `warnings` arrays; `pageJira` an object. The pod
+  shows no areas for a map its schema refuses. What is inside `areas`,
+  `wholeWiki`, `pageJira` and `warnings` is not checked here; the schema in the
+  pod is still the full check. It must also carry `"aliasert": true`: only the
+  aliased copy from the fag wiki publishing may go up, never the map built on
+  the laptop, because the scanner cannot find people's names. A map refused
+  on any of these is not scanned, and `--tillat-ident` does not lift them. It is
+  scanned twice under the content rules below. Decoded: every key, string and
+  number on its own, so a `\u0040` escape hides nothing, with a line break
+  inside one value read as a space, as the page shows it; a hit is reported by
+  its JSON path (`areas[0].issues[3].summary`). Raw: the text that is
+  uploaded, with each escape read as the character it stands for (`\n` as a
+  space, so line numbers hold and the `n` is never read as part of an e-mail
+  address), so a duplicate key (`JSON.parse` keeps the last), a number with an
+  exponent and digits split over two values are seen too; a hit is reported by
+  line. `--tillat-ident` works as in a page. The file is uploaded byte for
+  byte. `--status` and `--synk` follow it like `.wiki-reader.json`.
 - **Size**: over 2 MB for a page, or 1 MB for a data file, the mirror skips the
   object, so the script refuses it.
 - **Encoding**: a UTF-16 or UTF-32 file (a byte-order mark or NUL bytes) is
