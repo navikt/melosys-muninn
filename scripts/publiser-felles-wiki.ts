@@ -94,7 +94,13 @@
  *     Bilder og uttrekk (.json .tsv .xlsx .txt) publiseres aldri; en
  *     archify-fil (under) og de to filene på rotnivå er ikke uttrekk.
  *   - områdekartet (`.work-map.json`, grensen for en side): må være et
- *     JSON-objekt med `kind: "areas"`, ellers avvises det, og et som starter
+ *     JSON-objekt med `kind: "areas"`, `version` lik muninns
+ *     `AREAS_MAP_VERSION` og formen poden leser på toppnivå (`runAtMs` et tall,
+ *     `areas`, `wholeWiki` og `warnings` lister, `pageJira` et objekt), og
+ *     merket `"aliasert": true`: bare den aliaserte kopien fra
+ *     fagwiki-publiseringen, aldri kartet fra den lokale maskinen, siden
+ *     skanneren ikke finner navn på personer. `--tillat-ident` gjelder ikke
+ *     disse sjekkene. Ellers avvises det uten å skannes, og et som starter
  *     med et UTF-8-merke (BOM) avvises, siden poden ikke kan lese det. Det
  *     skannes to ganger med reglene under «innhold»: dekodet (`skannJson`),
  *     hver nøkkel, streng og hvert tall for seg, med linjeskift inne i en
@@ -1062,9 +1068,21 @@ export function skannJson(verdi: unknown): JsonFunn[] {
 }
 
 /**
+ * Versjonen av områdekartet poden leser: `AREAS_MAP_VERSION` i muninns
+ * `src/wiki/work-map/areas-schema.ts`. Endres den der, må den endres her.
+ */
+export const OMRÅDEKART_VERSJON = 1;
+
+/**
  * Områdekartet dekodet, eller avslaget: det må være JSON, et objekt og ha
  * `kind: "areas"`. Poden leser bare et områdekart herfra, så et arbeids- eller
- * temakart lastes ikke opp ved en feil.
+ * temakart lastes ikke opp ved en feil. Så en lett sjekk av versjonen og
+ * feltene på toppnivå: poden parser kartet med muninns zod-skjema og viser
+ * ingen områder når det ikke passer; skjemaet er fortsatt den fulle sjekken.
+ * Til sist må kartet være merket `"aliasert": true`: skanneren finner ikke
+ * navn på personer, og bare den aliaserte kopien fra fagwiki-publiseringen har
+ * byttet dem ut. Et avslag viser ingen verdi fra filen, bortsett fra en
+ * versjon som er et lite heltall.
  */
 function lesOmrådekart(tekst: string): { kart: object } | string {
   let kart: unknown;
@@ -1074,10 +1092,25 @@ function lesOmrådekart(tekst: string): { kart: object } | string {
     return "områdekartet er ikke gyldig JSON";
   }
   if (kart === null || typeof kart !== "object" || Array.isArray(kart)) return "områdekartet er ikke et JSON-objekt";
-  const kind = (kart as Record<string, unknown>).kind;
-  if (kind === "areas") return { kart };
-  const har = typeof kind === "string" && /^[a-z]{1,20}$/.test(kind) ? `kind «${kind}»` : "ingen gyldig kind";
-  return `områdekartet har ${har}, ikke «areas» — poden viser bare et områdekart`;
+  const k = kart as Record<string, unknown>;
+  if (k.kind !== "areas") {
+    const har = typeof k.kind === "string" && /^[a-z]{1,20}$/.test(k.kind) ? `kind «${k.kind}»` : "ingen gyldig kind";
+    return `områdekartet har ${har}, ikke «areas» — poden viser bare et områdekart`;
+  }
+  if (k.version !== OMRÅDEKART_VERSJON) {
+    const v = k.version;
+    const har = typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 1000 ? `versjon ${v}` : "ingen gyldig versjon";
+    return `områdekartet har ${har}, ikke ${OMRÅDEKART_VERSJON} — poden viser ingen områder fra et kart med en annen versjon`;
+  }
+  const feil: string[] = [];
+  if (typeof k.runAtMs !== "number") feil.push("runAtMs er ikke et tall");
+  for (const felt of ["areas", "wholeWiki", "warnings"]) if (!Array.isArray(k[felt])) feil.push(`${felt} er ikke en liste`);
+  if (k.pageJira === null || typeof k.pageJira !== "object" || Array.isArray(k.pageJira)) feil.push("pageJira er ikke et objekt");
+  if (feil.length > 0) return `områdekartet har ikke formen poden leser (${feil.join(", ")}) — poden ville ikke vist noen områder`;
+  if (k.aliasert !== true) {
+    return 'områdekartet er ikke merket «"aliasert": true» — publiser bare den aliaserte kopien fra fagwiki-publiseringen, aldri kartet fra den lokale maskinen: skanneren finner ikke navn på personer';
+  }
+  return { kart };
 }
 
 /**

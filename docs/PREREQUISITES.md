@@ -557,7 +557,14 @@ every team member, so it refuses rather than warns:
 - **The areas map** (root `.work-map.json`, the page size limit) must be a
   JSON object with `kind: "areas"`, the only map the pod reads from the
   bucket; a work or themes map is refused, and so is one that starts with a
-  UTF-8 byte order mark, which the pod's `JSON.parse` cannot read. It is
+  UTF-8 byte order mark, which the pod's `JSON.parse` cannot read. Its
+  `version` must equal muninn's `AREAS_MAP_VERSION` and its top level must
+  have the shape the pod parses (`runAtMs` a number; `areas`, `wholeWiki` and
+  `warnings` arrays; `pageJira` an object), since the pod shows no areas for a
+  map its schema refuses. It must also carry `"aliasert": true`: only the
+  aliased copy from the fag wiki publishing may go up, never the map built on
+  the laptop, because the scanner cannot find people's names. A map refused
+  on any of these is not scanned, and `--tillat-ident` does not lift them. It is
   scanned twice under the content rules below. Decoded: every key, string and
   number on its own, so a `\u0040` escape hides nothing, with a line break
   inside one value read as a space, as the page shows it; a hit is reported by

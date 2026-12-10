@@ -1,4 +1,5 @@
-// Områdekartet `.work-map.json` på rotnivå: stien, sjekken av `kind`, den
+// Områdekartet `.work-map.json` på rotnivå: stien, sjekken av `kind`,
+// versjonen, formen og `aliasert`-merket, den
 // dekodede skanningen og at --status og --synk følger det. CLI-testene kjører
 // skriptet mot en falsk `gcloud` først på PATH, som i
 // publiser-felles-wiki.synk.test.ts. Ingen test her når Google.
@@ -44,7 +45,15 @@ const sak = (n: number, dag: string, ekstra: object = {}) => ({
   ...ekstra,
 });
 
-/** Et områdekart med samme form som muninns `areas`-skjema, mange tider og dager. */
+/**
+ * Feltene et kart må ha på toppnivå for å slippe gjennom sjekken før skanningen
+ * (versjon, form og `aliasert`), som JSON-tekst uten klammer: de rå testene
+ * under skriver sine egne små kart med dem foran sine egne felt.
+ */
+const FORM = '"version":1,"aliasert":true,"runAtMs":1765360987654,"areas":[],"wholeWiki":[],"pageJira":{},"warnings":[]';
+const formKart = (felt: string) => `{"kind":"areas",${FORM},${felt}}`;
+
+/** Et områdekart med samme form som muninns `areas`-skjema, mange tider og dager, merket aliasert. */
 function lagKart(endre?: (k: Record<string, any>) => void): Record<string, any> {
   const dager = Array.from({ length: 40 }, (_, i) => `2026-${String(10 + Math.floor(i / 28)).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}`);
   const område = (o: number) => ({
@@ -60,6 +69,7 @@ function lagKart(endre?: (k: Record<string, any>) => void): Record<string, any> 
   const kart: Record<string, any> = {
     version: 1,
     kind: "areas",
+    aliasert: true,
     runAtMs: 1765360987654,
     windows: { logDays: 45, jiraDays: 60 },
     workWiki: { name: "test-kode-wiki", runAtMs: 1765274587123 },
@@ -170,6 +180,59 @@ describe("sjekken før skanningen", () => {
   });
 });
 
+describe("versjon og form på toppnivå: poden viser ingen områder ellers", () => {
+  test.each([
+    ["bare kind", '{"kind":"areas"}', "ingen gyldig versjon"],
+    ["versjon 2", JSON.stringify(lagKart((k) => (k.version = 2))), "versjon 2, ikke 1"],
+    ["versjon som streng", JSON.stringify(lagKart((k) => (k.version = "1"))), "ingen gyldig versjon"],
+    ["runAtMs som streng", JSON.stringify(lagKart((k) => (k.runAtMs = "1765360987654"))), "(runAtMs er ikke et tall)"],
+    ["areas som objekt", JSON.stringify(lagKart((k) => (k.areas = {}))), "(areas er ikke en liste)"],
+    ["wholeWiki mangler", JSON.stringify(lagKart((k) => delete k.wholeWiki)), "(wholeWiki er ikke en liste)"],
+    ["warnings som streng", JSON.stringify(lagKart((k) => (k.warnings = "ingen"))), "(warnings er ikke en liste)"],
+    ["pageJira som liste", JSON.stringify(lagKart((k) => (k.pageJira = []))), "(pageJira er ikke et objekt)"],
+    ["pageJira som null", JSON.stringify(lagKart((k) => (k.pageJira = null))), "(pageJira er ikke et objekt)"],
+  ])("%s avvises før skanningen, også med --tillat-ident", (_navn, innhold, grunn) => {
+    for (const tillat of [false, true]) {
+      const v = vurder(innhold, tillat);
+      expect(v.avslag).toHaveLength(1);
+      expect(v.avslag[0]).toContain(grunn);
+      expect(v.bytes).toBeUndefined();
+    }
+  });
+
+  test("en versjon som ikke er et lite heltall, vises ikke i avslaget", () => {
+    const v = vurder(JSON.stringify(lagKart((k) => (k.version = Number(FNR)))));
+    expect(v.avslag).toEqual(["områdekartet har ingen gyldig versjon, ikke 1 — poden viser ingen områder fra et kart med en annen versjon"]);
+  });
+});
+
+describe("aliasert-merket: bare den aliaserte kopien går opp", () => {
+  const GRUNN = 'områdekartet er ikke merket «"aliasert": true» — publiser bare den aliaserte kopien fra fagwiki-publiseringen, aldri kartet fra den lokale maskinen: skanneren finner ikke navn på personer';
+  test.each([
+    ["mangler", (k: Record<string, any>) => delete k.aliasert],
+    ["false", (k: Record<string, any>) => (k.aliasert = false)],
+    ["strengen true", (k: Record<string, any>) => (k.aliasert = "true")],
+    ["tallet 1", (k: Record<string, any>) => (k.aliasert = 1)],
+  ])("et kart der merket %s, avvises, også med --tillat-ident", (_navn, endre) => {
+    const tekst = JSON.stringify(lagKart(endre));
+    for (const tillat of [false, true]) {
+      const v = vurder(tekst, tillat);
+      expect(v.avslag).toEqual([GRUNN]);
+      expect(v.advarsler).toEqual([]);
+      expect(v.bytes).toBeUndefined();
+    }
+  });
+
+  test("--synk laster ikke opp et kart uten merket og avslutter med 1", () => {
+    skriv(KART, JSON.stringify(lagKart((k) => delete k.aliasert)));
+    bøtte({ [KART]: "{}" });
+    const r = kjør(["--synk", rot]);
+    expect(r.kode).toBe(1);
+    expect(opplastinger()).toEqual([]);
+    expect(r.ut).toContain("ikke merket");
+  });
+});
+
 describe("den dekodede skanningen", () => {
   test("et realistisk syntetisk kart med UTC-tider, dager og runAtMs på 13 sifre slipper gjennom byte for byte", () => {
     const tekst = JSON.stringify(lagKart(), null, 2) + "\n";
@@ -236,13 +299,13 @@ describe("stien til et funn", () => {
 
 describe("det rå passet: byteene som lastes opp", () => {
   test("en dobbel nøkkel der JSON.parse beholder den siste, avvises på fødselsnummeret i den første", () => {
-    const tekst = `{"kind":"areas","x":"${FNR}","x":"ok"}`;
+    const tekst = formKart(`"x":"${FNR}","x":"ok"`);
     expect(JSON.parse(tekst).x).toBe("ok");
     expect(vurder(tekst, true).avslag).toEqual([`${KART}:1: fødselsnummer *********${FNR.slice(-2)}`]);
   });
 
   test("et tall med eksponent som dekodes til et annet tall, avvises på sifrene i teksten", () => {
-    const tekst = `{"kind":"areas","a":${FNR[0]}.${FNR.slice(1)}e-5}`;
+    const tekst = formKart(`"a":${FNR[0]}.${FNR.slice(1)}e-5`);
     expect(String(JSON.parse(tekst).a)).not.toContain(FNR);
     expect(vurder(tekst).avslag).toEqual([`${KART}:1: fødselsnummer *********${FNR.slice(-2)}`]);
   });
@@ -250,12 +313,12 @@ describe("det rå passet: byteene som lastes opp", () => {
   test("sifre delt på to strenger avvises, på riktig linje i et kart med innrykk", () => {
     const tekst = JSON.stringify(lagKart((k) => (k.ekstra = [FNR.slice(0, 6), FNR.slice(6)])));
     expect(vurder(tekst).avslag).toEqual([`${KART}:1: fødselsnummer *********${FNR.slice(-2)}`]);
-    const linjer = `{\n  "kind": "areas",\n  "ekstra": ["${FNR.slice(0, 6)}", "${FNR.slice(6)}"]\n}\n`;
+    const linjer = `{\n  "kind": "areas", ${FORM},\n  "ekstra": ["${FNR.slice(0, 6)}", "${FNR.slice(6)}"]\n}\n`;
     expect(vurder(linjer).avslag).toEqual([`${KART}:3: fødselsnummer *********${FNR.slice(-2)}`]);
   });
 
   test("en NAVident bare det rå passet ser, følger --tillat-ident", () => {
-    const tekst = `{"kind":"areas","p":"Z990123","p":"Person A"}`;
+    const tekst = formKart(`"p":"Z990123","p":"Person A"`);
     expect(vurder(tekst).avslag).toEqual([`${KART}:1: NAVident *****23 (bruk --tillat-ident hvis dette er med vilje)`]);
     const med = vurder(tekst, true);
     expect(med.avslag).toEqual([]);
