@@ -178,9 +178,14 @@ jobs:
       # deleted 30 days after export and 90 days without one; muninn's sweep
       # reads these two variables, and unset it keeps both kinds forever. So
       # once nais/app.yaml sets WIKI_QUIZ_BANKS (found as in the step below),
-      # each must be set exactly once, as `- name:` with `value:` on the next
-      # uncommented line, to exactly "30" and "90". Any other form refuses the
-      # deploy, the safe side. Tested by scripts/deploy-quiz-vakt.test.ts.
+      # each must be named on exactly one uncommented line, `- name: X`
+      # (X optionally in double quotes, optionally a trailing comment), and
+      # the item's only other line must be `value: 30` or `value: 90`
+      # (unquoted, single- or double-quoted, optionally a trailing comment).
+      # The item is the uncommented lines indented deeper than its `-`, so a
+      # second `value:`, a `valueFrom:` or any other key refuses the deploy,
+      # as does a name in flow form or on more than one line. Tested by
+      # scripts/deploy-quiz-vakt.test.ts.
       - name: WIKI_QUIZ_BANKS in app.yaml needs 30/90-day verdict retention
         run: |
           uncommented=$(sed -E '/^[[:space:]]*#/d' deploy/nais/app.yaml) || {
@@ -204,12 +209,16 @@ jobs:
               echo "::error::nais/app.yaml sets WIKI_QUIZ_BANKS, so $name must be set exactly once to \"$want\" (it is named on $count lines)"
               refused=1; continue
             fi
-            value=$(awk -v n="$name" 'found { print; exit } $0 ~ "^[[:space:]]*-[[:space:]]+name:[[:space:]]*\"?" n "\"?([[:space:]]+#.*)?[[:space:]]*$" { found = 1 }' <<< "$uncommented")
+            value=$(awk -v n="$name" '
+              found && /^[[:space:]]*$/ { next }
+              found { match($0, /^[[:space:]]*/); if (RLENGTH <= ind) exit; keys++; v = $0; next }
+              $0 ~ "^[[:space:]]*-[[:space:]]+name:[[:space:]]*\"?" n "\"?([[:space:]]+#.*)?[[:space:]]*$" { found = 1; match($0, /^[[:space:]]*/); ind = RLENGTH }
+              END { if (keys == 1) print v; else if (keys > 1) print keys " keys besides name" }' <<< "$uncommented")
             value=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+#.*$//; s/[[:space:]]+$//' <<< "$value")
             case "$value" in
               "value: \"$want\""|"value: '$want'"|"value: $want")
                 echo "$name is \"$want\"" ;;
-              *) echo "::error::nais/app.yaml sets WIKI_QUIZ_BANKS, so $name must be \"$want\" as \`- name:\` with \`value:\` on the next line, found: ${value:-nothing}"; refused=1 ;;
+              *) echo "::error::nais/app.yaml sets WIKI_QUIZ_BANKS, so $name must be \"$want\" as \`- name:\` with one \`value:\` and no other key, found: ${value:-nothing}"; refused=1 ;;
             esac
           done
           [ "$refused" = 0 ] || exit 1

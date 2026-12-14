@@ -326,6 +326,9 @@ function oppbevaringVakt(appYaml: string) {
   return { kode: r.exitCode, ut: r.stdout.toString() + r.stderr.toString() };
 }
 
+const EKSPORT_30 = `    - name: WIKI_ANSWER_RETENTION_DAYS\n      value: "30"\n`;
+const UEKSPORTERT_90 = `    - name: WIKI_ANSWER_UNEXPORTED_DAYS\n      value: "90"\n`;
+
 describe("deploy.yml: banken krever 30/90 dagers oppbevaring", () => {
   test("steget finnes og har en run-kropp", () => {
     expect(oppbevaringKropp).toContain("WIKI_ANSWER_RETENTION_DAYS=30");
@@ -340,10 +343,25 @@ describe("deploy.yml: banken krever 30/90 dagers oppbevaring", () => {
   });
 
   test("30/90 i alle skrivemåter består", () => {
-    for (const [a, b] of [['"30"', '"90"'], ["'30'", "'90'"], ['"30"  # dager', '"90"']]) {
+    for (const [a, b] of [['"30"', '"90"'], ["'30'", "'90'"], ['"30"  # dager', '"90"'], ["30", "90"]]) {
       const r = oppbevaringVakt(app(SPEIL + BANK + oppbevaring(a!, b!)));
       expect(r.kode).toBe(0);
     }
+  });
+
+  test.each([
+    ["i anførselstegn", '    - name: "WIKI_ANSWER_RETENTION_DAYS"'],
+    ["med en kommentar etter", "    - name: WIKI_ANSWER_RETENTION_DAYS  # kommentar"],
+  ])("navnet %s består", (_, navnelinje) => {
+    const r = oppbevaringVakt(app(`${SPEIL}${BANK}${navnelinje}\n      value: "30"\n${UEKSPORTERT_90}`));
+    expect(r.ut).toContain('WIKI_ANSWER_RETENTION_DAYS is "30"');
+    expect(r.kode).toBe(0);
+  });
+
+  test("banken i flytform uten oppbevaring avvises", () => {
+    const r = oppbevaringVakt(app(`${SPEIL}    - { name: WIKI_QUIZ_BANKS, value: "fag=/tmp/wikis/fag/.quiz" }\n`));
+    expect(r.kode).toBe(1);
+    expect(r.ut).not.toContain("nothing to check");
   });
 
   test("en utkommentert gammel verdi ved siden av 30/90 teller ikke", () => {
@@ -370,6 +388,10 @@ describe("deploy.yml: banken krever 30/90 dagers oppbevaring", () => {
     ["kommentert ut", `    # - name: WIKI_ANSWER_RETENTION_DAYS\n    #   value: "30"\n${oppbevaring('"30"', '"90"').split("\n").slice(2).join("\n")}`, ["WIKI_ANSWER_RETENTION_DAYS"]],
     ["satt to ganger", oppbevaring('"30"', '"90"') + `    - name: WIKI_ANSWER_RETENTION_DAYS\n      value: "30"\n`, ["WIKI_ANSWER_RETENTION_DAYS"]],
     ["i flytform", `    - { name: WIKI_ANSWER_RETENTION_DAYS, value: "30" }\n${oppbevaring('"30"', '"90"').split("\n").slice(2).join("\n")}`, ["WIKI_ANSWER_RETENTION_DAYS"]],
+    ["en value til etter 30", `${EKSPORT_30}      value: "0"\n${UEKSPORTERT_90}`, ["WIKI_ANSWER_RETENTION_DAYS"]],
+    ["en value til etter 90", `${EKSPORT_30}${UEKSPORTERT_90}      value: "0"\n`, ["WIKI_ANSWER_UNEXPORTED_DAYS"]],
+    ["valueFrom etter 30", `${EKSPORT_30}      valueFrom:\n        secretKeyRef: { name: s, key: k }\n${UEKSPORTERT_90}`, ["WIKI_ANSWER_RETENTION_DAYS"]],
+    ["valueFrom etter 90", `${EKSPORT_30}${UEKSPORTERT_90}      valueFrom:\n        secretKeyRef: { name: s, key: k }\n`, ["WIKI_ANSWER_UNEXPORTED_DAYS"]],
   ])("med banken og %s: avvises", (_, oppføringer, feil) => {
     const r = oppbevaringVakt(app(SPEIL + BANK + oppføringer));
     expect(r.kode).toBe(1);
