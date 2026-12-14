@@ -147,6 +147,8 @@ function git(cwd: string, ...args: string[]): string {
 const kilde = path.join(tmp, "kilde");
 mkdirSync(kilde);
 git(kilde, "init", "-q", "-b", "main");
+// allowFilter blir stående: får steget `--filter` tilbake, skal kilden ta imot
+// filteret, så krasjet git 2.56.1 har i pack-objects, vises her også.
 git(kilde, "config", "uploadpack.allowFilter", "true");
 git(kilde, "config", "uploadpack.allowAnySHA1InWant", "true");
 const commit = (melding: string) => {
@@ -233,14 +235,22 @@ describe("deploy.yml: en muninn-ref eldre enn #988 avvises når banken er satt",
     expect(YML.indexOf(`- name: ${STEG}`)).toBeGreaterThan(0);
   });
 
-  test("commiten selv består, også fra en grunn klone", () => {
+  // Hele suksesslinjen og ingen ::error::: feilmeldingen for en henting som
+  // feiler, inneholder også «contains #988».
+  const består = (sha: string) => `nais/app.yaml sets WIKI_QUIZ_BANKS and muninn ${sha} contains #988 (${MIN})`;
+
+  test("commiten selv består, også fra en grunn klone av en commit som ikke er grentuppen", () => {
     const r = vakt(MED_BANK, MIN);
-    expect(r.ut).toContain("contains #988");
+    expect(r.ut).not.toContain("::error::");
+    expect(r.ut.split("\n")).toContain(består(MIN));
     expect(r.kode).toBe(0);
   });
 
   test("en etterkommer består", () => {
-    expect(vakt(MED_BANK, B).kode).toBe(0);
+    const r = vakt(MED_BANK, B);
+    expect(r.ut).not.toContain("::error::");
+    expect(r.ut.split("\n")).toContain(består(B));
+    expect(r.kode).toBe(0);
   });
 
   test("forelderen avvises", () => {
@@ -267,15 +277,14 @@ describe("deploy.yml: en muninn-ref eldre enn #988 avvises når banken er satt",
     expect(r.ut).toContain("could not compare");
   });
 
-  test("historikken hentes med --unshallow og bare commitene (--filter=tree:0), aldri til en fast dybde", () => {
+  test("historikken hentes med en ren --unshallow, uten --filter og aldri til en fast dybde", () => {
     const r = vakt(MED_BANK, B);
     expect(r.kode).toBe(0);
     const henting = r.kall.filter((k) => k.split(" ").includes("fetch"));
     expect(henting).toHaveLength(1);
     const args = henting[0]!.split(" ");
     expect(args).toContain("--unshallow");
-    expect(args).toContain("--filter=tree:0");
-    expect(args.filter((a) => a.startsWith("--depth") || a.startsWith("--deepen") || a.startsWith("--shallow"))).toEqual([]);
+    expect(args.filter((a) => a.startsWith("--filter") || a.startsWith("--depth") || a.startsWith("--deepen") || a.startsWith("--shallow"))).toEqual([]);
   });
 
   test("en henting som lykkes, men lar klonen være grunn, avvises", () => {
