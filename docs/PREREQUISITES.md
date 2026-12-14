@@ -509,8 +509,9 @@ the bucket's name and the owning project's number, and nothing else.
 every team member, so it refuses rather than warns:
 
 - **Paths** follow the mirror's own rules: `.md`, `.mdx`, `.html`, a root
-  `.wiki-reader.json` and a root `.work-map.json`, and the data files a published page names, with each
-  diagram's HTML sibling (below); no
+  `.wiki-reader.json` and a root `.work-map.json`, the quiz bank files in a
+  root `.quiz/` (below), and the data files a published page names, with each
+  diagram's HTML sibling (below); otherwise no
   hidden segments, `..`, backslashes, control or
   bidi characters, or segments over 211 bytes. It also refuses the wildcard
   characters `[ ] * ?`, a name ending in `#<digits>` (gcloud reads it as an
@@ -554,6 +555,16 @@ every team member, so it refuses rather than warns:
   file are refused. An identity number, a D- or H-number or an organisation
   number is refused in every data file, before any column is dropped, also
   with the flag.
+- **The quiz bank** (plan muninn-fag-quiz): `.quiz/<name>.md` at the root,
+  one level deep, ending in lowercase `.md`, the shape muninn's mirror admits
+  (muninn #984). Anything else under `.quiz/` is refused with the reason, and
+  so is a `.quiz/` further down the tree. A bank file is scanned like a page
+  (file name, the page size limit, encoding and content, with `--tillat-ident`
+  as for a page), but it is not a page: `signal: none` does not refuse it, it
+  names no data files (a `<Query csv=>` in it is text), and it gets no image
+  warning and no reader address. `--status` follows a bank file in the bucket
+  like a page: one deleted locally is `mangler-lokalt` until `--fjern` removes
+  it.
 - **The areas map** (root `.work-map.json`, the page size limit) must be a
   JSON object with `kind: "areas"`, the only map the pod reads from the
   bucket; a work or themes map is refused, and so is one that starts with a
@@ -748,6 +759,24 @@ to that:
   in `.mcp.json`.
 - `TRACING_CAPTURE_TOOL_OUTPUTS=false`: tool results, which are now wiki text,
   are not kept on trace spans in the database.
+
+**The fag quiz.** `WIKI_QUIZ_BANKS=melosys-fagwiki=/tmp/wikis/melosys-fagwiki/.quiz`
+serves the quiz bank for the fag wiki: the `.quiz/` folder the fag publisher
+uploads to the bucket and the mirror copies beside the pages. muninn admits a
+bank inside a wiki root only as a dot-folder directly below a
+`WIKI_BUCKET_MIRRORS` root, its own wiki scan skips dot folders, and so do
+`fagwiki_sok` and `fagwiki_les` (`build/wiki-sok-quiz.test.ts`), so the bank's
+unconfirmed answers never become a page or model input. The verdicts the quiz
+stores are deleted by the answer retention sweep with the same two variables
+as the answers, `WIKI_ANSWER_RETENTION_DAYS=30` and
+`WIKI_ANSWER_UNEXPORTED_DAYS=90`, which is what the bank's TryggNok paragraph
+promises; `scripts/deploy-quiz-vakt.test.ts` fails while the bank is set and
+those two are not exactly 30 and 90, or the bank is not `.quiz` directly
+below a mirrored root under the name `WIKI_EXTRA` gives that root. The deploy
+step "WIKI_QUIZ_BANKS in app.yaml needs a muninn ref carrying #988" refuses a
+ref that does not contain muninn #988 (`21430d66`, the verdict save protocol;
+#984–#986 precede it). It fetches the checkout's commit history (commits
+only) to tell, and refuses when the fetch or the comparison fails.
 
 Memory extraction stays off for every Entra session (muninn's
 `extractionsForcedOff`), so a search answer never becomes a shared memory; no

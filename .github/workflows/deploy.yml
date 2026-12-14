@@ -174,6 +174,103 @@ jobs:
             *) echo "::error::could not read muninn/src/config.ts (grep exit $rc)"; exit 1 ;;
           esac
 
+      # The fag quiz bank's TryggNok paragraph promises that quiz verdicts are
+      # deleted 30 days after export and 90 days without one; muninn's sweep
+      # reads these two variables, and unset it keeps both kinds forever. So
+      # once nais/app.yaml sets WIKI_QUIZ_BANKS (found as in the step below),
+      # each must be named on exactly one uncommented line, `- name: X`
+      # (X optionally in double quotes, optionally a trailing comment), and
+      # the item's only other line must be `value: 30` or `value: 90`
+      # (unquoted, single- or double-quoted, optionally a trailing comment).
+      # The item is the uncommented lines indented deeper than its `-`, so a
+      # second `value:`, a `valueFrom:` or any other key refuses the deploy,
+      # as does a name in flow form or on more than one line. Tested by
+      # scripts/deploy-quiz-vakt.test.ts.
+      - name: WIKI_QUIZ_BANKS in app.yaml needs 30/90-day verdict retention
+        run: |
+          uncommented=$(sed -E '/^[[:space:]]*#/d' deploy/nais/app.yaml) || {
+            echo "::error::could not read deploy/nais/app.yaml"; exit 1
+          }
+          rc=0
+          grep -Eq '(^|[^[:alnum:]_])WIKI_QUIZ_BANKS([^[:alnum:]_]|$)' <<< "$uncommented" || rc=$?
+          case "$rc" in
+            0) ;;
+            1) echo "nais/app.yaml does not set WIKI_QUIZ_BANKS; nothing to check"; exit 0 ;;
+            *) echo "::error::could not search deploy/nais/app.yaml (grep exit $rc)"; exit 1 ;;
+          esac
+          refused=0
+          for pair in WIKI_ANSWER_RETENTION_DAYS=30 WIKI_ANSWER_UNEXPORTED_DAYS=90; do
+            name=${pair%%=*}
+            want=${pair#*=}
+            rc=0
+            count=$(grep -Ec "(^|[^[:alnum:]_])$name([^[:alnum:]_]|$)" <<< "$uncommented") || rc=$?
+            if [ "$rc" -gt 1 ]; then echo "::error::could not search deploy/nais/app.yaml (grep exit $rc)"; exit 1; fi
+            if [ "$count" != 1 ]; then
+              echo "::error::nais/app.yaml sets WIKI_QUIZ_BANKS, so $name must be set exactly once to \"$want\" (it is named on $count lines)"
+              refused=1; continue
+            fi
+            value=$(awk -v n="$name" '
+              found && /^[[:space:]]*$/ { next }
+              found { match($0, /^[[:space:]]*/); if (RLENGTH <= ind) exit; keys++; v = $0; next }
+              $0 ~ "^[[:space:]]*-[[:space:]]+name:[[:space:]]*\"?" n "\"?([[:space:]]+#.*)?[[:space:]]*$" { found = 1; match($0, /^[[:space:]]*/); ind = RLENGTH }
+              END { if (keys == 1) print v; else if (keys > 1) print keys " keys besides name" }' <<< "$uncommented")
+            value=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+#.*$//; s/[[:space:]]+$//' <<< "$value")
+            case "$value" in
+              "value: \"$want\""|"value: '$want'"|"value: $want")
+                echo "$name is \"$want\"" ;;
+              *) echo "::error::nais/app.yaml sets WIKI_QUIZ_BANKS, so $name must be \"$want\" as \`- name:\` with one \`value:\` and no other key, found: ${value:-nothing}"; refused=1 ;;
+            esac
+          done
+          [ "$refused" = 0 ] || exit 1
+
+      # The fag quiz (plan muninn-fag-quiz). Once nais/app.yaml sets
+      # WIKI_QUIZ_BANKS, the muninn ref must contain #988, the commit that
+      # closes the quiz verdict save protocol (#984-#986, the mirror, the bank
+      # route and the verdict store, precede it). Inert until app.yaml names
+      # the variable, found the same way as WIKI_MODEL_ROOTS above. The checkout
+      # is one commit deep, so the whole history is fetched first (`--unshallow`,
+      # about 25 MB in 5-9 s from GitHub, measured 2026-12-14). Not
+      # `--filter=tree:0`: on git 2.56.1, the runner's version, that fetch dies
+      # with a BUG in builtin/pack-objects.c from a depth-1 clone of any commit
+      # that is not its branch's tip, from GitHub and a local repo alike, so
+      # this step would refuse every deploy of an older ref; the filter saves
+      # only some 23 MB. Only `merge-base --is-ancestor` exit 0
+      # passes; a failed fetch, a history that is still shallow or a commit
+      # git cannot find refuses the deploy. Tested by
+      # scripts/deploy-quiz-vakt.test.ts, which runs this body against a local
+      # repo, with this env value pinned there.
+      - name: WIKI_QUIZ_BANKS in app.yaml needs a muninn ref carrying #988
+        env:
+          QUIZ_MIN_COMMIT: 21430d665879d4f5804389f093b4cf6c202a561c
+        run: |
+          uncommented=$(sed -E '/^[[:space:]]*#/d' deploy/nais/app.yaml) || {
+            echo "::error::could not read deploy/nais/app.yaml"; exit 1
+          }
+          rc=0
+          grep -Eq '(^|[^[:alnum:]_])WIKI_QUIZ_BANKS([^[:alnum:]_]|$)' <<< "$uncommented" || rc=$?
+          case "$rc" in
+            0) ;;
+            1) echo "nais/app.yaml does not set WIKI_QUIZ_BANKS; nothing to check"; exit 0 ;;
+            *) echo "::error::could not search deploy/nais/app.yaml (grep exit $rc)"; exit 1 ;;
+          esac
+          [ -n "${MUNINN_SHA:-}" ] || { echo "::error::MUNINN_SHA is not set"; exit 1; }
+          if [ "$(git -C muninn rev-parse --is-shallow-repository)" = "true" ]; then
+            git -C muninn fetch --quiet --no-tags --unshallow origin || {
+              echo "::error::could not fetch muninn's commit history, so the quiz guard cannot tell whether $MUNINN_SHA contains #988"; exit 1
+            }
+          fi
+          shallow=$(git -C muninn rev-parse --is-shallow-repository) || {
+            echo "::error::could not read the muninn checkout"; exit 1
+          }
+          [ "$shallow" = "false" ] || { echo "::error::muninn's history is still shallow after the fetch"; exit 1; }
+          rc=0
+          git -C muninn merge-base --is-ancestor "$QUIZ_MIN_COMMIT" "$MUNINN_SHA" || rc=$?
+          case "$rc" in
+            0) echo "nais/app.yaml sets WIKI_QUIZ_BANKS and muninn $MUNINN_SHA contains #988 ($QUIZ_MIN_COMMIT)" ;;
+            1) echo "::error::nais/app.yaml sets WIKI_QUIZ_BANKS, but muninn $MUNINN_SHA does not contain #988 ($QUIZ_MIN_COMMIT), which closes the quiz verdict save protocol — deploy a later ref"; exit 1 ;;
+            *) echo "::error::could not compare $MUNINN_SHA with #988 ($QUIZ_MIN_COMMIT) (git exit $rc)"; exit 1 ;;
+          esac
+
       # The fag wiki search server builds its page links from
       # WIKI_READER_BASE_URL. Without it they are relative, and /chat shows
       # only absolute http(s) links, so every «Kilder» link would be plain
