@@ -9,9 +9,13 @@
 // 2. deploy.yml-steget «WIKI_QUIZ_BANKS in app.yaml needs a muninn ref
 //    carrying #988»: run-kroppen kjøres mot et lokalt git-repo med en grunn
 //    klone, som actions/checkout lager, så vakten testes slik den står i
-//    arbeidsflyten. Commiten den krever, er festet her.
+//    arbeidsflyten. Commiten den krever, er festet her. En `git` som logger
+//    argumentene, viser hvordan historikken hentes, og kan la klonen bli grunn.
+// 3. deploy.yml-steget «WIKI_QUIZ_BANKS in app.yaml needs 30/90-day verdict
+//    retention»: oppbevaringskravet fra 1., i deployen, siden deploy.yml kan
+//    kjøres fra hvilken som helst gren.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { stegKropp } from "./arbeidsflyt-steg.ts";
@@ -158,13 +162,34 @@ git(kilde, "checkout", "-q", "-b", "side", A);
 const C = commit("c");
 git(kilde, "checkout", "-q", "main");
 
+// En `git` først på PATH som skriver argumentene sine til GIT_LOGG og så
+// kjører den ekte; med INGEN_HENTING=1 gjør `fetch` ingenting og lykkes, så
+// klonen forblir grunn etter en henting som sa OK.
+const EKTE_GIT = Bun.which("git")!;
+const omslag = path.join(tmp, "omslag");
+mkdirSync(omslag);
+writeFileSync(
+  path.join(omslag, "git"),
+  `#!/bin/bash\nprintf '%s\\n' "$*" >> "$GIT_LOGG"\nfor a in "$@"; do [ "$a" = fetch ] && [ "$INGEN_HENTING" = 1 ] && exit 0; done\nexec "${EKTE_GIT}" "$@"\n`,
+);
+chmodSync(path.join(omslag, "git"), 0o755);
+
 let n = 0;
-/** Kjører steget som Actions gjør (`bash -e`), med en grunn klone av `sha` i `muninn/`. */
-function vakt(appYaml: string, sha: string, opts: { min?: string; kilde?: string; utenKlone?: boolean } = {}) {
+/**
+ * Kjører steget som Actions gjør (`bash -e`), med en grunn klone av `sha` i
+ * `muninn/` (`muninn: "mangler"` eller `"tom"` gir ingen klone). Gir også
+ * git-kallene steget gjorde.
+ */
+function vakt(
+  appYaml: string,
+  sha: string,
+  opts: { min?: string; kilde?: string; utenKlone?: boolean; muninn?: "mangler" | "tom"; ingenHenting?: boolean } = {},
+) {
   const dir = path.join(tmp, `kjøring-${++n}`);
   mkdirSync(path.join(dir, "deploy", "nais"), { recursive: true });
   writeFileSync(path.join(dir, "deploy", "nais", "app.yaml"), appYaml);
-  if (!opts.utenKlone) {
+  if (opts.muninn === "tom") mkdirSync(path.join(dir, "muninn"));
+  if (!opts.utenKlone && !opts.muninn) {
     // Som actions/checkout: init, remote, én commit dyp.
     const m = path.join(dir, "muninn");
     mkdirSync(m);
@@ -176,11 +201,21 @@ function vakt(appYaml: string, sha: string, opts: { min?: string; kilde?: string
   }
   const skript = path.join(dir, "steg.sh");
   writeFileSync(skript, kropp!);
+  const logg = path.join(dir, "git.logg");
+  writeFileSync(logg, "");
   const r = Bun.spawnSync(["bash", "-e", skript], {
     cwd: dir,
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, MUNINN_SHA: sha, QUIZ_MIN_COMMIT: opts.min ?? MIN },
+    env: {
+      PATH: `${omslag}:${process.env.PATH}`,
+      HOME: process.env.HOME,
+      MUNINN_SHA: sha,
+      QUIZ_MIN_COMMIT: opts.min ?? MIN,
+      GIT_LOGG: logg,
+      ...(opts.ingenHenting ? { INGEN_HENTING: "1" } : {}),
+    },
   });
-  return { kode: r.exitCode, ut: r.stdout.toString() + r.stderr.toString() };
+  const kall = readFileSync(logg, "utf8").split("\n").filter(Boolean);
+  return { kode: r.exitCode, ut: r.stdout.toString() + r.stderr.toString(), kall };
 }
 
 const MED_BANK = app(BANK);
@@ -232,6 +267,29 @@ describe("deploy.yml: en muninn-ref eldre enn #988 avvises når banken er satt",
     expect(r.ut).toContain("could not compare");
   });
 
+  test("historikken hentes med --unshallow og bare commitene (--filter=tree:0), aldri til en fast dybde", () => {
+    const r = vakt(MED_BANK, B);
+    expect(r.kode).toBe(0);
+    const henting = r.kall.filter((k) => k.split(" ").includes("fetch"));
+    expect(henting).toHaveLength(1);
+    const args = henting[0]!.split(" ");
+    expect(args).toContain("--unshallow");
+    expect(args).toContain("--filter=tree:0");
+    expect(args.filter((a) => a.startsWith("--depth") || a.startsWith("--deepen") || a.startsWith("--shallow"))).toEqual([]);
+  });
+
+  test("en henting som lykkes, men lar klonen være grunn, avvises", () => {
+    const r = vakt(MED_BANK, B, { ingenHenting: true });
+    expect(r.kode).toBe(1);
+    expect(r.ut).toContain("muninn's history is still shallow after the fetch");
+  });
+
+  test.each([["mangler"], ["tom"]] as const)("med MUNINN_SHA, men en muninn-mappe som %s, avvises", (muninn) => {
+    const r = vakt(MED_BANK, B, { muninn });
+    expect(r.kode).toBe(1);
+    expect(r.ut).toContain("could not read the muninn checkout");
+  });
+
   test("uten MUNINN_SHA avvises", () => {
     const r = vakt(MED_BANK, "", { utenKlone: true });
     expect(r.kode).toBe(1);
@@ -248,5 +306,74 @@ describe("deploy.yml: en muninn-ref eldre enn #988 avvises når banken er satt",
 
   test("banken i flytform teller", () => {
     expect(vakt(app('    - { name: WIKI_QUIZ_BANKS, value: "x" }\n'), A).kode).toBe(1);
+  });
+});
+
+// ── 3. deploy.yml: oppbevaringen ─────────────────────────────────
+// Samme krav som quizProblemer stiller til oppbevaringen, men i steget som
+// stopper en deploy fra hvilken som helst gren (deploy.yml er workflow_dispatch).
+
+const STEG_OPPBEVARING = "WIKI_QUIZ_BANKS in app.yaml needs 30/90-day verdict retention";
+const oppbevaringKropp = stegKropp(YML, STEG_OPPBEVARING);
+
+function oppbevaringVakt(appYaml: string) {
+  const dir = path.join(tmp, `oppbevaring-${++n}`);
+  mkdirSync(path.join(dir, "deploy", "nais"), { recursive: true });
+  writeFileSync(path.join(dir, "deploy", "nais", "app.yaml"), appYaml);
+  const skript = path.join(dir, "steg.sh");
+  writeFileSync(skript, oppbevaringKropp!);
+  const r = Bun.spawnSync(["bash", "-e", skript], { cwd: dir, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+  return { kode: r.exitCode, ut: r.stdout.toString() + r.stderr.toString() };
+}
+
+describe("deploy.yml: banken krever 30/90 dagers oppbevaring", () => {
+  test("steget finnes og har en run-kropp", () => {
+    expect(oppbevaringKropp).toContain("WIKI_ANSWER_RETENTION_DAYS=30");
+    expect(oppbevaringKropp).toContain("WIKI_ANSWER_UNEXPORTED_DAYS=90");
+  });
+
+  test("den ekte app.yaml består", () => {
+    const r = oppbevaringVakt(APP_YAML);
+    expect(r.ut).toContain('WIKI_ANSWER_RETENTION_DAYS is "30"');
+    expect(r.ut).toContain('WIKI_ANSWER_UNEXPORTED_DAYS is "90"');
+    expect(r.kode).toBe(0);
+  });
+
+  test("30/90 i alle skrivemåter består", () => {
+    for (const [a, b] of [['"30"', '"90"'], ["'30'", "'90'"], ['"30"  # dager', '"90"']]) {
+      const r = oppbevaringVakt(app(SPEIL + BANK + oppbevaring(a!, b!)));
+      expect(r.kode).toBe(0);
+    }
+  });
+
+  test("en utkommentert gammel verdi ved siden av 30/90 teller ikke", () => {
+    const gammel = `    # - name: WIKI_ANSWER_RETENTION_DAYS\n    #   value: "60"\n`;
+    const r = oppbevaringVakt(app(SPEIL + BANK + gammel + oppbevaring('"30"', '"90"')));
+    expect(r.ut).toContain('WIKI_ANSWER_RETENTION_DAYS is "30"');
+    expect(r.kode).toBe(0);
+  });
+
+  test("uten banken, eller bare i en kommentar, sjekkes ingenting", () => {
+    for (const yaml of [app(SPEIL), app(`${SPEIL}    # - name: WIKI_QUIZ_BANKS\n    #   value: "x"\n`)]) {
+      const r = oppbevaringVakt(yaml);
+      expect(r.kode).toBe(0);
+      expect(r.ut).toContain("nothing to check");
+    }
+  });
+
+  test.each([
+    ["uten oppbevaring", "", ["WIKI_ANSWER_RETENTION_DAYS", "WIKI_ANSWER_UNEXPORTED_DAYS"]],
+    ["bare eksportregelen", `    - name: WIKI_ANSWER_RETENTION_DAYS\n      value: "30"\n`, ["WIKI_ANSWER_UNEXPORTED_DAYS"]],
+    ["31 dager", oppbevaring('"31"', '"90"'), ["WIKI_ANSWER_RETENTION_DAYS"]],
+    ["0 slår av en regel", oppbevaring('"30"', '"0"'), ["WIKI_ANSWER_UNEXPORTED_DAYS"]],
+    ["900 dager", oppbevaring('"30"', '"900"'), ["WIKI_ANSWER_UNEXPORTED_DAYS"]],
+    ["kommentert ut", `    # - name: WIKI_ANSWER_RETENTION_DAYS\n    #   value: "30"\n${oppbevaring('"30"', '"90"').split("\n").slice(2).join("\n")}`, ["WIKI_ANSWER_RETENTION_DAYS"]],
+    ["satt to ganger", oppbevaring('"30"', '"90"') + `    - name: WIKI_ANSWER_RETENTION_DAYS\n      value: "30"\n`, ["WIKI_ANSWER_RETENTION_DAYS"]],
+    ["i flytform", `    - { name: WIKI_ANSWER_RETENTION_DAYS, value: "30" }\n${oppbevaring('"30"', '"90"').split("\n").slice(2).join("\n")}`, ["WIKI_ANSWER_RETENTION_DAYS"]],
+  ])("med banken og %s: avvises", (_, oppføringer, feil) => {
+    const r = oppbevaringVakt(app(SPEIL + BANK + oppføringer));
+    expect(r.kode).toBe(1);
+    const feillinjer = r.ut.split("\n").filter((l) => l.startsWith("::error::"));
+    expect(feillinjer.map((l) => /so (WIKI_ANSWER_\w+) must/.exec(l)?.[1])).toEqual(feil);
   });
 });

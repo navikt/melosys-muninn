@@ -403,8 +403,9 @@ spec:
     # The fag quiz's verdicts (wiki_quiz_verdicts, muninn #986) are swept by
     # the same two variables, and the bank's TryggNok paragraph promises
     # exactly 30 and 90 days: unset, both kinds are kept forever.
-    # scripts/deploy-quiz-vakt.test.ts fails while WIKI_QUIZ_BANKS is set and
-    # these two are not exactly "30" and "90".
+    # While WIKI_QUIZ_BANKS is set, deploy.yml refuses to deploy (and
+    # scripts/deploy-quiz-vakt.test.ts fails) unless each of these two is set
+    # once, as `- name:` with `value:` on the next line, to exactly "30" and "90".
     - name: WIKI_ANSWER_RETENTION_DAYS
       value: "30"
     - name: WIKI_ANSWER_UNEXPORTED_DAYS

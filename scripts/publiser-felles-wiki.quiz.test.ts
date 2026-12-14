@@ -177,6 +177,17 @@ describe("skanning", () => {
     expect(vurderFil(skriv(rel, bankfil()), rel, false).avslag).toContain(`filnavnet har fødselsnummer *********${FNR.slice(-2)}`);
   });
 
+  test("en bankfil over muninns banklesergrense på 1 000 000 byte avvises, en på grensen slippes inn", () => {
+    // QUIZ_BANK_FILE_MAX_BYTES i muninn src/wiki/quiz/read.ts: speilet tar opptil
+    // 2 MiB, men bankleseren hopper over en større fil enn dette.
+    const fyll = (n: number) => bankfil() + "x".repeat(n - Buffer.byteLength(bankfil()));
+    const over = vurderFil(skriv(BANK, fyll(1_000_001)), BANK, false);
+    expect(over.avslag).toEqual(["bankfilen er større enn 1000000 byte, og quizen på poden ville ikke lest et eneste spørsmål fra den"]);
+    expect(vurderFil(skriv(BANK, fyll(1_000_000)), BANK, false).avslag).toEqual([]);
+    // En side har fortsatt speilets grense på 2 MiB.
+    expect(vurderFil(skriv("side.md", `# Side\n${"x".repeat(1_000_001)}`), "side.md", false).avslag).toEqual([]);
+  });
+
   test("culled-merket og bildeadvarselen gjelder ikke en bankfil, men en side", () => {
     const tekst = `---\nsignal: none\n---\n${bankfil()}\n![bilde](a.png)\n`;
     const bank = vurderFil(skriv(BANK, tekst), BANK, false);

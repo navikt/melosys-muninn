@@ -236,6 +236,11 @@ function quizStiAvslag(nfc: string): string | null | undefined {
 export const MAKS_BYTES = 2 * 1024 * 1024;
 /** Grensen for en datafil: speilet og leseren tar ikke større (PAGE_FILE_MAX_BYTES i muninn). */
 export const MAKS_DATA_BYTES = 1024 * 1024;
+/**
+ * Grensen for en bankfil i `.quiz/`: muninns bankleser hopper over en større fil
+ * (QUIZ_BANK_FILE_MAX_BYTES i muninn src/wiki/quiz/read.ts), selv om speilet tar den.
+ */
+export const MAKS_BANK_BYTES = 1_000_000;
 /** Speilets grense per stisegment: 255 minus temp-filens tillegg. */
 export const MAKS_SEGMENT_BYTES = 211;
 
@@ -1183,7 +1188,8 @@ function lesOmrådekart(tekst: string): { kart: object } | string {
 export function vurderFil(abs: string, rel: string, tillatIdent: boolean, nr?: number, datafil = false): Vurdering {
   const visning = visningsnavn(rel, nr);
   const v: Vurdering = { rel, objekt: rel.normalize("NFC"), visning, avslag: [], advarsler: [], fjernet: [] };
-  const maks = datafil ? MAKS_DATA_BYTES : MAKS_BYTES;
+  const bankfil = !datafil && erBankfil(rel);
+  const maks = datafil ? MAKS_DATA_BYTES : bankfil ? MAKS_BANK_BYTES : MAKS_BYTES;
   const sti = sjekkSti(rel, datafil);
   if (sti) {
     v.avslag.push(sti);
@@ -1195,7 +1201,9 @@ export function vurderFil(abs: string, rel: string, tillatIdent: boolean, nr?: n
   }
   // Én åpning, og alle sjekker på fildeskriptoren: en sti som sjekkes og så
   // leses på nytt, kan byttes ut (for eksempel mot en symlenke) mellom de to.
-  const grense = `filen er større enn ${maks} byte og ville blitt hoppet over av speilet`;
+  const grense = bankfil
+    ? `bankfilen er større enn ${maks} byte, og quizen på poden ville ikke lest et eneste spørsmål fra den`
+    : `filen er større enn ${maks} byte og ville blitt hoppet over av speilet`;
   let fd: number;
   try {
     // O_NONBLOCK: en FIFO blokkerer ellers åpningen til noen skriver til den.

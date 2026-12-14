@@ -174,14 +174,54 @@ jobs:
             *) echo "::error::could not read muninn/src/config.ts (grep exit $rc)"; exit 1 ;;
           esac
 
+      # The fag quiz bank's TryggNok paragraph promises that quiz verdicts are
+      # deleted 30 days after export and 90 days without one; muninn's sweep
+      # reads these two variables, and unset it keeps both kinds forever. So
+      # once nais/app.yaml sets WIKI_QUIZ_BANKS (found as in the step below),
+      # each must be set exactly once, as `- name:` with `value:` on the next
+      # uncommented line, to exactly "30" and "90". Any other form refuses the
+      # deploy, the safe side. Tested by scripts/deploy-quiz-vakt.test.ts.
+      - name: WIKI_QUIZ_BANKS in app.yaml needs 30/90-day verdict retention
+        run: |
+          uncommented=$(sed -E '/^[[:space:]]*#/d' deploy/nais/app.yaml) || {
+            echo "::error::could not read deploy/nais/app.yaml"; exit 1
+          }
+          rc=0
+          grep -Eq '(^|[^[:alnum:]_])WIKI_QUIZ_BANKS([^[:alnum:]_]|$)' <<< "$uncommented" || rc=$?
+          case "$rc" in
+            0) ;;
+            1) echo "nais/app.yaml does not set WIKI_QUIZ_BANKS; nothing to check"; exit 0 ;;
+            *) echo "::error::could not search deploy/nais/app.yaml (grep exit $rc)"; exit 1 ;;
+          esac
+          refused=0
+          for pair in WIKI_ANSWER_RETENTION_DAYS=30 WIKI_ANSWER_UNEXPORTED_DAYS=90; do
+            name=${pair%%=*}
+            want=${pair#*=}
+            rc=0
+            count=$(grep -Ec "(^|[^[:alnum:]_])$name([^[:alnum:]_]|$)" <<< "$uncommented") || rc=$?
+            if [ "$rc" -gt 1 ]; then echo "::error::could not search deploy/nais/app.yaml (grep exit $rc)"; exit 1; fi
+            if [ "$count" != 1 ]; then
+              echo "::error::nais/app.yaml sets WIKI_QUIZ_BANKS, so $name must be set exactly once to \"$want\" (it is named on $count lines)"
+              refused=1; continue
+            fi
+            value=$(awk -v n="$name" 'found { print; exit } $0 ~ "^[[:space:]]*-[[:space:]]+name:[[:space:]]*\"?" n "\"?([[:space:]]+#.*)?[[:space:]]*$" { found = 1 }' <<< "$uncommented")
+            value=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+#.*$//; s/[[:space:]]+$//' <<< "$value")
+            case "$value" in
+              "value: \"$want\""|"value: '$want'"|"value: $want")
+                echo "$name is \"$want\"" ;;
+              *) echo "::error::nais/app.yaml sets WIKI_QUIZ_BANKS, so $name must be \"$want\" as \`- name:\` with \`value:\` on the next line, found: ${value:-nothing}"; refused=1 ;;
+            esac
+          done
+          [ "$refused" = 0 ] || exit 1
+
       # The fag quiz (plan muninn-fag-quiz). Once nais/app.yaml sets
       # WIKI_QUIZ_BANKS, the muninn ref must contain #988, the commit that
       # closes the quiz verdict save protocol (#984-#986, the mirror, the bank
       # route and the verdict store, precede it). Inert until app.yaml names
       # the variable, found the same way as WIKI_MODEL_ROOTS above. The checkout
       # is one commit deep, so the history is fetched first: commits only
-      # (`--filter=tree:0`, about 14 MB and a second, measured 2026-12-14),
-      # never the trees or blobs. Only `merge-base --is-ancestor` exit 0
+      # (`--filter=tree:0`, a pack of about 1.5 MB in about a second, measured
+      # 2026-12-14), never the trees or blobs. Only `merge-base --is-ancestor` exit 0
       # passes; a failed fetch, a history that is still shallow or a commit
       # git cannot find refuses the deploy. Tested by
       # scripts/deploy-quiz-vakt.test.ts, which runs this body against a local
