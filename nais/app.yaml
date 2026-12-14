@@ -400,10 +400,28 @@ spec:
     # days after it is exported and 90 days after its latest version when it
     # never is; a redacted answer at the next hourly sweep. The page and its
     # git history are the record. Digits only; 0 turns a rule off.
+    # The fag quiz's verdicts (wiki_quiz_verdicts, muninn #986) are swept by
+    # the same two variables, and the bank's TryggNok paragraph promises
+    # exactly 30 and 90 days: unset, both kinds are kept forever.
+    # scripts/deploy-quiz-vakt.test.ts fails while WIKI_QUIZ_BANKS is set and
+    # these two are not exactly "30" and "90".
     - name: WIKI_ANSWER_RETENTION_DAYS
       value: "30"
     - name: WIKI_ANSWER_UNEXPORTED_DAYS
       value: "90"
+    # The fag quiz (plan muninn-fag-quiz): the bank for melosys-fagwiki is the
+    # `.quiz/` folder the bucket mirror copies from the fag wiki bucket (the
+    # fag publisher uploads it with scripts/publiser-felles-wiki.ts). The name
+    # left of `=` is the wiki's name in WIKI_EXTRA, which is what the quiz
+    # route looks the bank up by. muninn refuses a bank inside a wiki root
+    # unless that root is a WIKI_BUCKET_MIRRORS root and the bank is a
+    # dot-folder directly below it, as here; muninn's own wiki scan, and the
+    # bot's fagwiki_sok/fagwiki_les (build/wiki-sok-quiz.test.ts), skip dot
+    # folders, so the bank is never a page or model input. Needs a muninn ref
+    # carrying #988 (the verdict save protocol; #984-#986 precede it):
+    # deploy.yml refuses an older ref while this variable is set.
+    - name: WIKI_QUIZ_BANKS
+      value: "melosys-fagwiki=/tmp/wikis/melosys-fagwiki/.quiz"
     # The reader lens a viewer with no stored choice opens a wiki in (muninn
     # #665). Overview hides code refs and developer and agent folds, so fag
     # opens melosys-felles on the readable view. A ?lens= link and the

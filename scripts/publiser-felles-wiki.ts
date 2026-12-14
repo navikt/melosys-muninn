@@ -14,9 +14,10 @@
  * HTML-fila til hvert diagram, må oppgis i tillegg til siden, ellers blir de
  * liggende i bøtta.
  *
- * Bøtta er synklisten: hver side (.md .mdx .html), og `.wiki-reader.json` og
- * `.work-map.json` på rotnivå, som ligger i bøtta, følges. En side legges til ved å publisere den
- * én gang og tas ut med `--fjern`.
+ * Bøtta er synklisten: hver side (.md .mdx .html), `.wiki-reader.json` og
+ * `.work-map.json` på rotnivå, og hver bankfil i `.quiz/` (under), som ligger i
+ * bøtta, følges. En side legges til ved å publisere den én gang og tas ut med
+ * `--fjern`; det samme gjelder en bankfil.
  *
  * `--status` endrer ingenting. Den lister bøtta med MD5, vurderer hver fulgte
  * side med samme sjekk som publiseringen (også datafilene siden viser, uten
@@ -83,16 +84,26 @@
  * Skanneren er det eneste automatiske vernet mot personopplysninger: poden viser
  * alt i bøtta til hele teamet. Hver fil sjekkes, og en fil som feiler, lastes
  * ikke opp:
- *   - sti: speilets egne regler — bare .md, .mdx, .html, og `.wiki-reader.json`
- *     og `.work-map.json` på rotnivå, og datafilene en side viser, med HTML-fila til hvert
- *     diagram (se under); ingen skjulte
- *     segmenter, `..`, omvendt skråstrek, kontroll-
+ *   - sti: speilets egne regler — bare .md, .mdx, .html, `.wiki-reader.json`
+ *     og `.work-map.json` på rotnivå, bankfilene i `.quiz/` (under), og
+ *     datafilene en side viser, med HTML-fila til hvert diagram (se under);
+ *     ellers ingen skjulte segmenter, `..`, omvendt skråstrek, kontroll-
  *     eller retningstegn, eller segmenter over 211 byte. I tillegg avvises
  *     jokertegnene `[ ] * ?` (gcloud tolker dem som mønster), navn som slutter
  *     på `#<sifre>` (gcloud leser det som en objektversjon), symlenker og navn
  *     som kolliderer med et annet levende objekt under små bokstaver + NFC.
  *     Bilder og uttrekk (.json .tsv .xlsx .txt) publiseres aldri; en
  *     archify-fil (under) og de to filene på rotnivå er ikke uttrekk.
+ *   - quizbanken (plan muninn-fag-quiz): `.quiz/<navn>.md` på rotnivå, ett
+ *     nivå ned og med `.md` i små bokstaver — formen muninns speil slipper inn
+ *     (muninn #984). Alt annet under `.quiz/` avvises med grunnen, og en
+ *     `.quiz/` lenger ned i treet avvises. En bankfil er ingen side: den skannes
+ *     som en side (filnavn, grensen for en side, koding og innhold, med
+ *     `--tillat-ident` som ellers), men culled-merket gjelder ikke, den viser
+ *     ingen datafiler (en `<Query csv=>` i en bankfil er tekst), den får ingen
+ *     bildeadvarsel og ingen leseradresse. `--status` følger den som en side, og
+ *     en bankfil som er slettet lokalt, er `mangler-lokalt` til den fjernes med
+ *     `--fjern`.
  *   - områdekartet (`.work-map.json`, grensen for en side): må være et
  *     JSON-objekt med `kind: "areas"`, `version` lik muninns
  *     `AREAS_MAP_VERSION` og formen poden leser på toppnivå (`runAtMs` et tall,
@@ -196,6 +207,31 @@ export const UTTREKK_ENDELSER = new Set([".tsv", ".json", ".xlsx", ".xls", ".txt
 export const LESER_KONFIG = ".wiki-reader.json";
 /** Områdekartet poden leser (`kind: "areas"`); bare på rotnivå, som leserkonfigen. */
 export const OMRÅDEKART = ".work-map.json";
+/**
+ * Quizbanken (plan muninn-fag-quiz): `<navn>.md` ett nivå ned i denne mappen på
+ * rotnivå, samme form som muninns speil slipper inn (`validateMirrorRelPath`,
+ * muninn #984). Den eneste skjulte mappen som publiseres. Bankfilene er ingen
+ * sider: wiki-skanningen og fagwiki_sok/fagwiki_les hopper over punktmapper.
+ */
+export const QUIZ_MAPPE = ".quiz";
+
+/** `rel` (posix, under roten) er en bankfil speilet slipper inn: `.quiz/<navn>.md`. */
+export function erBankfil(rel: string): boolean {
+  return quizStiAvslag(rel.normalize("NFC")) === null;
+}
+
+/**
+ * For en sti under `.quiz/` på rotnivå: avslaget, eller null når den er en
+ * bankfil. `undefined` når stien ikke ligger under `.quiz/` på rotnivå.
+ */
+function quizStiAvslag(nfc: string): string | null | undefined {
+  const deler = nfc.split("/");
+  if (deler[0] !== QUIZ_MAPPE || deler.length < 2) return undefined;
+  if (deler.length > 2) return "quizbanken har ingen mapper i .quiz/ — en bankfil ligger rett under .quiz/";
+  if (deler[1]!.startsWith(".")) return "skjult fil eller mappe";
+  if (!deler[1]!.endsWith(".md")) return "en bankfil i .quiz/ må slutte på «.md» med små bokstaver";
+  return null;
+}
 /** Speilet hopper over objekter større enn dette (MAX_OBJECT_BYTES i muninn). */
 export const MAKS_BYTES = 2 * 1024 * 1024;
 /** Grensen for en datafil: speilet og leseren tar ikke større (PAGE_FILE_MAX_BYTES i muninn). */
@@ -513,7 +549,11 @@ export function sjekkSti(rel: string, navngitt = false): string | null {
   if (form) return form;
   const nfc = rel.normalize("NFC");
   if (nfc === LESER_KONFIG || nfc === OMRÅDEKART) return null;
-  if (nfc.split("/").some((d) => d.startsWith("."))) return "skjult fil eller mappe";
+  const quiz = quizStiAvslag(nfc);
+  if (quiz !== undefined) return quiz;
+  const deler = nfc.split("/");
+  if (deler.slice(1, -1).includes(QUIZ_MAPPE)) return "quizbanken publiseres bare fra .quiz/ på rotnivå";
+  if (deler.some((d) => d.startsWith("."))) return "skjult fil eller mappe";
   const ext = endelse(nfc);
   if (datatype(nfc) !== null) {
     return navngitt ? null : `filtypen ${ext} publiseres bare sammen med en side som viser den (csv=, sql= eller src=)`;
@@ -1250,7 +1290,9 @@ export function vurderFil(abs: string, rel: string, tillatIdent: boolean, nr?: n
       return v;
     }
   }
-  if (!datafil && harSignalNone(tekst, path.posix.extname(rel).toLowerCase() === ".html")) v.avslag.push("siden er culled (`signal: none` eller wiki-signal=none)");
+  // En bankfil er ingen side: culled-merket og bildevarselet gjelder bare sider.
+  const side = !datafil && !erBankfil(rel);
+  if (side && harSignalNone(tekst, path.posix.extname(rel).toLowerCase() === ".html")) v.avslag.push("siden er culled (`signal: none` eller wiki-signal=none)");
   for (const f of skann(tekst)) {
     const antall = f.antall > 1 ? ` (${f.antall} forekomster)` : "";
     const linje = `${visning}:${f.linje}: ${f.type} ${f.maskert}${antall}`;
@@ -1258,7 +1300,7 @@ export function vurderFil(abs: string, rel: string, tillatIdent: boolean, nr?: n
     else if (v.fjernet.length > 0) v.avslag.push(`${linje} (i kopien etter at kolonnene er fjernet)`);
     else v.avslag.push(f.ident ? `${linje} (bruk --tillat-ident hvis dette er med vilje)` : linje);
   }
-  const bilder = !datafil && SIDE_ENDELSER.has(path.posix.extname(rel).toLowerCase()) ? refererteBilder(tekst).length : 0;
+  const bilder = side && SIDE_ENDELSER.has(path.posix.extname(rel).toLowerCase()) ? refererteBilder(tekst).length : 0;
   if (bilder > 0) v.advarsler.push(`siden viser ${bilder} bilde(r); bilder publiseres ikke og vises ikke i felles-wikien`);
   v.bytes = bytes;
   return v;
@@ -1461,7 +1503,7 @@ function fjern(valg: Valg, bucket: string, o: Omgivelser): number {
     return EXIT_AVVIST;
   }
   for (const m of mål) o.ut(`vil slette gs://${bucket}/${m.visning}`);
-  if (mål.some((m) => [".md", ".mdx"].includes(path.posix.extname(m.objekt).toLowerCase()))) {
+  if (mål.some((m) => !erBankfil(m.objekt) && [".md", ".mdx"].includes(path.posix.extname(m.objekt).toLowerCase()))) {
     o.ut("(datafilene en side viser, slettes ikke med siden — oppgi dem også, og HTML-fila til hvert diagram, ellers blir de liggende i bøtta)");
   }
   if (valg.dryRun) {
@@ -1560,7 +1602,8 @@ function vurderKjøring(rot: string, oppgitt: string, stier: string[], tillatIde
     for (const side of sider) datafilerTil.set(side, [...(datafilerTil.get(side) ?? []), v]);
   };
   for (const side of [...vurderinger]) {
-    if (!side.bytes || ![".md", ".mdx"].includes(path.posix.extname(side.rel).toLowerCase())) continue;
+    // En bankfil viser ingen datafiler: quizen leser bare filen selv.
+    if (!side.bytes || erBankfil(side.rel) || ![".md", ".mdx"].includes(path.posix.extname(side.rel).toLowerCase())) continue;
     for (const d of navngitteDatafiler(side.rel, new TextDecoder("utf-8").decode(side.bytes))) {
       const navn = visningsnavn(d.ref);
       if (d.utfall === "ugyldig") side.advarsler.push(`${navn}: ugyldig filsti — kortet viser en feilmelding`);
@@ -1801,7 +1844,8 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, stie
   }
 
   // HTML-fila til et diagram vises under siden, så den får ingen egen adresse.
-  const sider = (valg.dryRun ? tilOpplasting : lastetOpp).filter((v) => !sideneTil.has(v) && SIDE_ENDELSER.has(path.posix.extname(v.objekt).toLowerCase()));
+  // En bankfil er ingen side og har heller ingen adresse i leseren.
+  const sider = (valg.dryRun ? tilOpplasting : lastetOpp).filter((v) => !sideneTil.has(v) && !erBankfil(v.objekt) && SIDE_ENDELSER.has(path.posix.extname(v.objekt).toLowerCase()));
   if (sider.length > 0) {
     o.ut(valg.dryRun ? "\nTørrkjøring — ingenting er lastet opp. Adresser etter publisering:" : "\nPublisert. Speilet i poden henter endringer omtrent hvert 2. minutt:");
     // En sti med funn, også en som --tillat-ident slapp gjennom, vises maskert her som overalt ellers.
@@ -1879,7 +1923,7 @@ function kommando(args: string[]): string {
 const FJERN_RÅD = "sjekk at ingen publisert side viser filen før du fjerner den med --fjern";
 const stor = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Følges: en side (.md .mdx .html) hvor som helst, eller leserkonfigen eller områdekartet på rotnivå. */
+/** Følges: en side (.md .mdx .html) hvor som helst, leserkonfigen eller områdekartet på rotnivå, eller en bankfil i `.quiz/` (en .md). */
 function erFulgt(navn: string): boolean {
   return navn === LESER_KONFIG || navn === OMRÅDEKART || SIDE_ENDELSER.has(endelse(navn));
 }
@@ -1921,7 +1965,7 @@ function lagStatus(bucket: string, rot: string, tillatIdent: boolean, o: Omgivel
   const fulgte = objekter.map((x) => x.navn).filter(erFulgt).sort();
   const lokale: { objekt: string; lokal: string }[] = [];
   const sider: (SideStatus & { objekt: string })[] = [];
-  const kanViseData = (navn: string) => [".md", ".mdx"].includes(endelse(navn));
+  const kanViseData = (navn: string) => !erBankfil(navn) && [".md", ".mdx"].includes(endelse(navn));
   const mapper = new Map<string, string[] | null>();
   for (const navn of fulgte) {
     const form = sjekkStiform(navn);
