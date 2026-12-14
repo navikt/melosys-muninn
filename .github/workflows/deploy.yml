@@ -229,11 +229,12 @@ jobs:
       # route and the verdict store, precede it). Inert until app.yaml names
       # the variable, found the same way as WIKI_MODEL_ROOTS above. The checkout
       # is one commit deep, so the whole history is fetched first (`--unshallow`,
-      # about 25 MB in 5-16 s from GitHub, measured 2026-12-14). Not
+      # about 25 MB in 5-9 s from GitHub, measured 2026-12-14). Not
       # `--filter=tree:0`: on git 2.56.1, the runner's version, that fetch dies
-      # with a BUG in builtin/pack-objects.c from a depth-1 clone of a non-tip
-      # commit of a local repo (GitHub passed), this step fails closed on it,
-      # and the filter saves only some 23 MB. Only `merge-base --is-ancestor` exit 0
+      # with a BUG in builtin/pack-objects.c from a depth-1 clone of any commit
+      # that is not its branch's tip, from GitHub and a local repo alike, so
+      # this step would refuse every deploy of an older ref; the filter saves
+      # only some 23 MB. Only `merge-base --is-ancestor` exit 0
       # passes; a failed fetch, a history that is still shallow or a commit
       # git cannot find refuses the deploy. Tested by
       # scripts/deploy-quiz-vakt.test.ts, which runs this body against a local
