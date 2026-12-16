@@ -123,10 +123,10 @@
  *   - datafiler: en side lastes opp sammen med filene dens `<Query csv= sql=>`,
  *     `<CaseBoard src=>`, `<DeltaTable src=>`, `<Diagram src=>` og
  *     `<Steps src=>` navngir (.csv .sql .yaml .yml, og for de to siste
- *     archify-filene .architecture.json .workflow.json .lifecycle.json, aldri
- *     en bar .json), uansett hvor under wiki-roten de ligger. Porten
- *     (`navngitteDatafiler`) finner minst det muninns leser leser, og noen
- *     ganger mer. En datafil som oppgis alene, uten en side som viser den,
+ *     archify-filene .architecture.json .workflow.json .lifecycle.json
+ *     .dataflow.json .sequence.json, aldri en bar .json), uansett hvor
+ *     under wiki-roten de ligger. Porten (`navngitteDatafiler`) finner minst
+ *     det muninns leser leser, og noen ganger mer. En datafil som oppgis alene, uten en side som viser den,
  *     avvises, og en datafil lastes bare opp når minst én side som viser den,
  *     er godkjent og lastet opp i samme kjøring. Datafiler skannes som sider,
  *     med unntaket for CSV under «innhold».
@@ -588,7 +588,7 @@ export function sjekkSti(rel: string, navngitt = false): string | null {
 
 export type Datatype = "csv" | "sql" | "yaml" | "diagram";
 /** DIAGRAM_SUFFIXES i muninn: archify-diagrammene. Aldri en bar `.json`. */
-export const DIAGRAM_ENDELSER = [".architecture.json", ".workflow.json", ".lifecycle.json"] as const;
+export const DIAGRAM_ENDELSER = [".architecture.json", ".workflow.json", ".lifecycle.json", ".dataflow.json", ".sequence.json"] as const;
 const DATATYPE_ENDELSER: Record<Datatype, readonly string[]> = {
   csv: [".csv"],
   sql: [".sql"],
