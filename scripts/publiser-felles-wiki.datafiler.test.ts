@@ -74,7 +74,7 @@ describe("filene publiseringen legger ved siden av en side (removeCases i fasite
         if (rel.startsWith("../")) skriv(path.posix.join("..", path.posix.basename(rel)), innhold(rel));
         for (const r of new Set(iRoten)) {
           skriv(r, innhold(r));
-          const html = r.replace(/\.(architecture|workflow|lifecycle)\.json$/i, ".html");
+          const html = r.replace(/\.(architecture|workflow|lifecycle|dataflow|sequence)\.json$/i, ".html");
           if (html !== r) skriv(html, innhold(html));
         }
       }
@@ -112,6 +112,8 @@ describe("diagramHtml: HTML-fila leseren tegner et diagram fra (diagramSiblingRe
     expect(diagramHtml("flows/side.mdx", "./side-flyt.workflow.json")).toBe("flows/side-flyt.html");
     expect(diagramHtml("flows/side.mdx", "data/x.Architecture.JSON")).toBe("flows/data/x.html");
     expect(diagramHtml("flows/side.mdx", "../liv.lifecycle.json")).toBe("liv.html");
+    expect(diagramHtml("flows/side.mdx", "./strøm.dataflow.json")).toBe("flows/strøm.html");
+    expect(diagramHtml("flows/side.mdx", "data/kall.Sequence.json")).toBe("flows/data/kall.html");
   });
   test("ingen HTML-fil for en bar .json, en ugyldig ref eller en .. over roten", () => {
     expect(diagramHtml("a.mdx", "side.json")).toBeNull();
@@ -124,6 +126,10 @@ describe("diagramHtml: HTML-fila leseren tegner et diagram fra (diagramSiblingRe
     expect(sjekkSti("a/x.workflow.json")).toContain("bare sammen med en side");
     expect(sjekkSti("a/x.workflow.json", true)).toBeNull();
     expect(sjekkSti("a/x.json", true)).toContain("uttrekk");
+    for (const e of [".dataflow.json", ".sequence.json"]) {
+      expect(sjekkSti(`a/x${e}`)).toContain("bare sammen med en side");
+      expect(sjekkSti(`a/x${e}`, true)).toBeNull();
+    }
   });
 });
 

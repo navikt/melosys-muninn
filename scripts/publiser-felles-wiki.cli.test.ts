@@ -671,6 +671,22 @@ describe("diagrammer en side viser", () => {
     expect(r.ut).toMatch(/7 lastet opp, 0 avvist/);
   });
 
+  test("et dataflow- og et sekvensdiagram lastes opp med HTML-fila si", () => {
+    skriv("plans/strøm.mdx", '# Strøm\n<Diagram src="./strøm.dataflow.json" />\n<Steps src="kall.sequence.json" />\n');
+    for (const stamme of ["strøm", "kall"]) skriv(`plans/${stamme}.html`, HTML);
+    skriv("plans/strøm.dataflow.json", JSON_);
+    skriv("plans/kall.sequence.json", JSON_);
+    const r = kjør([rot, "plans/strøm.mdx"]);
+    expect(r.kode).toBe(0);
+    expect(destinasjoner()).toEqual([
+      "gs://felles-test/plans/strøm.mdx",
+      "gs://felles-test/plans/strøm.dataflow.json",
+      "gs://felles-test/plans/kall.sequence.json",
+      "gs://felles-test/plans/strøm.html",
+      "gs://felles-test/plans/kall.html",
+    ]);
+  });
+
   test("en diagramfil oppgitt alene avvises, som en bar .json; en <Diagram> med bar .json er en advarsel og laster ingenting", () => {
     filer();
     skriv("plans/bar.json", JSON_);
