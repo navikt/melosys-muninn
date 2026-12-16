@@ -124,9 +124,9 @@
  *     `<CaseBoard src=>`, `<DeltaTable src=>`, `<Diagram src=>` og
  *     `<Steps src=>` navngir (.csv .sql .yaml .yml, og for de to siste
  *     archify-filene .architecture.json .workflow.json .lifecycle.json
- *     .dataflow.json .sequence.json, aldri en bar .json), uansett hvor under wiki-roten de ligger. Porten
- *     (`navngitteDatafiler`) finner minst det muninns leser leser, og noen
- *     ganger mer. En datafil som oppgis alene, uten en side som viser den,
+ *     .dataflow.json .sequence.json, aldri en bar .json), uansett hvor
+ *     under wiki-roten de ligger. Porten (`navngitteDatafiler`) finner minst
+ *     det muninns leser leser, og noen ganger mer. En datafil som oppgis alene, uten en side som viser den,
  *     avvises, og en datafil lastes bare opp når minst én side som viser den,
  *     er godkjent og lastet opp i samme kjøring. Datafiler skannes som sider,
  *     med unntaket for CSV under «innhold».

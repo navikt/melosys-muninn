@@ -521,9 +521,9 @@ every team member, so it refuses rather than warns:
   local images gets a warning, because the images will not appear.
 - **Data files**: a page goes up with the `.csv`, `.sql`, `.yaml` and `.yml`
   files its `<Query csv= sql=>`, `<CaseBoard src=>` and `<DeltaTable src=>`
-  name, and the archify `.architecture.json`, `.workflow.json` and
-  `.lifecycle.json` files its `<Diagram src=>` and `<Steps src=>` name,
-  wherever they sit under the wiki root. Each diagram file goes up with the
+  name, and the archify `.architecture.json`, `.workflow.json`,
+  `.lifecycle.json`, `.dataflow.json` and `.sequence.json` files its
+  `<Diagram src=>` and `<Steps src=>` name, wherever they sit under the wiki root. Each diagram file goes up with the
   HTML file the reader draws it from: the same path with the archify suffix
   replaced by `.html`. That HTML file is checked as a page (2 MB) and gets no
   address of its own; when it is missing, the page gets a warning, because the
