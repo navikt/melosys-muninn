@@ -499,9 +499,11 @@ function stamme(ord: string): string {
   return ord;
 }
 
+const ORDMØNSTER = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu;
+
 /** Søkeordene i `tekst`: uten fyllord, med endelsen fjernet og uten like ord. Et ord under tre tegn tas bare med når det har et siffer (A1). */
 export function søkeord(tekst: string): string[] {
-  const ord = tekst.toLowerCase().match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu) ?? [];
+  const ord = tekst.toLowerCase().match(ORDMØNSTER) ?? [];
   const valgt = ord.filter((o) => !STOPPORD.has(o) && (o.length >= 3 || (o.length >= 2 && /\p{N}/u.test(o))));
   return [...new Set(valgt.map(stamme))];
 }
@@ -522,19 +524,17 @@ export function utelatteOrd(tekst: string): string {
   return n > MAKS_SØKEORD ? `\n\nMerk: Bare de ${MAKS_SØKEORD} første av ${n} søkeord ble brukt.` : "";
 }
 
-/** Om `o` står på linjen minst én gang utenfor et lengre søkeord som inneholder det
- *  («pliktig» i «et pliktig medlem», ikke bare inne i «skattepliktig»). */
-function frittPåLinjen(l: string, o: string, lengre: string[]): boolean {
-  for (let i = l.indexOf(o); i !== -1; i = l.indexOf(o, i + 1)) {
-    const inni = lengre.some((p) => {
-      for (let j = l.indexOf(p, Math.max(0, i - p.length + o.length)); j !== -1 && j <= i; j = l.indexOf(p, j + 1)) {
-        if (j + p.length >= i + o.length) return true;
-      }
-      return false;
-    });
-    if (!inni) return true;
-  }
-  return false;
+/** Søkeordene som står fritt på linjen: et ord telles i et ord på linjen bare når det samme ordet på linjen
+ *  ikke også har et lengre søkeord som inneholder det («pliktig» i «et pliktig medlem», ikke i «skattepliktig»).
+ *  Linjen deles i ord bare når et treff kan ligge inne i et lengre søkeord; tiden er lineær i linjens lengde. */
+function friOrd(l: string, ord: string[], lengre: Map<string, string[]>): string[] {
+  const her = ord.filter((o) => l.includes(o));
+  if (!her.some((o) => lengre.get(o)!.length > 0)) return her;
+  const linjeord = l.match(ORDMØNSTER) ?? [];
+  return her.filter((o) => {
+    const større = lengre.get(o)!;
+    return linjeord.some((t) => t.includes(o) && !større.some((p) => t.includes(p)));
+  });
 }
 
 interface Sidefunn {
@@ -568,7 +568,7 @@ function ordsøk(ekteR: string, sider: string[], tekst: string, maks: number, ba
     const beste: Sidefunn["linjer"] = [];
     for (let i = 0; i < linjer.length; i++) {
       const l = linjer[i]!.normalize("NFC").toLowerCase();
-      const her = ord.filter((o) => l.includes(o) && frittPåLinjen(l, o, lengre.get(o)!));
+      const her = friOrd(l, ord, lengre);
       if (her.length === 0) continue;
       for (const o of her) tf.set(o, (tf.get(o) ?? 0) + 1);
       beste.push({ nr: i + 1, linje: linjer[i]!, antall: her.length });

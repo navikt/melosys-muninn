@@ -155,3 +155,40 @@ describe("fix-runde 2", () => {
     expect(sider).toEqual(["begreper/Zzz sjelden.md", "begreper/Aaa vanlig.md"]);
   });
 });
+
+describe("klassesjekk: ord inne i ord, per ord på linjen", () => {
+  const lagRot = (navn: string, sider: Record<string, string>) => {
+    const rot = path.join(tmp, navn);
+    lagFixtur(rot, 10);
+    for (const [rel, tekst] of Object.entries(sider)) writeFileSync(path.join(rot, "begreper", rel), tekst);
+    return { rot, env: { WIKI_MODEL_ROOTS: rot, WIKI_READONLY_ROOTS: rot } };
+  };
+
+  test("et kort ord som står fritt senere på samme linje, telles", () => {
+    const { rot, env } = lagRot("samme-linje", { "A.md": "Inntekten er skattepliktig for et pliktig medlem.\n" });
+    expect(søk(rot, env, { tekst: "pliktig skattepliktig" }).tekst).toContain("begreper/A.md — 2 av 2 ord (pliktig, skattepliktig)");
+  });
+
+  test("ett ord inne i et annet på flere nivåer (lov ⊂ lovvalg ⊂ lovvalgsregel)", () => {
+    const { rot, env } = lagRot("nestet", { "A.md": "lovvalgsregel og lovvalg\n", "B.md": "bare lovvalgsregelen\n" });
+    const svar = søk(rot, env, { tekst: "lov lovvalg lovvalgsregel" }).tekst;
+    expect(svar).toContain("begreper/A.md — 2 av 3 ord (lovvalg, lovvalgsregel)");
+    expect(svar).not.toContain("begreper/B.md");
+  });
+
+  test("en svært lang linje søkes på kort tid", () => {
+    const { rot, env } = lagRot("lang-linje", { "A.md": `${"skattepliktig ".repeat(30_000)}\n` });
+    const start = performance.now();
+    søk(rot, env, { tekst: "pliktighet skattepliktig pliktig" });
+    expect(performance.now() - start).toBeLessThan(300);
+  });
+
+  test("merknaden om utelatte ord står også i et svar med treff", () => {
+    const fyll = Array.from({ length: 20 }, (_, i) => `blabla${String.fromCharCode(97 + i)}zz`);
+    // Siden har ti av de 20 ordene som brukes (kravet), i motsatt rekkefølge så hele teksten ikke står der.
+    const { rot, env } = lagRot("mange-ord-treff", { "A.md": `${fyll.slice(0, 10).reverse().join(" ")}\n` });
+    const svar = søk(rot, env, { tekst: `${fyll.join(" ")} pliktig medlem` }).tekst;
+    expect(svar).toContain("begreper/A.md — 10 av 20 ord");
+    expect(svar).toContain("Bare de 20 første av 22 søkeord ble brukt.");
+  });
+});
