@@ -60,7 +60,9 @@ export const VERKTØY = [
     name: "fagwiki_sok",
     description:
       "Søker etter en tekst i fagwikien for Melosys (bokstavelig, uten regex, uavhengig av store og små bokstaver). " +
-      `Gir sti, linjenummer, linjen og lenke til siden, høyst ${MAKS_TREFF} treff.`,
+      `Gir sti, linjenummer, linjen og lenke til siden, høyst ${MAKS_TREFF} treff. ` +
+      "Står ikke hele teksten noe sted, søkes det på hvert ord (uten fyllord og bøyningsendelser), " +
+      "og sidene med flest av ordene vises først.",
     inputSchema: {
       type: "object",
       properties: {
@@ -474,9 +476,85 @@ export function søk(rot: string | undefined, env: Record<string, string | undef
     }
   }
   const merknad = grensemerknad(store, status.dypeMapper, status.forMange);
-  if (totalt === 0) return { tekst: `Ingen treff for «${ekko(tekst)}» i fagwikien.${merknad}`, feil: false };
+  if (totalt === 0) {
+    const ord = ordsøk(status.ekteR, status.sider, tekst, maks, lenker.base);
+    if (ord) return { tekst: `${ord}${merknad}`, feil: false };
+    return { tekst: `Ingen treff for «${ekko(tekst)}» i fagwikien.${merknad}`, feil: false };
+  }
   const flere = totalt - treff.length;
   return { tekst: `${hode(String(totalt), tekst)}${treff.join("\n")}${flere > 0 ? søkHale(String(flere)) : ""}${merknad}`, feil: false };
+}
+
+const STOPPORD = new Set(
+  ("og i på til av for med som er en et ei den det de der når hvis om at å ikke noe nav har hva hvordan hvor hvilke hvilken " +
+    "skal kan vil må blir ble bli være vært tas fra eller men seg sin sitt sine ved under etter over per mellom dette denne " +
+    "disse også bare alle annen annet andre jeg du vi dere meg oss da så nå").split(" "),
+);
+/** Lengste endelse først. Ordet beholder minst fire tegn, så korte ord ikke blir til et vilkårlig prefiks. */
+const ENDELSER = ["ene", "ane", "ende", "ets", "ens", "er", "en", "et", "ar", "e", "a"];
+
+function stamme(ord: string): string {
+  for (const e of ENDELSER) if (ord.endsWith(e) && ord.length - e.length >= 4) return ord.slice(0, -e.length);
+  return ord;
+}
+
+/** Søkeordene i `tekst`: uten fyllord, med endelsen fjernet og uten like ord. Et ord under tre tegn tas bare med når det har et siffer (A1). */
+export function søkeord(tekst: string): string[] {
+  const ord = tekst.toLowerCase().match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu) ?? [];
+  const valgt = ord.filter((o) => !STOPPORD.has(o) && (o.length >= 3 || (o.length >= 2 && /\p{N}/u.test(o))));
+  return [...new Set(valgt.map(stamme))];
+}
+
+/** Hvor mange av `n` søkeord en side må ha: alle når det er ett eller to, ellers minst halvparten og minst to. */
+export const kravAntall = (n: number) => (n <= 2 ? n : Math.max(2, Math.ceil(n / 2)));
+
+const LINJER_PER_SIDE = 2;
+
+/** Reserven når hele teksten ikke står noe sted: rangerer sidene etter hvor mange av søkeordene de har.
+ *  `null` når teksten bare har ett ord som ikke ble endret, eller når ingen side har nok av ordene. */
+function ordsøk(ekteR: string, sider: string[], tekst: string, maks: number, base: string | null): string | null {
+  const ord = søkeord(tekst);
+  const hel = tekst.trim().toLowerCase();
+  if (ord.length === 0 || (ord.length === 1 && ord[0] === hel)) return null;
+  const krav = kravAntall(ord.length);
+  const funn: { rel: string; ord: string[]; linjer: { nr: number; linje: string; antall: number }[] }[] = [];
+  for (const rel of sider) {
+    if (!/\.md$/i.test(rel)) continue;
+    const innhold = lesFil(ekteR, rel);
+    if (!innhold.ok) continue;
+    const linjer = innhold.tekst.split(/\r?\n/);
+    const sett = new Set<string>();
+    const beste: { nr: number; linje: string; antall: number }[] = [];
+    for (let i = 0; i < linjer.length; i++) {
+      const l = linjer[i]!.normalize("NFC").toLowerCase();
+      const her = ord.filter((o) => l.includes(o));
+      if (her.length === 0) continue;
+      for (const o of her) sett.add(o);
+      beste.push({ nr: i + 1, linje: linjer[i]!, antall: her.length });
+    }
+    if (sett.size < krav) continue;
+    beste.sort((a, b) => b.antall - a.antall || a.nr - b.nr);
+    funn.push({ rel, ord: ord.filter((o) => sett.has(o)), linjer: beste.slice(0, LINJER_PER_SIDE) });
+  }
+  if (funn.length === 0) return null;
+  const poeng = (f: (typeof funn)[number]) => f.linjer[0]?.antall ?? 0;
+  funn.sort((a, b) => b.ord.length - a.ord.length || poeng(b) - poeng(a) || (a.rel < b.rel ? -1 : 1));
+  const hode =
+    `Ingen treff for hele teksten «${ekko(tekst)}». Sider med flest av ordene ${ord.map((o) => `«${o}»`).join(", ")} ` +
+    `(${funn.length} ${funn.length === 1 ? "side" : "sider"}, de beste først; les sidene før du svarer):\n\n`;
+  const hale = (flere: number) => `\n\n…og ${flere} ${flere === 1 ? "side" : "sider"} til. Søk mer presist for å se dem.`;
+  let brukt = byte(hode) + byte(hale(99_999)) + byte(grensemerknad(99_999, 99_999, true));
+  const blokker: string[] = [];
+  for (const f of funn.slice(0, maks)) {
+    const linjer = f.linjer.map((l) => `${f.rel}:${l.nr}: ${kutt(l.linje.trim(), MAKS_LINJELENGDE)}`).join("\n");
+    const blokk = `${f.rel} — ${f.ord.length} av ${ord.length} ord (${f.ord.join(", ")})\n${linjer}\n  lenke: ${sideLenke(f.rel, base)}`;
+    const størrelse = byte(blokk) + 2;
+    if (brukt + størrelse > MAKS_SVAR_BYTE) break;
+    blokker.push(blokk);
+    brukt += størrelse;
+  }
+  const flere = funn.length - blokker.length;
+  return `${hode}${blokker.join("\n\n")}${flere > 0 ? hale(flere) : ""}`;
 }
 
 /** Sier hvilke sider grensene holdt utenfor søket; tom når ingen ble holdt utenfor. */
