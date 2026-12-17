@@ -123,3 +123,35 @@ describe("fix-runde 1", () => {
     expect(sider).toEqual(["begreper/Klarinettregelen.md", "begreper/Aaa oversikt.md"]);
   });
 });
+
+describe("fix-runde 2", () => {
+  test("et kort ord som også står for seg selv på siden, telles selv om et lengre søkeord inneholder det", () => {
+    const rot = path.join(tmp, "fritt-ord");
+    lagFixtur(rot, 10);
+    writeFileSync(path.join(rot, "begreper", "Pliktig medlem.md"), "# Medlem\n\nEt pliktig medlem betaler avgift.\nInntekten er skattepliktig til Norge.\n");
+    const svar = søk(rot, { WIKI_MODEL_ROOTS: rot, WIKI_READONLY_ROOTS: rot }, { tekst: "pliktig skattepliktig" });
+    expect(svar.tekst).toContain("begreper/Pliktig medlem.md — 2 av 2 ord (pliktig, skattepliktig)");
+  });
+
+  test("sier fra når søketeksten har flere ord enn søket bruker", () => {
+    const rot = path.join(tmp, "mange-ord");
+    lagFixtur(rot, 10);
+    writeFileSync(path.join(rot, "begreper", "Pliktig medlem.md"), "Et pliktig medlem.\n");
+    const fyll = Array.from({ length: 20 }, (_, i) => `blabla${String.fromCharCode(97 + i)}zz`).join(" ");
+    const svar = søk(rot, { WIKI_MODEL_ROOTS: rot, WIKI_READONLY_ROOTS: rot }, { tekst: `${fyll} pliktig medlem` });
+    expect(svar.tekst).toContain("Bare de 20 første av 22 søkeord ble brukt.");
+  });
+
+  test("ved like mange ord og like lange sider kommer siden med mest av det sjeldne ordet først", () => {
+    const rot = path.join(tmp, "idf");
+    lagFixtur(rot, 10);
+    const side = (sjelden: number, vanlig: number) =>
+      [...Array(sjelden).fill("om sjeldenord her"), ...Array(vanlig).fill("om vanligord her")].join("\n") + "\n";
+    writeFileSync(path.join(rot, "begreper", "Aaa vanlig.md"), side(1, 3));
+    writeFileSync(path.join(rot, "begreper", "Zzz sjelden.md"), side(3, 1));
+    for (let i = 0; i < 8; i++) writeFileSync(path.join(rot, "enheter", `Vanlig ${i}.md`), "vanligord\n");
+    const svar = søk(rot, { WIKI_MODEL_ROOTS: rot, WIKI_READONLY_ROOTS: rot }, { tekst: "sjeldenord vanligord" });
+    const sider = [...svar.tekst.matchAll(/^(\S.*\.md) — /gm)].map((m) => m[1]);
+    expect(sider).toEqual(["begreper/Zzz sjelden.md", "begreper/Aaa vanlig.md"]);
+  });
+});

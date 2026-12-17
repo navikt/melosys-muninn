@@ -478,8 +478,9 @@ export function søk(rot: string | undefined, env: Record<string, string | undef
   const merknad = grensemerknad(store, status.dypeMapper, status.forMange);
   if (totalt === 0) {
     const ord = ordsøk(status.ekteR, status.sider, tekst, maks, lenker.base);
-    if (ord) return { tekst: `${ord}${merknad}`, feil: false };
-    return { tekst: `Ingen treff for «${ekko(tekst)}» i fagwikien.${merknad}`, feil: false };
+    const utelatt = utelatteOrd(tekst);
+    if (ord) return { tekst: `${ord}${utelatt}${merknad}`, feil: false };
+    return { tekst: `Ingen treff for «${ekko(tekst)}» i fagwikien.${utelatt}${merknad}`, feil: false };
   }
   const flere = totalt - treff.length;
   return { tekst: `${hode(String(totalt), tekst)}${treff.join("\n")}${flere > 0 ? søkHale(String(flere)) : ""}${merknad}`, feil: false };
@@ -515,6 +516,27 @@ const MAKS_SØKEORD = 20;
 const K1 = 1.2;
 const B = 0.75;
 
+/** Merknaden når søketeksten har flere ord enn ordsøket bruker; tom ellers. */
+export function utelatteOrd(tekst: string): string {
+  const n = søkeord(tekst).length;
+  return n > MAKS_SØKEORD ? `\n\nMerk: Bare de ${MAKS_SØKEORD} første av ${n} søkeord ble brukt.` : "";
+}
+
+/** Om `o` står på linjen minst én gang utenfor et lengre søkeord som inneholder det
+ *  («pliktig» i «et pliktig medlem», ikke bare inne i «skattepliktig»). */
+function frittPåLinjen(l: string, o: string, lengre: string[]): boolean {
+  for (let i = l.indexOf(o); i !== -1; i = l.indexOf(o, i + 1)) {
+    const inni = lengre.some((p) => {
+      for (let j = l.indexOf(p, Math.max(0, i - p.length + o.length)); j !== -1 && j <= i; j = l.indexOf(p, j + 1)) {
+        if (j + p.length >= i + o.length) return true;
+      }
+      return false;
+    });
+    if (!inni) return true;
+  }
+  return false;
+}
+
 interface Sidefunn {
   rel: string;
   ord: string[];
@@ -531,6 +553,7 @@ function ordsøk(ekteR: string, sider: string[], tekst: string, maks: number, ba
   const hel = tekst.trim().toLowerCase();
   if (ord.length === 0 || (ord.length === 1 && ord[0] === hel)) return null;
   const krav = kravAntall(ord.length);
+  const lengre = new Map(ord.map((o) => [o, ord.filter((p) => p !== o && p.includes(o))]));
   const kandidater: { rel: string; tf: Map<string, number>; linjetall: number; linjer: Sidefunn["linjer"] }[] = [];
   const df = new Map<string, number>();
   let lestSider = 0;
@@ -545,7 +568,7 @@ function ordsøk(ekteR: string, sider: string[], tekst: string, maks: number, ba
     const beste: Sidefunn["linjer"] = [];
     for (let i = 0; i < linjer.length; i++) {
       const l = linjer[i]!.normalize("NFC").toLowerCase();
-      const her = ord.filter((o) => l.includes(o));
+      const her = ord.filter((o) => l.includes(o) && frittPåLinjen(l, o, lengre.get(o)!));
       if (her.length === 0) continue;
       for (const o of her) tf.set(o, (tf.get(o) ?? 0) + 1);
       beste.push({ nr: i + 1, linje: linjer[i]!, antall: her.length });
@@ -557,8 +580,7 @@ function ordsøk(ekteR: string, sider: string[], tekst: string, maks: number, ba
   const snitt = linjerTotalt / Math.max(1, lestSider);
   const funn: Sidefunn[] = [];
   for (const k of kandidater) {
-    // Et ord som bare står inne i et lengre søkeord på siden («pliktig» i «skattepliktig»), telles ikke for seg.
-    const egne = ord.filter((o) => k.tf.has(o) && !ord.some((p) => p !== o && p.includes(o) && k.tf.has(p)));
+    const egne = ord.filter((o) => k.tf.has(o));
     if (egne.length < krav) continue;
     let poeng = 0;
     for (const o of egne) {
@@ -576,7 +598,7 @@ function ordsøk(ekteR: string, sider: string[], tekst: string, maks: number, ba
     `Ingen treff for hele teksten «${ekko(tekst)}». Sider med flest av ordene ${visteOrd(ord)} ` +
     `(${funn.length} ${funn.length === 1 ? "side" : "sider"}, de beste først; les sidene før du svarer):\n\n`;
   const hale = (flere: number) => `\n\n…og ${flere} ${flere === 1 ? "side" : "sider"} til. Søk mer presist for å se dem.`;
-  let brukt = byte(hode) + byte(hale(99_999)) + byte(grensemerknad(99_999, 99_999, true));
+  let brukt = byte(hode) + byte(hale(99_999)) + byte(grensemerknad(99_999, 99_999, true)) + byte(utelatteOrd(tekst));
   const blokker: string[] = [];
   for (const f of funn.slice(0, maks)) {
     const linjer = f.linjer.map((l) => `${f.rel}:${l.nr}: ${kutt(l.linje.trim(), MAKS_LINJELENGDE)}`).join("\n");
