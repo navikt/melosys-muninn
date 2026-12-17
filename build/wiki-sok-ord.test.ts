@@ -94,3 +94,32 @@ describe("fagwiki_sok med ordsøk som reserve", () => {
     expect(svar.tekst).toMatch(/…og \d+ sider til\. Søk mer presist for å se dem\.$/);
   });
 });
+
+describe("fix-runde 1", () => {
+  test("en svært lang søketekst holder svaret under grensen og viser likevel siden", () => {
+    const svar = søk(ROT, env, { tekst: `skattepliktig periode ${"zz".repeat(9000)}` });
+    expect(Buffer.byteLength(svar.tekst)).toBeLessThanOrEqual(MAKS_SVAR_BYTE);
+    expect(svar.tekst).toContain("begreper/Fløyteregelen.md — ");
+    expect(svar.tekst).toContain("\n  lenke: ");
+  });
+
+  test("et ord som står inne i et annet ord på siden, telles ikke for seg", () => {
+    // «pliktig» står bare inne i «skattepliktige»: siden har to av ordene, ikke tre.
+    const svar = søk(ROT, env, { tekst: "pliktig skattepliktige perioder trompet" });
+    expect(svar.tekst).toContain("begreper/Bare perioder.md — 2 av 4 ord (skattepliktig, period)");
+  });
+
+  test("en lang oversiktsside med alle ordene spredt rangeres under en kort side om temaet", () => {
+    const rot = path.join(tmp, "rangering");
+    lagFixtur(rot, 10);
+    const fyll = Array.from({ length: 200 }, (_, i) => `Linje ${i} om noe helt annet.`);
+    fyll[10] = "Her nevnes klarinettregelen.";
+    fyll[90] = "Her nevnes en egen grense.";
+    fyll[180] = "Her nevnes klarinettregelen igjen, med en grense.";
+    writeFileSync(path.join(rot, "begreper", "Aaa oversikt.md"), `${fyll.join("\n")}\n`);
+    writeFileSync(path.join(rot, "begreper", "Klarinettregelen.md"), "# Klarinettregelen\n\nKlarinettregelen har en egen grense.\n");
+    const svar = søk(rot, { WIKI_MODEL_ROOTS: rot, WIKI_READONLY_ROOTS: rot }, { tekst: "klarinettregelen grense" });
+    const sider = [...svar.tekst.matchAll(/^(\S.*\.md) — /gm)].map((m) => m[1]);
+    expect(sider).toEqual(["begreper/Klarinettregelen.md", "begreper/Aaa oversikt.md"]);
+  });
+});
