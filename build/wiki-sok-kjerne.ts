@@ -60,7 +60,9 @@ export const VERKTØY = [
     name: "fagwiki_sok",
     description:
       "Søker etter en tekst i fagwikien for Melosys (bokstavelig, uten regex, uavhengig av store og små bokstaver). " +
-      `Gir sti, linjenummer, linjen og lenke til siden, høyst ${MAKS_TREFF} treff.`,
+      `Gir sti, linjenummer, linjen og lenke til siden, høyst ${MAKS_TREFF} treff. ` +
+      "Står ikke hele teksten noe sted, søkes det på hvert ord (uten fyllord og bøyningsendelser), " +
+      "og sidene med flest av ordene vises først.",
     inputSchema: {
       type: "object",
       properties: {
@@ -474,9 +476,140 @@ export function søk(rot: string | undefined, env: Record<string, string | undef
     }
   }
   const merknad = grensemerknad(store, status.dypeMapper, status.forMange);
-  if (totalt === 0) return { tekst: `Ingen treff for «${ekko(tekst)}» i fagwikien.${merknad}`, feil: false };
+  if (totalt === 0) {
+    const ord = ordsøk(status.ekteR, status.sider, tekst, maks, lenker.base);
+    const utelatt = utelatteOrd(tekst);
+    if (ord) return { tekst: `${ord}${utelatt}${merknad}`, feil: false };
+    return { tekst: `Ingen treff for «${ekko(tekst)}» i fagwikien.${utelatt}${merknad}`, feil: false };
+  }
   const flere = totalt - treff.length;
   return { tekst: `${hode(String(totalt), tekst)}${treff.join("\n")}${flere > 0 ? søkHale(String(flere)) : ""}${merknad}`, feil: false };
+}
+
+const STOPPORD = new Set(
+  ("og i på til av for med som er en et ei den det de der når hvis om at å ikke noe nav har hva hvordan hvor hvilke hvilken " +
+    "skal kan vil må blir ble bli være vært tas fra eller men seg sin sitt sine ved under etter over per mellom dette denne " +
+    "disse også bare alle annen annet andre jeg du vi dere meg oss da så nå").split(" "),
+);
+/** Lengste endelse først. Ordet beholder minst fire tegn, så korte ord ikke blir til et vilkårlig prefiks. */
+const ENDELSER = ["ene", "ane", "ende", "ets", "ens", "er", "en", "et", "ar", "e", "a"];
+
+function stamme(ord: string): string {
+  for (const e of ENDELSER) if (ord.endsWith(e) && ord.length - e.length >= 4) return ord.slice(0, -e.length);
+  return ord;
+}
+
+const ORDMØNSTER = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu;
+
+/** Søkeordene i `tekst`: uten fyllord, med endelsen fjernet og uten like ord. Et ord under tre tegn tas bare med når det har et siffer (A1). */
+export function søkeord(tekst: string): string[] {
+  const ord = tekst.toLowerCase().match(ORDMØNSTER) ?? [];
+  const valgt = ord.filter((o) => !STOPPORD.has(o) && (o.length >= 3 || (o.length >= 2 && /\p{N}/u.test(o))));
+  return [...new Set(valgt.map(stamme))];
+}
+
+/** Hvor mange av `n` søkeord en side må ha: alle når det er ett eller to, ellers minst halvparten og minst to. */
+export const kravAntall = (n: number) => (n <= 2 ? n : Math.max(2, Math.ceil(n / 2)));
+
+const LINJER_PER_SIDE = 2;
+/** Flere ord enn dette i søketeksten brukes ikke; hvert ord sjekkes mot hver linje i hele wikien. */
+const MAKS_SØKEORD = 20;
+/** Vanlige BM25-verdier: k1 demper gjentatte treff, b hvor mye en lang side trekkes ned. */
+const K1 = 1.2;
+const B = 0.75;
+
+/** Merknaden når søketeksten har flere ord enn ordsøket bruker; tom ellers. */
+export function utelatteOrd(tekst: string): string {
+  const n = søkeord(tekst).length;
+  return n > MAKS_SØKEORD ? `\n\nMerk: Bare de ${MAKS_SØKEORD} første av ${n} søkeord ble brukt.` : "";
+}
+
+/** Søkeordene som står fritt på linjen: et ord telles i et ord på linjen bare når det samme ordet på linjen
+ *  ikke også har et lengre søkeord som inneholder det («pliktig» i «et pliktig medlem», ikke i «skattepliktig»).
+ *  Linjen deles i ord bare når et treff kan ligge inne i et lengre søkeord; tiden er lineær i linjens lengde. */
+function friOrd(l: string, ord: string[], lengre: Map<string, string[]>): string[] {
+  const her = ord.filter((o) => l.includes(o));
+  if (!her.some((o) => lengre.get(o)!.length > 0)) return her;
+  const linjeord = l.match(ORDMØNSTER) ?? [];
+  return her.filter((o) => {
+    const større = lengre.get(o)!;
+    return linjeord.some((t) => t.includes(o) && !større.some((p) => t.includes(p)));
+  });
+}
+
+interface Sidefunn {
+  rel: string;
+  ord: string[];
+  poeng: number;
+  linjer: { nr: number; linje: string; antall: number }[];
+}
+
+/** Reserven når hele teksten ikke står noe sted. En side må ha nok av søkeordene (kravAntall);
+ *  sidene rangeres etter hvor mange av ordene de har, så etter BM25 med antall linjer som sidelengde,
+ *  så ord som står på få sider, teller mer, og en lang side ikke vinner bare fordi den er lang.
+ *  `null` når teksten bare har ett ord som ikke ble endret, eller når ingen side har nok av ordene. */
+function ordsøk(ekteR: string, sider: string[], tekst: string, maks: number, base: string | null): string | null {
+  const ord = søkeord(tekst).slice(0, MAKS_SØKEORD);
+  const hel = tekst.trim().toLowerCase();
+  if (ord.length === 0 || (ord.length === 1 && ord[0] === hel)) return null;
+  const krav = kravAntall(ord.length);
+  const lengre = new Map(ord.map((o) => [o, ord.filter((p) => p !== o && p.includes(o))]));
+  const kandidater: { rel: string; tf: Map<string, number>; linjetall: number; linjer: Sidefunn["linjer"] }[] = [];
+  const df = new Map<string, number>();
+  let lestSider = 0;
+  let linjerTotalt = 0;
+  for (const rel of sider) {
+    const innhold = lesFil(ekteR, rel);
+    if (!innhold.ok) continue;
+    const linjer = innhold.tekst.split(/\r?\n/);
+    lestSider++;
+    linjerTotalt += linjer.length;
+    const tf = new Map<string, number>();
+    const beste: Sidefunn["linjer"] = [];
+    for (let i = 0; i < linjer.length; i++) {
+      const l = linjer[i]!.normalize("NFC").toLowerCase();
+      const her = friOrd(l, ord, lengre);
+      if (her.length === 0) continue;
+      for (const o of her) tf.set(o, (tf.get(o) ?? 0) + 1);
+      beste.push({ nr: i + 1, linje: linjer[i]!, antall: her.length });
+    }
+    if (tf.size === 0) continue;
+    for (const o of tf.keys()) df.set(o, (df.get(o) ?? 0) + 1);
+    kandidater.push({ rel, tf, linjetall: linjer.length, linjer: beste });
+  }
+  const snitt = linjerTotalt / Math.max(1, lestSider);
+  const funn: Sidefunn[] = [];
+  for (const k of kandidater) {
+    const egne = ord.filter((o) => k.tf.has(o));
+    if (egne.length < krav) continue;
+    let poeng = 0;
+    for (const o of egne) {
+      const n = df.get(o)!;
+      const t = k.tf.get(o)!;
+      poeng += Math.log(1 + (lestSider - n + 0.5) / (n + 0.5)) * ((t * (K1 + 1)) / (t + K1 * (1 - B + (B * k.linjetall) / snitt)));
+    }
+    k.linjer.sort((a, b) => b.antall - a.antall || a.nr - b.nr);
+    funn.push({ rel: k.rel, ord: egne, poeng, linjer: k.linjer.slice(0, LINJER_PER_SIDE) });
+  }
+  if (funn.length === 0) return null;
+  funn.sort((a, b) => b.ord.length - a.ord.length || b.poeng - a.poeng || (a.rel < b.rel ? -1 : 1));
+  const visteOrd = (liste: string[]) => kutt(liste.map((o) => `«${o}»`).join(", "), MAKS_EKKO);
+  const hode =
+    `Ingen treff for hele teksten «${ekko(tekst)}». Sider med flest av ordene ${visteOrd(ord)} ` +
+    `(${funn.length} ${funn.length === 1 ? "side" : "sider"}, de beste først; les sidene før du svarer):\n\n`;
+  const hale = (flere: number) => `\n\n…og ${flere} ${flere === 1 ? "side" : "sider"} til. Søk mer presist for å se dem.`;
+  let brukt = byte(hode) + byte(hale(99_999)) + byte(grensemerknad(99_999, 99_999, true)) + byte(utelatteOrd(tekst));
+  const blokker: string[] = [];
+  for (const f of funn.slice(0, maks)) {
+    const linjer = f.linjer.map((l) => `${f.rel}:${l.nr}: ${kutt(l.linje.trim(), MAKS_LINJELENGDE)}`).join("\n");
+    const blokk = `${f.rel} — ${f.ord.length} av ${ord.length} ord (${kutt(f.ord.join(", "), MAKS_EKKO)})\n${linjer}\n  lenke: ${sideLenke(f.rel, base)}`;
+    const størrelse = byte(blokk) + 2;
+    if (brukt + størrelse > MAKS_SVAR_BYTE) break;
+    blokker.push(blokk);
+    brukt += størrelse;
+  }
+  const flere = funn.length - blokker.length;
+  return `${hode}${blokker.join("\n\n")}${flere > 0 ? hale(flere) : ""}`;
 }
 
 /** Sier hvilke sider grensene holdt utenfor søket; tom når ingen ble holdt utenfor. */
