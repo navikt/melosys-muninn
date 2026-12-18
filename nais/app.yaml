@@ -327,6 +327,10 @@ spec:
       value: {{ gcp_project }}
     - name: VERTEX_REGION
       value: {{ vertex_region }}
+    # muninn's default Haiku model, gemini-2.5-flash-lite, answers 404 on `eu`
+    # (measured 2026-12-18 against teammelosys-prod-a472); 3.5 Flash-Lite answers.
+    - name: HAIKU_VERTEX_MODEL
+      value: google/gemini-3.5-flash-lite
 
     # --- the felles wiki (prototype) -----------------------------------------
     # A read-only wiki at /wiki?wiki=melosys-felles, mirrored from the bucket

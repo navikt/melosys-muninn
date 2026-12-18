@@ -16,7 +16,7 @@
 
   "_comment_vertex": "There is deliberately no `vertex_host` key. The egress host is DERIVED by the deploy workflow from gcp_project + vertex_region and passed to nais/deploy as a VAR — leave it out and it stays that way. Adding it back means either a REPLACE_ME the first run hard-fails on, or a hand-filled value the computed VAR silently overrides.",
   "gcp_project": "teammelosys-prod-a472",
-  "vertex_region": "europe-north1",
+  "vertex_region": "eu",
   "db_name": "muninn-db",
   "_comment_db": "There is deliberately no `db_instance` key. The instance name is left unset in app.yaml so it defaults to the APP name, melosys-muninn. prod-gcp has its own GCP project, so no name here can collide with the earlier dev deployment.",
   "db_tier": "db-custom-1-3840",

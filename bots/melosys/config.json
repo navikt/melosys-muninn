@@ -1,7 +1,7 @@
 {
   "connector": "openai-compat",
   "haikuBackend": "vertex",
-  "model": "google/gemini-2.5-flash",
+  "model": "google/gemini-3.8-flash",
   "baseUrl": "REPLACE_ME_vertex_baseurl",
   "thinkingMaxTokens": 16000,
   "timeoutMs": 300000,

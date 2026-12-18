@@ -267,7 +267,7 @@ Later deploys migrate on boot, a migration that adds a table included; see
 
 ## 7. The model — decided, with one procurement question left
 
-Owner: **@navikt/teammelosys** · Decision: **Team KI** (the region and model half is answered)
+Owner: **@navikt/teammelosys** · Decision: **Team KI** (the region and model half is answered; moved to 3.8 Flash on `eu` in 2026-12)
 
 There is no model credential in this repo at all. The pod authenticates to
 **GCP Vertex AI** with its own workload-identity service account, so the ROS
@@ -279,6 +279,13 @@ OpenAI-compatible Vertex endpoint.** The path that this file used to describe �
 not for a code reason: `europe-north1` carries **zero** Claude models, and every
 Claude is reachable only through the `eu` multi-region endpoint at quota zero.
 The full measurement is in the mimir plan `muninn-nav-vertex-models`.
+
+**Changed 2026-12: Gemini 3.8 Flash on the `eu` multi-region.** Gemini 2.5
+stops serving on Vertex on 2027-03-31, and nothing newer is reachable in
+`europe-north1`. On 25 verified fag-quiz questions (2 runs each, blind-graded)
+3.8 Flash answered 50 of 50 right against 35 for 2.5 Flash. `vertex_region` is
+`eu` and `model` is `google/gemini-3.8-flash`; the block below shows the
+original choice.
 
 So `bots/melosys/config.json` reads:
 
@@ -319,9 +326,11 @@ What is still open, and it is procurement rather than engineering:
    nais documents `gcp.permissions` as being for resources *not* provisioned
    through nais. Unverified — a question for nais/Team KI.
 
-Team KI's `eu`-multi-region question does **not** block this deploy. It only
-ever gated Claude, and Claude is dropped. It stays open for a future model
-change — which is why nothing here hardcodes one of the two Vertex host shapes.
+The `eu` multi-region is now the production location. Team Melosys decided on
+2026-12-10 to use it for models newer than 2.5, as the KI platform does itself,
+and updated the TryggNok draft (threats 14 and 15). The question to Team KI,
+whether `eu` is approved for prod with internal data, can still be sent for
+confirmation. Nothing here hardcodes one of the two Vertex host shapes.
 
 ## 8. Egress, and the texas annotation
 
