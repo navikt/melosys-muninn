@@ -271,6 +271,43 @@ jobs:
             *) echo "::error::could not compare $MUNINN_SHA with #988 ($QUIZ_MIN_COMMIT) (git exit $rc)"; exit 1 ;;
           esac
 
+      # Gemini 3 and later on Vertex put a thought signature on every tool
+      # call and answer 400 when the next request does not send it back.
+      # RuneLind/muninn#1003 sends it back; an older ref fails every answer
+      # that calls a tool. Same history fetch and ancestry test as the quiz
+      # guard above. Tested by scripts/deploy-gemini-signatur-vakt.test.ts.
+      - name: A Gemini 3+ bot model needs a muninn ref carrying #1003
+        env:
+          SIGNATURE_MIN_COMMIT: 283e85ccdf7c8ac2f13cbbda10cb582bfa54cea9
+        run: |
+          shopt -s nullglob
+          configs=(deploy/bots/*/config.json)
+          [ ${#configs[@]} -gt 0 ] || { echo "::error::no deploy/bots/*/config.json to read"; exit 1; }
+          models=$(jq -r '.model // ""' "${configs[@]}") || {
+            echo "::error::could not read the model from deploy/bots/*/config.json"; exit 1
+          }
+          needs=$(grep -E '^(google/)?gemini-([3-9]|[1-9][0-9])([.-]|$)' <<< "$models" || true)
+          if [ -z "$needs" ]; then
+            echo "no bot uses Gemini 3 or later; nothing to check"; exit 0
+          fi
+          [ -n "${MUNINN_SHA:-}" ] || { echo "::error::MUNINN_SHA is not set"; exit 1; }
+          if [ "$(git -C muninn rev-parse --is-shallow-repository)" = "true" ]; then
+            git -C muninn fetch --quiet --no-tags --unshallow origin || {
+              echo "::error::could not fetch muninn's commit history, so this guard cannot tell whether $MUNINN_SHA contains #1003"; exit 1
+            }
+          fi
+          shallow=$(git -C muninn rev-parse --is-shallow-repository) || {
+            echo "::error::could not read the muninn checkout"; exit 1
+          }
+          [ "$shallow" = "false" ] || { echo "::error::muninn's history is still shallow after the fetch"; exit 1; }
+          rc=0
+          git -C muninn merge-base --is-ancestor "$SIGNATURE_MIN_COMMIT" "$MUNINN_SHA" || rc=$?
+          case "$rc" in
+            0) echo "a bot uses $(head -1 <<< "$needs") and muninn $MUNINN_SHA contains #1003 ($SIGNATURE_MIN_COMMIT)" ;;
+            1) echo "::error::a bot uses $(head -1 <<< "$needs"), but muninn $MUNINN_SHA does not contain #1003 ($SIGNATURE_MIN_COMMIT), which sends Gemini's thought signature back — every answer that calls a tool would fail with 400; deploy a later ref"; exit 1 ;;
+            *) echo "::error::could not compare $MUNINN_SHA with #1003 ($SIGNATURE_MIN_COMMIT) (git exit $rc)"; exit 1 ;;
+          esac
+
       # The fag wiki search server builds its page links from
       # WIKI_READER_BASE_URL. Without it they are relative, and /chat shows
       # only absolute http(s) links, so every «Kilder» link would be plain

@@ -39,6 +39,7 @@
         "DB_USERNAME": "",
         "GCP_TEAM_PROJECT_ID": "",
         "GOOGLE_CLOUD_PROJECT": "",
+        "HAIKU_VERTEX_MODEL": "",
         "LOG4J_FORMAT_MSG_NO_LOOKUPS": "",
         "LOG_DIR": "",
         "MUNINN_ADMIN_IDENTS": "",
