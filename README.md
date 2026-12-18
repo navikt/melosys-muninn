@@ -168,9 +168,9 @@ Before the first deploy, work through **`docs/PREREQUISITES.md`**. §1–§10 ar
 ten items and each one alone makes the pod useless; §0 is not one of them, it
 is a proof to run *before* buying the expensive ones. The slowest is not
 engineering work at all: the Entra app registration with admin consent. The
-model question is **answered** — Gemini 2.5 Flash in `europe-north1` over
-Vertex's OpenAI-compatible endpoint — and what remains of it is which GCP
-project owns the quota.
+model question is **answered** — Gemini 3.8 Flash on Vertex's `eu`
+multi-region over its OpenAI-compatible endpoint (2.5 Flash in `europe-north1`
+until 2026-12; see `docs/PREREQUISITES.md` §7).
 
 ## What this pod is
 

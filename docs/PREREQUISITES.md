@@ -280,6 +280,13 @@ not for a code reason: `europe-north1` carries **zero** Claude models, and every
 Claude is reachable only through the `eu` multi-region endpoint at quota zero.
 The full measurement is in the mimir plan `muninn-nav-vertex-models`.
 
+**Changed 2026-12: Gemini 3.8 Flash on the `eu` multi-region.** Gemini 2.5
+stops serving on Vertex on 2027-03-31, and nothing newer is reachable in
+`europe-north1`. On 25 verified fag-quiz questions (2 runs each, blind-graded)
+3.8 Flash answered 50 of 50 right against 35 for 2.5 Flash. `vertex_region` is
+`eu` and `model` is `google/gemini-3.8-flash`; the block below shows the
+original choice.
+
 So `bots/melosys/config.json` reads:
 
 ```json

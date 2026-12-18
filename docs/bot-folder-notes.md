@@ -43,8 +43,9 @@ The default for a non-`copilot-sdk` bot is `cli`, which does not exist here.
 `vertex` is set instead, and it reaches **the same approved Vertex endpoint the
 chat turn does** — which was the whole compliance point of muninn #484. It needs
 no addition to `accessPolicy.outbound.external`, and it defaults to
-`google/gemini-2.5-flash-lite` (override with `HAIKU_VERTEX_MODEL`), measured
-reachable in `europe-north1`.
+`google/gemini-2.5-flash-lite` (override with `HAIKU_VERTEX_MODEL`). That
+default does not exist on `eu`, so `nais/app.yaml` sets
+`google/gemini-3.5-flash-lite`, measured reachable there on 2026-12-18.
 
 An earlier version of this file pinned `anthropic` and argued the opposite way:
 Haiku is almost never called on this pod (the three extractors are force-disabled
@@ -203,7 +204,7 @@ than "not in this instance". When huginn lands, the entry is
 
 ## 5. `model` is pinned; `baseUrl` is the one the workflow writes
 
-`model` is `google/gemini-2.5-flash` — **with the `google/` publisher prefix**,
+`model` is `google/gemini-3.8-flash` — **with the `google/` publisher prefix**,
 without which Vertex answers `400`. It is no longer an open question: measured
 2026-08-28, `europe-north1` carries zero Claude models, so the `claude-sdk` +
 `CLAUDE_CODE_USE_VERTEX` path this folder used to describe is dropped. See
