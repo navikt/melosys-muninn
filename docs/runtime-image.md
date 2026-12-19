@@ -37,7 +37,9 @@ europe-north1-docker.pkg.dev/nais-management-233d/teammelosys/dhi-bun
 `imagetools create` copies the multi-platform index by digest, so the mirrored
 digest equals the upstream one. To move to a new DHI release:
 
-1. Sign in to Docker Hub on your workstation (`docker login dhi.io`).
+1. Sign in to both registries on your workstation: `docker login dhi.io`, and
+   GAR with an account that can write to it (`gcloud auth login`, then
+   `gcloud auth configure-docker europe-north1-docker.pkg.dev`).
 2. Resolve the new digests:
 
    ```sh
@@ -45,12 +47,13 @@ digest equals the upstream one. To move to a new DHI release:
    docker buildx imagetools inspect dhi.io/bun:1-dev --format '{{.Manifest.Digest}}'
    ```
 
-3. Mirror each digest under a tag that names the Bun and Debian versions:
+3. Mirror each digest under a tag that names the Bun and Debian versions, for
+   example `1.4.2-debian13.7`:
 
    ```sh
    G=europe-north1-docker.pkg.dev/nais-management-233d/teammelosys/dhi-bun
-   docker buildx imagetools create -t "$G:<bun>-debian13"     dhi.io/bun:1@<runtime digest>
-   docker buildx imagetools create -t "$G:<bun>-debian13-dev" dhi.io/bun:1-dev@<build digest>
+   docker buildx imagetools create -t "$G:<bun>-debian<debian>"     dhi.io/bun:1@<runtime digest>
+   docker buildx imagetools create -t "$G:<bun>-debian<debian>-dev" dhi.io/bun:1-dev@<build digest>
    ```
 
 4. Update both `FROM` lines in the Dockerfile of the image you are moving and
@@ -61,6 +64,9 @@ digest equals the upstream one. To move to a new DHI release:
    `build/trivy-unntak-yggdrasil.json`); the other keeps its pins until it is
    moved on purpose. The yggdrasil image is described in
    [yggdrasil.md](yggdrasil.md).
+5. If the new base carries the fix for a listed finding, empty that image's
+   exception list and set `baseHarFiksene: true` for it in
+   `scripts/deploy-trivy-unntak-vakt.test.ts`.
 
 The mirror does not update itself. Until a digest updater and a daily rescan
 exist (PR 2b in the mimir plan), a new CVE in a base package surfaces only on
@@ -137,7 +143,9 @@ unexpired entry. Every other finding blocks as before.
 - `until` may be at most 60 days after the day the deploy runs. A longer date, a
   missing field or a file that does not parse stops the deploy.
 - An expired entry exempts nothing, so the next deploy stops again. Renew it
-  with fresh evidence, or re-pin.
+  with fresh evidence, or re-pin. When a DHI image already carries the fix, an
+  entry may be renewed once, as a bridge while the digest is moved; after that,
+  re-pin.
 - Remove the entry when you re-pin to a base that carries the fix.
 
 The run log prints each exempted finding as `accepted until <date>: …`.

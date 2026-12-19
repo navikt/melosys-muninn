@@ -128,8 +128,8 @@ listed in `build/trivy-unntak-yggdrasil.json` until 2027-02-17. Both are in
 OpenSSL's QUIC code. Unlike muninn, this image does load the system OpenSSL:
 `git-remote-https` uses libcurl, which uses OpenSSL for TLS and can do HTTP/3.
 git asks libcurl for HTTP/1.1 or HTTP/2 over TCP and never enables HTTP/3 or
-Alt-Svc, so no QUIC connection is opened. Remove the entries when the base moves to a DHI release
-with openssl 3.5.10.
+Alt-Svc, so no QUIC connection is opened. Remove the entries when the base
+moves to a DHI release with openssl 3.5.10.
 
 The `libc6` High finding CVE-2026-136270 (fixed in 2.41-12+deb13u6) is listed
 in `build/trivy-unntak-yggdrasil.json` until 2027-02-17, as in muninn's
