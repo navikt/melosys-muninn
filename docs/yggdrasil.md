@@ -342,11 +342,11 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
    entry out of the image:
 
    1. On melosys-muninn `main` (a PR, merged), delete the `yggdrasil` entry
-      from `bots/melosys/.mcp.json`. In the same commit, change
-      `describe("bots/*/.mcp.json: HTTP-serverne"` in
-      `scripts/yggdrasil-kobling.test.ts` to `describe.skip(`: two of its
-      tests read the entry, and `fnr-guard.yml` runs them.
-   2. Redeploy muninn with the ref step 2 noted, `scripts/deploy.sh <full
+      from `bots/melosys/.mcp.json`. In the same commit, delete the whole
+      `describe("bots/*/.mcp.json: HTTP-serverne"` block from
+      `scripts/yggdrasil-kobling.test.ts`: two of its tests read the entry.
+      Do not use `describe.skip`, because CI refuses a skipped test.
+   2. Redeploy muninn with the SHA that is in prod, `scripts/deploy.sh <full
       sha>`. The new pod's `.mcp.json` has no `yggdrasil` server, so muninn
       never connects it and sends only the fag-wiki tools. The persona still
       describes the code tools; the bot has none to call.

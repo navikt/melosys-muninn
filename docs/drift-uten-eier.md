@@ -17,10 +17,10 @@ tilbakerulling. Velg først hva som passer:
 
 - **Det begynte med en deploy:** rull tilbake med steg 3. Kom feilen med en PR i dette repoet, hjelper ikke en eldre
   SHA. Revert PR-en, merge, og deploy samme SHA på nytt.
-- **Det begynte uten en deploy:** ikke deploy. Følg steg 1 og 2, og spør nais-teamet hvis databasen eller plattformen
-  er årsaken.
+- **Det begynte uten en deploy:** følg steg 1 og 2. Ikke deploy med mindre de sier det. Spør nais-teamet hvis databasen
+  eller plattformen er årsaken.
 - **Wikiene virker, men chatten svarer med feilen HTTP 400 på alt etter en deploy:** kodeverktøyene kan være årsaken.
-  Følg punkt 8 under [Connecting the melosys bot](yggdrasil.md#connecting-the-melosys-bot).
+  Følg punkt 8 under [Connecting the melosys bot](yggdrasil.md#connecting-the-melosys-bot). Bruk SHA-en som er i prod.
 - **Bare yggdrasil er nede:** la den være nede. Chatten og wikiene virker uten, og boten har beskjed om å si at den
   ikke kan slå opp kode. Etter en deploy kan den bygge indeksen på nytt. Det kan ta halvannen time.
 
@@ -52,8 +52,8 @@ Siste linje skal slutte med `starter ikke workflowen`. Hvis ikke, stopp og les m
 scripts/deploy.sh <sha>
 ```
 
-Stopper skriptet, se etter ordet `workflowen` i den siste meldingen. Står det der, kan deployen være startet eller
-ferdig. Da ser du på kjøringen på GitHub før du gjør noe mer. Står det ikke der, er ingenting startet.
+Stopper skriptet, eller avbryter du det, kan deployen være startet likevel. Se på lista over kjøringer på GitHub før du
+prøver igjen. To deployer samtidig kan ødelegge for hverandre.
 
 - **Bruk aldri `make deploy`.** Den tar alltid nyeste muninn `main`.
 - **Ikke trykk «Re-run» på en gammel kjøring.** Den bruker dette repoet slik det var da. Start en ny kjøring.
@@ -68,13 +68,13 @@ ferdig. Da ser du på kjøringen på GitHub før du gjør noe mer. Står det ikk
 3. Stopper den på det samme, la prod stå som den er til eieren er tilbake. Ikke fjern en sjekk, og ikke endre
    Dockerfile eller pinnen for å komme forbi den.
 
-Er appen nede, og tilbakerullingen også stopper, finnes det to utveier:
+Er appen nede, og tilbakerullingen også stopper, kan du prøve dette:
 
-- En PR her er merget siden siste grønne kjøring: revert den, og deploy på nytt. Blir bare `drift-side.test.ts` rød i
-  PR-en, navngir denne siden noe som ble fjernet, og du kan merge likevel.
-- `Critical or fixable High` i loggen: skanneren fant et sikkerhetshull. Er alle funnene High, kan de godtas en periode
-  med en PR. [Accepted findings with a fix](runtime-image.md#accepted-findings-with-a-fix) sier hva som kreves. Critical
-  kan ikke godtas.
+- En PR her er merget siden siste grønne kjøring: revert den, og deploy på nytt.
+- Den røde feillinja begynner med et tall og `Critical or fixable High finding(s)`: skanneren fant sikkerhetshull. Er
+  alle High, kan de godtas en periode med en PR. [Accepted findings with a
+  fix](runtime-image.md#accepted-findings-with-a-fix) sier hva som kreves. Critical kan ikke godtas.
+- Prøv en nyere SHA fra muninn `main`. Den kan ha rettelsen som mangler.
 
 **«Deploy to nais» er rød.** Da kan noe være endret. Se status med steg 1 og 2 i [Alerts](../README.md#alerts) før du
 gjør noe mer. Den gamle muninn-poden svarer som regel fortsatt. yggdrasil kan være i gang med å bygge indeksen.
