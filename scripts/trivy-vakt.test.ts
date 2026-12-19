@@ -164,9 +164,9 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: vurdering og issue", () => {
     expect(r.body).toContain("«blocking:» i [loggen](https://github.com/navikt/x/actions/runs/99)");
     expect(r.body).toContain("[denne deployen](https://github.com/navikt/x/actions/runs/7)");
     // Det alle kan lese: ingen navn, alvorlighetsgrad, antall eller digest.
-    const synlig = r.body.replace(/<!--.*-->/g, "") + r.kall.join("\n");
-    expect(synlig).not.toMatch(/libnyhet|zlib1g|CVE-\d|Critical|High|sha256|[0-9a-f]{64}/);
-    expect(r.body.replace(/<!--.*-->|\(https:\S+\)/g, "")).not.toMatch(/\d/);
+    const synlig = r.body.split("\n").slice(2).join("\n"); // etter merket og funnsummen
+    expect(synlig + r.kall.join("\n")).not.toMatch(/libnyhet|zlib1g|CVE-\d|Critical|High|sha256|[0-9a-f]{64}/);
+    expect(synlig.replace(/\(https:\S+\)/g, "")).not.toMatch(/\d/);
     expect(r.ut.split("\n").filter((l) => l.startsWith("::"))).toEqual([expect.not.stringMatching(/\b\d\b/)]);
   });
 
