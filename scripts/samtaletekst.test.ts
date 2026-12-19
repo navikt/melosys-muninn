@@ -108,7 +108,7 @@ describe("deploy.yml: varselet om at muninn-refen ikke sletter samtaletekst", ()
 // workflowen og avviser det, så ingenting når GitHub.
 const DEPLOY_SHA = "d".repeat(40);
 const MUNINN_SHA = "a".repeat(40);
-function deploySh(filer: { "app.yaml"?: string; "config.ts"?: string }, dryRun: string) {
+function deploySh(filer: { "app.yaml"?: string; "config.ts"?: string }, dryRun: string, utenTmpMappe = false) {
   const dir = path.join(tmp, String(++n));
   const [bin, mappe, startet] = [path.join(dir, "bin"), path.join(dir, "filer"), path.join(dir, "startet")];
   mkdirSync(bin, { recursive: true });
@@ -148,6 +148,7 @@ esac
 esac
 `);
   stubb("kubectl", "exit 1\n");
+  if (utenTmpMappe) stubb("mktemp", `case "$*" in *-d*) echo "mktemp: mkdtemp failed" >&2; exit 1 ;; esac\nPATH=\${PATH#*:} exec mktemp "$@"\n`);
   const p = Bun.spawnSync(["bash", path.join(import.meta.dir, "deploy.sh"), MUNINN_SHA], {
     env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, TMPDIR: dir, DRY_RUN: dryRun },
   });
@@ -180,6 +181,12 @@ describe("deploy.sh: det samme varselet før workflowen startes", () => {
     expect(r.ut).toContain("\ndenne muninn-SHA-en sletter samtaletekst\n");
     expect(r.ut).not.toContain("ADVARSEL");
     expect({ kode: r.kode, feil: r.feil }).toEqual({ kode: 0, feil: "" });
+  });
+
+  test("kan ikke lage en midlertidig mappe: varsler og går videre til å starte workflowen", () => {
+    const r = deploySh({ "app.yaml": app, "config.ts": MED }, "", true);
+    expect(r.ut).toContain("\n  ADVARSEL: fikk ikke sjekket om");
+    expect(r.startet).toContain("workflow run deploy.yml");
   });
 
   test("en fil som ikke kan hentes: varsler og fullfører", () => {
