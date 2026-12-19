@@ -16,26 +16,36 @@ spec:
   groups:
     - name: {{ app_name }}
       rules:
-        # Three restarts within an hour. The slowest loop is a container that
-        # never passes the startup probe: 20 + 30 x 5 = 170 s (app.yaml), up to
-        # 30 s to stop, then a back-off of at most 300 s, so about 7 an hour.
-        # increase() extrapolates, so 2 restarts can read as 2.03: hence 2.5.
-        # A rollout makes a new pod, which starts at 0. No series gives no
-        # alert; the second half ends the alert when the pod is gone.
+        # Three restarts in an hour, or four in six hours with one in the last
+        # two. The slowest crash loop is a container that never passes the
+        # startup probe: 20 + 30 x 5 = 170 s (app.yaml), up to 30 s to stop,
+        # then a back-off of at most 300 s, so about 7 an hour. increase()
+        # extrapolates, so 2 restarts can read as 2.03: hence 2.5 and 3.5.
+        # Both conditions come and go between restarts; keep_firing_for bridges
+        # that up to one restart every two hours, and a redeploy into the same
+        # fault. The last line ends the condition when the pod is gone.
+        # Every container in the pod counts; texas is an init container that
+        # keeps running, with its own metric. Kubernetes uses no vowels in a
+        # pod's two suffixes, so the Naisjob `-provision-…` does not match.
         - alert: MelosysMuninnStarterPaaNytt
           expr: >-
-            max by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace="{{ namespace }}", container="{{ app_name }}"}[1h])) > 2.5
-            and max by (namespace, pod, container) (kube_pod_container_status_restarts_total{namespace="{{ namespace }}", container="{{ app_name }}"})
+            max by (namespace, pod, container) (
+            increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[1h]) > 2.5
+            or (increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[6h]) > 3.5 and increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[2h]) > 0)
+            )
+            and max by (namespace, pod, container) ({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"})
+          keep_firing_for: 2h
           labels:
             namespace: {{ namespace }}
             severity: warning
           annotations:
-            summary: "{{ app_name }} har startet på nytt minst tre ganger den siste timen (pod \{{ $labels.pod }})"
-            consequence: "Svar som var underveis, gikk tapt. Skjer det rett etter en deploy, svarer den gamle poden fortsatt, men den nye versjonen er ikke ute."
-            action: "Les først hvorfor forrige container stoppet: `kubectl --context prod-gcp -n {{ namespace }} logs \{{ $labels.pod }} -c {{ app_name }} --previous`. Er loggen tom, se «Last State» i `kubectl --context prod-gcp -n {{ namespace }} describe pod \{{ $labels.pod }}` (OOMKilled er for lite minne). Kom det av en deploy, deploy forrige ref på nytt."
+            summary: "Containeren \{{ $labels.container }} i {{ app_name }} starter på nytt igjen og igjen"
+            consequence: "Svar som er underveis, går tapt, og innloggingen kan svikte. Rett etter en deploy svarer den gamle poden fortsatt, men den nye versjonen er ikke ute."
+            action: "Les loggen fra før siste omstart: `kubectl --context prod-gcp -n {{ namespace }} logs \{{ $labels.pod }} -c \{{ $labels.container }} --previous`. Resten av stegene, også tilbakerulling, står i lenken. Varselet kan stå i opptil fire timer etter siste omstart."
             runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"
         # 0 covers an unready pod and a Deployment scaled to zero; absent()
-        # covers a Deployment (or its metric) that is gone. A surge rollout
+        # covers a Deployment that is gone, and a metric that is missing while
+        # the app runs, which the text therefore says. A surge rollout
         # keeps the old pod available, so it never gets here. 5m leaves room
         # for a pod moved to another node: 170 s of startup probe (above) plus
         # a readiness probe interval of 10 s.
@@ -48,7 +58,7 @@ spec:
             namespace: {{ namespace }}
             severity: critical
           annotations:
-            summary: "{{ app_name }} har ikke hatt en klar pod på fem minutter"
-            consequence: "Ingen når chatten eller wikiene."
-            action: "Se først om det finnes en pod: `kubectl --context prod-gcp -n {{ namespace }} get deploy,pod -l app={{ app_name }}`. Finnes poden, men er ikke klar, les loggen og svaret fra readiness-proben (`kubectl describe pod`): /api/ready leser databasen, så sjekk at Cloud SQL-instansen svarer. Mangler deploymenten eller står den på 0 replikaer, deploy på nytt."
+            summary: "{{ app_name }} har ikke hatt en klar pod på fem minutter, eller målingen mangler"
+            consequence: "Er poden nede, når ingen chatten eller wikiene."
+            action: "Se hva som gjelder: `kubectl --context prod-gcp -n {{ namespace }} get deploy,pod -l app={{ app_name }}`. Har deploymenten READY 1/1, er appen klar, og bare målingen mangler. Ellers: følg stegene i lenken."
             runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"

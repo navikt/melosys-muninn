@@ -216,19 +216,89 @@ Each deploy workflow applies its app's alert rules (a `PrometheusRule`) in the
 same step as the app, so a change to a rule reaches the cluster with the next
 deploy of that app, not with the merge.
 
-| Alert | Fires when | Severity | First thing to check |
-|---|---|---|---|
-| `MelosysMuninnStarterPaaNytt`, `MelosysYggdrasilStarterPaaNytt` | the app's container has restarted at least three times in an hour | warning | the log of the container that stopped (`kubectl logs <pod> -c <app> --previous`), then "Last State" in `kubectl describe pod` |
-| `MelosysMuninnIngenKlarPod` | no pod has been ready for 5 minutes, or the deployment is scaled to zero or gone | critical | whether a pod exists at all, then its log; `/api/ready` reads the database |
-| `MelosysYggdrasilIngenKlarPod` | the same for 15 minutes | warning | the same; a pod that logs `Indexed …` is still building its index |
+| Alert | Fires when | Severity |
+|---|---|---|
+| `MelosysMuninnStarterPaaNytt`, `MelosysYggdrasilStarterPaaNytt` | one container in the app's pod, the login proxy and other sidecars included, has restarted three times in an hour, or four times in six hours | warning |
+| `MelosysMuninnIngenKlarPod` | no pod has been ready for 5 minutes, the deployment is scaled to zero or gone, or the metric is missing | critical |
+| `MelosysYggdrasilIngenKlarPod` | the same for 45 minutes | warning |
 
-A normal deploy fires none of them. muninn's old pod serves until the new one is
-ready. yggdrasil is stopped first (`Recreate`), so an unready yggdrasil pod is
-ignored for 100 minutes after a deploy: the deploy itself waits up to 95. Two
-cases still need a look at the deploy run: a new muninn pod that never gets
-ready without restarting, while the old one serves, gives a red run and no
-alert; and the very first yggdrasil deploy, or one after the app was deleted,
-can fire after 15 minutes while it indexes.
+The wait in the table is also roughly the time from the outage to the message.
+A restart alert names the container and the pod. It stays on for two hours
+after its condition has ended, at most four hours after the last restart, so a
+loop gives one message and not one per restart. A loop that restarts less often
+than every two hours gives no alert, and neither does one crash a day.
+
+yggdrasil waits 45 minutes because a deploy stops it first (`Recreate`): the
+three deploy steps that rolled out a new image on 8 and 9 December 2026 took
+14, 16 and 28 minutes. A deploy that builds the whole index again (an empty
+database, or a ref that bumps `EXTRACTOR_VERSION`) can take up to 95 minutes
+and then gives one alert, which ends when the pod is ready.
+
+One case gives a red deploy run and no alert: a new muninn pod that never gets
+ready and never restarts, while the old one serves.
+
+### What to do
+
+The commands need `kubectl` with context `prod-gcp`, naisdevice and a logged-in
+`gh`. `<app>` is `melosys-muninn` or `melosys-yggdrasil`.
+
+**1. See what is wrong.**
+
+```sh
+kubectl --context prod-gcp -n teammelosys get deploy,pod -l app=<app>
+```
+
+- The deployment shows `READY 1/1` and the alert says no pod is ready: only the
+  metric is missing, because the rule also fires without one. Do not deploy. The
+  alert ends when the metric is back; if it does not come back, ask the nais team.
+- A pod restarts, or is not ready: go to step 2.
+- There is no deployment, or it shows `READY 0/0`: go to step 3 and deploy the
+  newest SHA in the list.
+
+**2. Read why.** `<container>` is in the restart alert; otherwise use the app's
+name. Without `--previous` you get the running container's log.
+
+```sh
+kubectl --context prod-gcp -n teammelosys logs <pod> -c <container> --previous
+kubectl --context prod-gcp -n teammelosys describe pod <pod>
+kubectl --context prod-gcp -n teammelosys get sqlinstance <app>
+```
+
+In `describe`, "Last State" says how the container stopped; `OOMKilled` means it
+ran out of memory (`resources` in the app's `app.yaml`). Both apps need their
+database to get ready, so `sqlinstance` must show `READY True`. A yggdrasil pod
+that logs `Indexed …` is still building its index and gets ready by itself.
+
+**3. Roll back, when it started with a deploy.** List the last green runs, and
+read which SHA a run deployed. The commit GitHub shows on the run is this
+repo's, not the app's.
+
+```sh
+# muninn
+gh run list -R navikt/melosys-muninn --workflow deploy.yml --status success -L 5
+gh run view <run-id> -R navikt/melosys-muninn --log | grep '"muninn_ref"'
+# yggdrasil
+gh run list -R navikt/melosys-muninn --workflow deploy-yggdrasil.yml --status success -L 5
+gh run view <run-id> -R navikt/melosys-muninn --log | grep '"yggdrasil_ref"'
+```
+
+Take the newest SHA from before the trouble started; a green run can be the one
+that broke it. For muninn:
+
+```sh
+scripts/deploy.sh <sha>
+```
+
+Not `make deploy`, which ships the newest muninn `main`. For yggdrasil, which
+has no script:
+
+```sh
+gh workflow run deploy-yggdrasil.yml -R navikt/melosys-muninn --ref main -f yggdrasil_ref=<sha> -f cluster=prod-gcp
+```
+
+Both deploys take the manifest and the bot folder from this repo's `main`, so a
+fault that came with a change here needs a revert here, merged, and then a
+deploy of the same SHA.
 
 **Channel.** The rules carry `namespace: teammelosys`, which nais's default
 route sends to the Slack channel set for the team in

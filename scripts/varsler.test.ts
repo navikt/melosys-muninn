@@ -1,6 +1,6 @@
 // Varslene i nais/varsler.yaml og nais/yggdrasil/varsler.yaml: deploy-stegene
-// tar dem med, malen overlever utfyllingen, og tidsvinduene følger probene og
-// TIMEOUT. Selve uttrykkene prøves av scripts/varsler-promtool.ts.
+// tar dem med, malen overlever utfyllingen, ventetidene følger probene og målte deployer, og
+// tekstene har hele kommandoer. Selve uttrykkene prøves av scripts/varsler-promtool.ts.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -13,6 +13,7 @@ interface Regel {
   alert: string;
   expr: string;
   for?: string;
+  keep_firing_for?: string;
   labels: Record<string, string>;
   annotations: Record<string, string>;
 }
@@ -79,9 +80,22 @@ describe.each(APPER)("varslene for $app", ({ app, mappe, arbeidsflyt }) => {
 
   test("Prometheus-malene står igjen etter utfyllingen", () => {
     const { annotations } = regel(mappe, "StarterPaaNytt");
-    expect(annotations.summary).toContain("{{ $labels.pod }}");
+    expect(annotations.summary).toContain("{{ $labels.container }}");
     expect(annotations.action).toContain("{{ $labels.pod }}");
     expect(JSON.stringify(varsler(mappe))).not.toContain("\\\\{{");
+  });
+
+  test("tekstene har hele kommandoer, og sier at målingen kan mangle", () => {
+    const uklar = regel(mappe, "IngenKlarPod").annotations;
+    expect(uklar.summary).toContain("eller målingen mangler");
+    expect(uklar.consequence).toStartWith("Er poden nede, ");
+    expect(uklar.action).toContain(`\`kubectl --context prod-gcp -n teammelosys get deploy,pod -l app=${app}\``);
+    expect(regel(mappe, "StarterPaaNytt").annotations.action).toContain(
+      "`kubectl --context prod-gcp -n teammelosys logs {{ $labels.pod }} -c {{ $labels.container }} --previous`",
+    );
+    for (const r of varsler(mappe).spec.groups.flatMap((g) => g.rules)) {
+      expect(JSON.stringify(r.annotations)).not.toMatch(/make deploy|deploy (forrige ref )?på nytt/);
+    }
   });
 
   test("«ingen klar pod» venter lenger enn startup-proben og ett readiness-intervall", () => {
@@ -89,14 +103,31 @@ describe.each(APPER)("varslene for $app", ({ app, mappe, arbeidsflyt }) => {
   });
 });
 
-test("yggdrasil: stillheten etter en deploy varer lenger enn deploy-stegets TIMEOUT", () => {
-  const vindu = /observed_generation\{[^}]*\}\[(\d+m)\]/.exec(regel("nais/yggdrasil", "IngenKlarPod").expr)?.[1];
-  expect(minutter(vindu)).toBeGreaterThan(minutter(deploySteg("deploy-yggdrasil.yml").TIMEOUT));
+test("yggdrasil: «ingen klar pod» venter lenger enn den lengste målte deployen", () => {
+  // Deploy-steget i kjøring 48355530284 tok 28 min 5 s.
+  expect(minutter(regel("nais/yggdrasil", "IngenKlarPod").for)).toBeGreaterThan(28 + 5);
+});
+
+test("omstartsregelen er den samme for begge appene", () => {
+  const [a, b] = APPER.map(({ app, mappe }) => {
+    const { expr, keep_firing_for } = regel(mappe, "StarterPaaNytt");
+    return { expr: expr.replaceAll(app, "APP"), keep_firing_for };
+  });
+  expect(a).toEqual(b!);
 });
 
 test("en Prometheus-mal uten omvendt skråstrek stopper utfyllingen", () => {
   expect(() => fyllMal("{{ $labels.pod }}", {})).toThrow("ukjent i malen");
   expect(fyllMal('{a="{{ b }}"} \\{{ $labels.pod }}', { b: "c" })).toBe('{a="c"} {{ $labels.pod }}');
+});
+
+test("«Alerts» i README har tilbakerulling for begge appene", () => {
+  const alerts = les("README.md").split("\n## Alerts\n")[1]!;
+  expect(alerts).toContain("\nscripts/deploy.sh <sha>\n");
+  expect(alerts).toContain(
+    "\ngh workflow run deploy-yggdrasil.yml -R navikt/melosys-muninn --ref main -f yggdrasil_ref=<sha> -f cluster=prod-gcp\n",
+  );
+  for (const { arbeidsflyt } of APPER) expect(alerts).toContain(arbeidsflyt);
 });
 
 test("fnr-guard.yml kjører promtool på varslene", () => {

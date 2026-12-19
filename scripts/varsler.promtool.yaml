@@ -12,11 +12,9 @@ tests:
         values: "1x400"
       - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-yggdrasil"}'
         values: "1x400"
-      - series: 'kube_deployment_spec_replicas{namespace="teammelosys", deployment="melosys-yggdrasil"}'
-        values: "1x400"
-      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-a", container="melosys-muninn"}'
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
         values: "0x400"
-      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-yggdrasil-a", container="melosys-yggdrasil"}'
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-yggdrasil-76bf44c964-wb5sg", container="melosys-yggdrasil"}'
         values: "0x400"
     promql_expr_test:
       - expr: count_over_time(ALERTS[400m])
@@ -30,9 +28,9 @@ tests:
     input_series:
       - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-muninn"}'
         values: "1x14 2 1x60"
-      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-a", container="melosys-muninn"}'
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
         values: "0x15 stale"
-      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-b", container="melosys-muninn"}'
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-66c4f9d7bb-q5zlt", container="melosys-muninn"}'
         values: "_x10 0x60"
     promql_expr_test:
       - expr: count_over_time(ALERTS{alertname=~"MelosysMuninn.*"}[70m])
@@ -43,7 +41,7 @@ tests:
   - name: two restarts in an hour are not a crash loop
     interval: 1m
     input_series:
-      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-a", container="melosys-muninn"}'
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
         values: "1x60 2x10 3x100"
     promql_expr_test:
       - expr: count_over_time(ALERTS{alertname="MelosysMuninnStarterPaaNytt"}[160m])
@@ -52,13 +50,13 @@ tests:
 
   # The new pod of a rollout never starts; the old pod keeps serving. A restart
   # every 8 minutes is the slowest loop the startup probe allows. Removing the
-  # pod ends the alert.
+  # pod at minute 48 ends the alert two hours later.
   - name: muninn crash loop behind a serving old pod
     interval: 1m
     input_series:
       - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-muninn"}'
         values: "1x200"
-      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-b", container="melosys-muninn"}'
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-66c4f9d7bb-q5zlt", container="melosys-muninn"}'
         values: "0x7 1x7 2x7 3x7 4x7 5x7 stale"
     alert_rule_test:
       - alertname: MelosysMuninnStarterPaaNytt
@@ -67,14 +65,14 @@ tests:
       - alertname: MelosysMuninnStarterPaaNytt
         eval_time: 26m
         exp_alerts:
-          - exp_labels: { namespace: teammelosys, severity: warning, pod: melosys-muninn-b, container: melosys-muninn }
+          - exp_labels: { namespace: teammelosys, severity: warning, pod: melosys-muninn-66c4f9d7bb-q5zlt, container: melosys-muninn }
             exp_annotations:
-              summary: "melosys-muninn har startet på nytt minst tre ganger den siste timen (pod melosys-muninn-b)"
-              consequence: "Svar som var underveis, gikk tapt. Skjer det rett etter en deploy, svarer den gamle poden fortsatt, men den nye versjonen er ikke ute."
-              action: "Les først hvorfor forrige container stoppet: `kubectl --context prod-gcp -n teammelosys logs melosys-muninn-b -c melosys-muninn --previous`. Er loggen tom, se «Last State» i `kubectl --context prod-gcp -n teammelosys describe pod melosys-muninn-b` (OOMKilled er for lite minne). Kom det av en deploy, deploy forrige ref på nytt."
+              summary: "Containeren melosys-muninn i melosys-muninn starter på nytt igjen og igjen"
+              consequence: "Svar som er underveis, går tapt, og innloggingen kan svikte. Rett etter en deploy svarer den gamle poden fortsatt, men den nye versjonen er ikke ute."
+              action: "Les loggen fra før siste omstart: `kubectl --context prod-gcp -n teammelosys logs melosys-muninn-66c4f9d7bb-q5zlt -c melosys-muninn --previous`. Resten av stegene, også tilbakerulling, står i lenken. Varselet kan stå i opptil fire timer etter siste omstart."
               runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"
       - alertname: MelosysMuninnStarterPaaNytt
-        eval_time: 49m
+        eval_time: 170m
         exp_alerts: []
       - alertname: MelosysMuninnIngenKlarPod
         eval_time: 45m
@@ -85,13 +83,13 @@ tests:
   - name: yggdrasil crash loop
     interval: 1m
     input_series:
-      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-yggdrasil-a", container="melosys-yggdrasil"}'
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-yggdrasil-76bf44c964-wb5sg", container="melosys-yggdrasil"}'
         values: "0x10 1x10 2x10 3x10 4x10 5x10"
     promql_expr_test:
       - expr: count by (alertname, alertstate, pod) (ALERTS{alertname="MelosysYggdrasilStarterPaaNytt"})
         eval_time: 35m
         exp_samples:
-          - labels: '{alertname="MelosysYggdrasilStarterPaaNytt", alertstate="firing", pod="melosys-yggdrasil-a"}'
+          - labels: '{alertname="MelosysYggdrasilStarterPaaNytt", alertstate="firing", pod="melosys-yggdrasil-76bf44c964-wb5sg"}'
             value: 1
 
   - name: an unready muninn pod fires after five minutes, not after a short gap
@@ -124,7 +122,7 @@ tests:
           - labels: '{alertname="MelosysMuninnIngenKlarPod", namespace="teammelosys", deployment="melosys-muninn"}'
             value: 1
       - expr: count by (alertname, namespace, deployment) (ALERTS{alertstate="firing"})
-        eval_time: 16m
+        eval_time: 46m
         exp_samples:
           - labels: '{alertname="MelosysMuninnIngenKlarPod", namespace="teammelosys", deployment="melosys-muninn"}'
             value: 1
@@ -143,68 +141,208 @@ tests:
           - labels: '{alertname="MelosysMuninnIngenKlarPod", alertstate="firing"}'
             value: 1
 
-  # Recreate: down while the new pod indexes for 95 minutes, as long as the
-  # deploy waits.
-  - name: a yggdrasil deploy with a full index gives no alert
+  # Recreate: no pod while the new one starts and indexes.
+  - name: a yggdrasil deploy as long as the longest measured gives no alert
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-yggdrasil"}'
+        values: "1x10 0x27 1x100"
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="MelosysYggdrasilIngenKlarPod", alertstate="firing"}[130m])
+        eval_time: 130m
+        exp_samples: []
+
+  - name: a yggdrasil deploy with a full index gives one alert, which ends when the pod is ready
     interval: 1m
     input_series:
       - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-yggdrasil"}'
         values: "1x10 0x94 1x100"
-      - series: 'kube_deployment_spec_replicas{namespace="teammelosys", deployment="melosys-yggdrasil"}'
-        values: "1x210"
-      - series: 'kube_deployment_status_observed_generation{namespace="teammelosys", deployment="melosys-yggdrasil"}'
-        values: "7x10 8x200"
-    promql_expr_test:
-      - expr: count_over_time(ALERTS{alertname="MelosysYggdrasilIngenKlarPod"}[200m])
-        eval_time: 200m
-        exp_samples: []
-
-  - name: yggdrasil that is still not ready after its deploy window fires
-    interval: 1m
-    input_series:
-      - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-yggdrasil"}'
-        values: "1x10 0x200"
-      - series: 'kube_deployment_status_observed_generation{namespace="teammelosys", deployment="melosys-yggdrasil"}'
-        values: "7x10 8x200"
     promql_expr_test:
       - expr: count by (alertname, alertstate) (ALERTS{alertname="MelosysYggdrasilIngenKlarPod"})
-        eval_time: 130m
-        exp_samples:
-          - labels: '{alertname="MelosysYggdrasilIngenKlarPod", alertstate="firing"}'
-            value: 1
-
-  - name: yggdrasil unready without a deploy fires after fifteen minutes
-    interval: 1m
-    input_series:
-      - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-yggdrasil"}'
-        values: "1x10 0x100"
-      - series: 'kube_deployment_status_observed_generation{namespace="teammelosys", deployment="melosys-yggdrasil"}'
-        values: "7x110"
-    promql_expr_test:
-      - expr: count by (alertname, alertstate) (ALERTS{alertname="MelosysYggdrasilIngenKlarPod"})
-        eval_time: 24m
+        eval_time: 54m
         exp_samples:
           - labels: '{alertname="MelosysYggdrasilIngenKlarPod", alertstate="pending"}'
             value: 1
       - expr: count by (alertname, alertstate) (ALERTS{alertname="MelosysYggdrasilIngenKlarPod"})
-        eval_time: 27m
+        eval_time: 57m
         exp_samples:
           - labels: '{alertname="MelosysYggdrasilIngenKlarPod", alertstate="firing"}'
             value: 1
+      - expr: count by (alertname, alertstate) (ALERTS{alertname="MelosysYggdrasilIngenKlarPod"})
+        eval_time: 105m
+        exp_samples:
+          - labels: '{alertname="MelosysYggdrasilIngenKlarPod", alertstate="firing"}'
+            value: 1
+      - expr: count by (alertname, alertstate) (ALERTS{alertname="MelosysYggdrasilIngenKlarPod"})
+        eval_time: 106m
+        exp_samples: []
 
-  # Scaling is a change to the Deployment too, so it moves the generation.
-  - name: yggdrasil scaled to zero fires after fifteen minutes
+  # One outage, one alert: a window of N minutes holds N firing samples.
+  - name: a restart every 25 minutes is one unbroken alert
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
+        values: "0x24 1x24 2x24 3x24 4x24 5x24 6x24 7x24 8x24 9x24 10x24 11x24 12x24 13x24 14x24 15x24 16x24 17x24 18x24 19x24 20x24 21x24 22x24 23x24"
+    promql_expr_test:
+      - expr: sum(count_over_time(ALERTS{alertname="MelosysMuninnStarterPaaNytt", alertstate="firing"}[515m]))
+        eval_time: 595m
+        exp_samples:
+          - labels: '{}'
+            value: 515
+
+  - name: a restart every 30 minutes is one unbroken alert, from two hours in
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-yggdrasil-76bf44c964-wb5sg", container="melosys-yggdrasil"}'
+        values: "0x29 1x29 2x29 3x29 4x29 5x29 6x29 7x29 8x29 9x29 10x29 11x29 12x29 13x29 14x29 15x29 16x29 17x29 18x29 19x29"
+    promql_expr_test:
+      - expr: sum(count_over_time(ALERTS{alertname="MelosysYggdrasilStarterPaaNytt", alertstate="firing"}[475m]))
+        eval_time: 595m
+        exp_samples:
+          - labels: '{}'
+            value: 475
+
+  # Four restarts in six hours come and go at this pace.
+  - name: a restart every 110 minutes is one unbroken alert
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
+        values: "0x109 1x109 2x109 3x109 4x109 5x109 6x109 7x109 8x109 9x109 10x109 11x109 12x109 13x109"
+    promql_expr_test:
+      - expr: sum(count_over_time(ALERTS{alertname="MelosysMuninnStarterPaaNytt", alertstate="firing"}[1000m]))
+        eval_time: 1500m
+        exp_samples:
+          - labels: '{}'
+            value: 1000
+
+  # Each restart makes the pod ready for a moment, so the ready rule stays silent.
+  - name: a login proxy that restarts every 5 minutes fires with its own name
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-muninn"}'
+        values: "1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0 1x3 0"
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
+        values: "0x119"
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="wonderwall"}'
+        values: "0x4 1x4 2x4 3x4 4x4 5x4 6x4 7x4 8x4 9x4 10x4 11x4 12x4 13x4 14x4 15x4 16x4 17x4 18x4 19x4 20x4 21x4 22x4 23x4"
+    promql_expr_test:
+      - expr: count by (pod, container) (ALERTS{alertname="MelosysMuninnStarterPaaNytt", alertstate="firing"})
+        eval_time: 30m
+        exp_samples:
+          - labels: '{container="wonderwall", pod="melosys-muninn-7d9f6c5b4d-x2v8k"}'
+            value: 1
+      - expr: count_over_time(ALERTS{alertname="MelosysMuninnIngenKlarPod", alertstate="firing"}[115m])
+        eval_time: 115m
+        exp_samples: []
+
+  # texas is one (restartPolicy Always), and has its own metric.
+  - name: a sidecar that runs as an init container fires too
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_init_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="texas"}'
+        values: "0x4 1x4 2x4 3x4 4x4 5x4 6x4 7x4 8x4 9x4 10x4 11x4 12x4 13x4 14x4 15x4 16x4 17x4 18x4 19x4 20x4 21x4 22x4 23x4"
+    promql_expr_test:
+      - expr: count by (pod, container) (ALERTS{alertname="MelosysMuninnStarterPaaNytt", alertstate="firing"})
+        eval_time: 30m
+        exp_samples:
+          - labels: '{container="texas", pod="melosys-muninn-7d9f6c5b4d-x2v8k"}'
+            value: 1
+
+  - name: one restart a day gives no alert
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
+        values: "0x1439 1x1439 2x1439 3x1439"
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="MelosysMuninnStarterPaaNytt"}[5700m])
+        eval_time: 5700m
+        exp_samples: []
+
+  - name: three restarts in six hours give no alert
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
+        values: "1x60 2x100 3x100 4x400"
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="MelosysMuninnStarterPaaNytt"}[650m])
+        eval_time: 650m
+        exp_samples: []
+
+  - name: another app or job with the same prefix is not this app
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-provision-x7k2p", container="provision"}'
+        values: "0x4 1x4 2x4 3x4 4x4 5x4 6x4 7x4 8x4 9x4 10x4 11x4 12x4 13x4 14x4 15x4 16x4 17x4 18x4 19x4 20x4 21x4 22x4 23x4"
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-kopi-7d9f6c5b4d-x2v8k", container="melosys-muninn-kopi"}'
+        values: "0x4 1x4 2x4 3x4 4x4 5x4 6x4 7x4 8x4 9x4 10x4 11x4 12x4 13x4 14x4 15x4 16x4 17x4 18x4 19x4 20x4 21x4 22x4 23x4"
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="MelosysMuninnStarterPaaNytt"}[115m])
+        eval_time: 115m
+        exp_samples: []
+
+  # Five restarts in 40 minutes, then the pod stays up.
+  - name: the alert ends within four hours of the last restart
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
+        values: "0x7 1x7 2x7 3x7 4x7 5x7 5x500"
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="MelosysMuninnStarterPaaNytt", alertstate="firing"})
+        eval_time: 150m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: ALERTS{alertname="MelosysMuninnStarterPaaNytt"}
+        eval_time: 285m
+        exp_samples: []
+
+  # The new pod is a new alert; the old one lasts until it is there.
+  - name: a redeploy during a crash loop leaves no gap
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
+        values: "0x7 1x7 2x7 3x7 4x7 5x7 6x7 7x7 stale"
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-66c4f9d7bb-q5zlt", container="melosys-muninn"}'
+        values: "_x64 0x7 1x7 2x7 3x7 4x7 5x7 6x7 7x7 8x7 9x7 10x7 11x7 12x7 13x7 14x7 15x7 16x7 17x7 18x7 19x7"
+    promql_expr_test:
+      - expr: count_over_time(count(ALERTS{alertname="MelosysMuninnStarterPaaNytt", alertstate="firing"})[170m:1m])
+        eval_time: 200m
+        exp_samples:
+          - labels: '{}'
+            value: 170
+
+  # Down from minute 10, redeployed at 70, 130 and 190. A deploy moves the
+  # Deployment's generation.
+  - name: a redeploy during an outage does not resolve the yggdrasil alert
     interval: 1m
     input_series:
       - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-yggdrasil"}'
-        values: "1x10 0x100"
-      - series: 'kube_deployment_spec_replicas{namespace="teammelosys", deployment="melosys-yggdrasil"}'
-        values: "1x10 0x100"
+        values: "1x9 0x290"
       - series: 'kube_deployment_status_observed_generation{namespace="teammelosys", deployment="melosys-yggdrasil"}'
-        values: "7x10 8x100"
+        values: "7x69 8x59 9x59 10x110"
+    promql_expr_test:
+      - expr: sum(count_over_time(ALERTS{alertname="MelosysYggdrasilIngenKlarPod", alertstate="firing"}[230m]))
+        eval_time: 290m
+        exp_samples:
+          - labels: '{}'
+            value: 230
+
+  # Down again at minute 40: the alert comes 45 minutes after that.
+  - name: a yggdrasil deploy that is ready from minute 20 to 39 and then breaks
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-yggdrasil"}'
+        values: "1x4 0x14 1x19 0x100"
+      - series: 'kube_deployment_status_observed_generation{namespace="teammelosys", deployment="melosys-yggdrasil"}'
+        values: "7x4 8x140"
     promql_expr_test:
       - expr: count by (alertname, alertstate) (ALERTS{alertname="MelosysYggdrasilIngenKlarPod"})
-        eval_time: 27m
+        eval_time: 84m
+        exp_samples:
+          - labels: '{alertname="MelosysYggdrasilIngenKlarPod", alertstate="pending"}'
+            value: 1
+      - expr: count by (alertname, alertstate) (ALERTS{alertname="MelosysYggdrasilIngenKlarPod"})
+        eval_time: 86m
         exp_samples:
           - labels: '{alertname="MelosysYggdrasilIngenKlarPod", alertstate="firing"}'
             value: 1
