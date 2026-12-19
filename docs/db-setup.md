@@ -241,7 +241,7 @@ or, after `Done. Applied N migration(s).`, in step 3; on every later boot it
 comes in step 1. The fix is a new muninn release with a NEW migration that
 creates the table. An applied migration never runs again, editing it included.
 If a table was dropped by hand and held data, restore it from a backup
-instead; a new migration gives back an empty table.
+([drift-uten-eier.md](drift-uten-eier.md), «Gjenopprett databasen») instead; a new migration gives back an empty table.
 
 Read a refusal in the new pod's log:
 `kubectl --context prod-gcp -n teammelosys logs <new pod>` (by the pod's name,

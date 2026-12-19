@@ -132,6 +132,10 @@ have nothing to catch.
 
 ## Deploying
 
+New here, and the person who usually runs this is away? Start with
+[docs/drift-uten-eier.md](docs/drift-uten-eier.md) (in Norwegian): deploy, roll
+back, check that it worked, and restore the database.
+
 `workflow_dispatch` with a muninn tag or a **40-character commit SHA**. The
 guard is positive rather than a list of names to refuse: it fetches the remote's
 ref list once and compares exact fields, so a branch, a `refs/heads/…` spelling

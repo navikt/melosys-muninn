@@ -111,6 +111,17 @@ spec:
         tier: {{ db_tier }}
         diskAutoresize: true
         cascadingDelete: false
+        # Backups. Restoring one: docs/drift-uten-eier.md. The hour (UTC) and
+        # the two sevens are the platform's defaults, written out. Deleted chat
+        # rows stay restorable for up to seven more days through them, so keep
+        # both numbers small.
+        autoBackupHour: 2
+        retainedBackups: 7
+        transactionLogRetentionDays: 7
+        # Restore to a point between two nightly backups. Off by default in
+        # nais. Turning this on OR off restarts the database, and turning it off
+        # deletes the logs it restores from.
+        pointInTimeRecovery: true
         databases:
           - name: {{ db_name }}
             # This is what makes the platform inject DB_URL (rather than

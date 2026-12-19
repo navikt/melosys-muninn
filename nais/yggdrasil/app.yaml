@@ -63,6 +63,12 @@ spec:
         tier: {{ db_tier }}
         diskAutoresize: true
         cascadingDelete: false
+        # The platform's defaults, written out. The database holds only an
+        # index of public repos, which the next deploy rebuilds, so nothing here
+        # needs a backup; nais has no field that turns the nightly one off.
+        autoBackupHour: 2
+        retainedBackups: 7
+        pointInTimeRecovery: false
         databases:
           - name: {{ db_name }}
             # Makes nais inject DB_URL (with sslcert, sslkey, sslrootcert and
