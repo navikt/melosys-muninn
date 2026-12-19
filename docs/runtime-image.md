@@ -104,38 +104,47 @@ On macOS, `sha256sum` is `/sbin/sha256sum`. A missing `scripts.start` makes `jq 
 `.github/workflows/trivy-vakt.yml` scans the deployed image of both apps every
 Monday with the gate's scanner, rules and exception lists. It opens one issue
 per app when the gate would now stop on that image, when an exception ends
-within 14 days or has ended, or when it is uncertain which image runs. The next
-scans update the same issue and comment on it only when what it reports changes.
-They close it when there is nothing left. The workflow replaces the issue text,
-so write in a comment. If an app has several open issues from the workflow, the
-oldest is kept and the others are closed as duplicates.
+within 14 days or has ended, when it is uncertain which image runs, or when the
+scan could not run. The next scans update the same issue and comment on it only when what it reports changes.
+They close it when a scan finds nothing to assess and it is certain which image
+runs. The workflow replaces the issue text, so write in a comment. If an app has
+several open issues from the workflow, the oldest is kept and the others are
+closed as duplicates.
 
-- **Which image.** The digest in the log of the newest deploy attempt that got
-  through the "Deploy to nais" step. Re-runs count by attempt, so a failed
+- **Which image.** The digest in the log of the deploy attempt whose "Deploy to
+  nais" step went through last. That is not always the one that started last:
+  two deploys can run at the same time. If both went through, the one that
+  finished last counts as deployed. Re-runs count by attempt, so a failed
   re-run of a good deploy does not hide the good one. The workflow has no
   cluster access, so it does not see a rollback made outside the deploy
   workflows. GitHub keeps logs for 90 days; after that the job fails until the
   app is deployed again.
-- **Uncertain image.** A newer attempt that stopped in "Deploy to nais", or is
-  still running, may have changed the pod. The issue then says so and links to
-  that attempt, the scan covers the last deploy that went through, and the issue
-  stays open until a new deploy has gone through.
-- **What is public.** The issue says only that there are new findings and links
-  to the run log. It leaves out their names, number and severity and the image
-  digest, because `SECURITY.md` keeps security problems out of public issues and
-  an issue is readable and indexed without a login. The log needs a GitHub
-  login, and each deploy already prints the same findings to its own. A hidden
-  SHA-256 in the issue tells the next scan whether the findings changed;
-  somebody who guesses the exact set can confirm the guess with it. Exceptions
-  are named: the lists are in this repo.
+- **Uncertain image.** An attempt that is still running may change the pod. So
+  may one that stopped in "Deploy to nais", unless it ended before the deployed
+  one started. The issue then says so and links to each such attempt, the scan
+  covers the last deploy that went through, and a clean scan does not close the
+  issue. If all the attempts are finished, the image is certain again after a new
+  deploy has gone through.
+- **What is public.** The text of the issue says only that there are findings
+  and links to the run log. It leaves out their names, number and severity and
+  the image digest, because `SECURITY.md` keeps security problems out of public
+  issues and an issue is indexed. The findings are not secret: any GitHub login
+  can open the log and read severity, package and CVE there. A hidden SHA-256 in
+  the issue tells the next scan whether the findings changed. With one or two
+  findings, trying the known ones against it takes under a second and gives the
+  same three facts without a login. Exceptions are named: the lists are in this
+  repo.
 - **Green means scanned.** A failed pull, a failed scan, an empty report or a
   malformed list makes the job red. The app's issue then says since when the app
   has not been scanned, the usual reason and what to do; what it already said
   about findings stays below. It gets one comment per kind of failure, not one
-  per week. The next scan that completes removes the text.
-- **When only the red job tells.** If GitHub's API or the workflow's token
-  fails, nothing can be written to the issue. GitHub mails a failed scheduled
-  run only to
+  per week. If the scan went through but its issue could not be updated, the job
+  is red too, and the issue says that instead. The next scan with something to
+  report removes the text; a clean one closes the issue with the text still in it.
+- **When only the red job tells.** Nothing is written to the issue when GitHub's
+  API or the workflow's token fails, when the job is cancelled or reaches its
+  40-minute limit, or when it fails in "Set up job". GitHub mails a failed
+  scheduled run only to
   [the person who created the workflow or last changed its cron line](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs),
   or who last turned it on again.
 - **GitHub stops schedules** in a public repo after 60 days without repository

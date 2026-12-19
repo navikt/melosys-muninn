@@ -10,9 +10,12 @@ through the team's internal channel. For NAV-wide coordinated disclosure, use
 the contact in NAV's <https://www.nav.no/.well-known/security.txt>.
 
 The one exception is automated: `.github/workflows/trivy-vakt.yml` opens a
-public issue when its weekly scan of a deployed image has new findings, and the
-issue leaves out which findings they are, how many, how severe, and the image
-digest.
+public issue when its weekly scan of a deployed image has findings that the
+deploy gate stops on, when an exception in a Trivy list has ended or ends within
+14 days, when it is uncertain which image runs, or when the scan could not run
+or its issue could not be updated. The text does not name the findings, their
+number or severity, or the image digest, but a hidden checksum in it gives a
+short list of findings away (`docs/runtime-image.md`, "The weekly scan").
 
 ## What is in scope
 

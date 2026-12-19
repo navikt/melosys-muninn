@@ -5,7 +5,7 @@ name: trivy-vakt
 # scans only when somebody deploys; this finds what was published since.
 #
 # One issue per app when the deploy gate would now stop on its image, when an
-# exception ends within 14 days or has ended, or when a newer deploy may have
+# exception ends within 14 days or has ended, or when another deploy may have
 # changed the running image. An open issue is updated, never duplicated, and
 # closed by a clean scan of an image that is known to be the running one. The
 # issue says that there are findings; which ones stays in this run's log, where
@@ -13,7 +13,7 @@ name: trivy-vakt
 #
 # A green run means the scan ran. Anything that stops it, an empty report
 # included, makes the job red, and the issue says since when the app has not
-# been scanned. Tested by scripts/trivy-vakt.test.ts.
+# been scanned. A scan whose issue could not be updated is red too. Tested by scripts/trivy-vakt.test.ts.
 
 on:
   schedule:
@@ -38,7 +38,7 @@ defaults:
 
 jobs:
   skann:
-    # The last step finds the app's last green job by this name.
+    # The last step finds the app's earlier jobs by this name.
     name: skann ${{ matrix.app }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -81,10 +81,11 @@ jobs:
       # sequences in the latter.
       #
       # Attempts, not runs: the list has only a run's latest attempt, and an
-      # earlier one may have deployed. From the newest attempt down, one that
-      # stopped before "Deploy to nais" changed nothing, and one that got through
-      # that step is the running image. Any other may have changed the pod: it
-      # goes into usikker.md, which keeps the issue open.
+      # earlier one may have deployed. The running image is from the attempt
+      # whose "Deploy to nais" went through last: two deploys can overlap. An
+      # attempt that stopped before that step changed nothing. Any other that is
+      # unfinished, or ended after the chosen one started, may have changed the
+      # pod: it goes into usikker.md, which keeps the issue open.
       - name: Find the deployed image
         id: bilde
         env:
@@ -93,44 +94,43 @@ jobs:
         run: |
           FORSOK="$RUNNER_TEMP/forsok.json"
           USIKKER="$RUNNER_TEMP/usikker.md"
-          : > "$USIKKER"
           gh api "repos/$GH_REPO/actions/workflows/$DEPLOY_WORKFLOW/runs?per_page=100" > "$RUNNER_TEMP/runs.json" || {
             echo "::error::could not list the runs of $DEPLOY_WORKFLOW"; exit 1
           }
-          jq -c '.workflow_runs[]' "$RUNNER_TEMP/runs.json" > "$FORSOK"
-          # An earlier attempt is newer than the last success only if its run's latest attempt is.
-          jq -r '([.workflow_runs[] | select(.conclusion == "success") | .run_started_at] | max // "") as $t
-                 | .workflow_runs[] | select(.run_started_at > $t) | .id as $id | range(1; .run_attempt) | "\($id) \(.)"' \
-            "$RUNNER_TEMP/runs.json" > "$RUNNER_TEMP/eldre.txt"
+          # Only runs that may have ended after the chosen attempt started.
+          # updated_at is not before a run's end, created_at not after any attempt's start.
+          jq -r '.workflow_runs
+                 | ([.[] | select(.conclusion == "success") | .run_started_at] | max // "") as $siste
+                 | ([.[] | select(.updated_at >= $siste) | .created_at] | min // "") as $fra
+                 | .[] | select(.status != "completed" or .updated_at >= $fra) | .id as $id | range(1; .run_attempt + 1) | "\($id) \(.)"' \
+            "$RUNNER_TEMP/runs.json" > "$RUNNER_TEMP/rekke.txt"
+          : > "$FORSOK"
           while read -r ID N; do
-            gh api "repos/$GH_REPO/actions/runs/$ID/attempts/$N" >> "$FORSOK" || {
+            URL="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$ID/attempts/$N"
+            gh api "repos/$GH_REPO/actions/runs/$ID/attempts/$N" > "$RUNNER_TEMP/ett.json" || {
               echo "::error::could not read attempt $N of run $ID"; exit 1
             }
-          done < "$RUNNER_TEMP/eldre.txt"
-          jq -rs 'sort_by(.run_started_at) | reverse[] | "\(.id) \(.run_attempt) \(.status) \(.conclusion)"' "$FORSOK" > "$RUNNER_TEMP/rekke.txt"
-
-          DEPLOY_URL=""
-          while read -r ID N STATUS RESULTAT; do
-            URL="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$ID/attempts/$N"
-            if [ "$RESULTAT" = success ]; then DEPLOY_URL="$URL"; break; fi
-            if [ "$STATUS" != completed ]; then
-              HVORFOR="er ikke ferdig"
-            else
-              gh api "repos/$GH_REPO/actions/runs/$ID/attempts/$N/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" || {
-                echo "::error::could not read the steps of $URL"; exit 1
-              }
-              STEG=$(jq -r '[.jobs[].steps[]? | select(.name == "Deploy to nais") | .conclusion // "ukjent"] | join(",")' "$RUNNER_TEMP/jobs.json")
-              case "$STEG" in
-                skipped) continue ;;
-                success) DEPLOY_URL="$URL"; break ;;
-                "" | ukjent) HVORFOR="stoppet, og det går ikke å se om «Deploy to nais» kjørte" ;;
-                *) HVORFOR="stoppet i «Deploy to nais» ($STEG)" ;;
-              esac
-            fi
-            echo "  - [Denne kjøringen]($URL) $HVORFOR." >> "$USIKKER"
-            echo "::warning::$URL is newer and may have changed the pod ($STATUS, $RESULTAT); scanning the last deploy that went through"
+            gh api "repos/$GH_REPO/actions/runs/$ID/attempts/$N/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" || {
+              echo "::error::could not read the steps of $URL"; exit 1
+            }
+            jq -c --arg url "$URL" --slurpfile j "$RUNNER_TEMP/jobs.json" '
+              ([$j[0].jobs[].steps[]? | select(.name == "Deploy to nais")][0]) as $steg
+              | {id, n: .run_attempt, url: $url, start: .run_started_at,
+                 slutt: ($steg.completed_at // $j[0].jobs[0].completed_at // .updated_at),
+                 deploy: (if .status != "completed" then "uferdig" else $steg.conclusion // "ukjent" end)}' \
+              "$RUNNER_TEMP/ett.json" >> "$FORSOK"
           done < "$RUNNER_TEMP/rekke.txt"
-          [ -n "$DEPLOY_URL" ] || { echo "::error::no successful run among the last 100 of $DEPLOY_WORKFLOW — cannot tell what is deployed"; exit 1; }
+
+          VALGT=$(jq -cs 'map(select(.deploy == "success")) | max_by(.slutt) // empty' "$FORSOK")
+          [ -n "$VALGT" ] || { echo "::error::no successful run among the last 100 of $DEPLOY_WORKFLOW got through «Deploy to nais» — cannot tell what is deployed"; exit 1; }
+          read -r ID N DEPLOY_URL <<< "$(jq -r '"\(.id) \(.n) \(.url)"' <<< "$VALGT")"
+          jq -rs --argjson v "$VALGT" 'sort_by(.start) | reverse[]
+                 | select(.deploy == "uferdig" or (.deploy != "success" and .deploy != "skipped" and .slutt >= $v.start))
+                 | "  - [Denne kjøringen](\(.url)) \({uferdig: "er ikke ferdig", ukjent: "stoppet, og det går ikke å se om «Deploy to nais» kjørte"}[.deploy] // "stoppet i «Deploy to nais» (\(.deploy))")."' \
+            "$FORSOK" > "$USIKKER"
+          while read -r LINJE; do
+            echo "::warning::uncertain which image runs; scanning $DEPLOY_URL: $LINJE"
+          done < "$USIKKER"
           gh run view "$ID" --attempt "$N" --log > "$RUNNER_TEMP/deploy.log" || {
             echo logg > "$RUNNER_TEMP/aarsak"
             echo "::error::could not read the log of $DEPLOY_URL — GitHub keeps logs for 90 days, so an older deploy needs a new one before it can be scanned"; exit 1
@@ -194,6 +194,7 @@ jobs:
           jq -c --arg today "$TODAY" 'def epoch: strptime("%Y-%m-%d") | mktime;
             [.[] | select((.until | epoch) - ($today | epoch) <= 14 * 86400) | {cve, packages, until, utlopt: (.until < $today)}]' "deploy/$UNNTAK" > "$DIR/utloper.json"
           jq -r '.[] | "exception \(if .utlopt then "expired after" else "ends" end) \(.until): \(.cve) (\(.packages | join(", ")))"' "$DIR/utloper.json"
+          : > "$RUNNER_TEMP/skannet" # the last step tells by it whether the scan went through
 
       - name: Open, update or close the issue
         env:
@@ -219,10 +220,11 @@ jobs:
           UTGAR=$(jq -r '.[] | select(.utlopt | not) | "  - \(.cve) (\(.packages | join(", "))), gjelder til og med \(.until)"' "$DIR/utloper.json")
           UTLOPT=$(jq -r '.[] | select(.utlopt) | "  - \(.cve) (\(.packages | join(", "))), gikk ut etter \(.until)"' "$DIR/utloper.json")
           if [ "$BLOCKING" -eq 0 ] && [ -z "$UTGAR$UTLOPT$USIKKER" ]; then
+            echo "$APP: nothing to report"
             for N in $(jq '.[].number' "$DIR/egne.json"); do
               gh issue close "$N" --comment "Ingen blokkerende funn, og ingen unntak som har gått ut eller går ut innen 14 dager, i [denne skanningen]($RUN_URL)."
             done
-            echo "$APP: nothing to report"; exit 0
+            exit 0
           fi
 
           # An edit notifies nobody, a comment does: comment only when what the
@@ -236,7 +238,7 @@ jobs:
             echo "Den ukentlige Trivy-skanningen av \`$APP\` har noe som må vurderes."
             echo
             if [ -n "$USIKKER" ]; then
-              echo "- **Det er usikkert hvilket bilde som kjører.** Skanningen gjelder [siste deploy som sikkert gikk gjennom]($DEPLOY_URL), men noe nyere kan ha byttet bildet. Issuen blir stående åpen til en ny deploy har gått gjennom."
+              echo "- **Det er usikkert hvilket bilde som kjører.** Skanningen gjelder [siste deploy som sikkert gikk gjennom]($DEPLOY_URL), men forsøkene under kan ha byttet bildet. Er alle ferdige, må appen deployes på nytt før det er sikkert igjen."
               printf '%s\n' "$USIKKER"
             else
               echo "- **Skannet bilde:** det fra [denne deployen]($DEPLOY_URL)."
@@ -253,7 +255,7 @@ jobs:
               printf '%s\n' "$UTGAR"
             fi
             echo
-            echo "Hva som kan gjøres, står i [docs/runtime-image.md]($DOC). Issuen oppdateres ved hver skanning og lukkes når en skanning er ren. Skriv i en kommentar, ikke her: teksten blir erstattet."
+            echo "Hva som kan gjøres, står i [docs/runtime-image.md]($DOC). Issuen oppdateres ved hver skanning og lukkes når en skanning ikke finner noe å vurdere og det er sikkert hvilket bilde som kjører. Skriv i en kommentar, ikke her: teksten blir erstattet."
           } > "$DIR/issue.md"
 
           if [ -z "$NR" ]; then
@@ -273,26 +275,31 @@ jobs:
       # GitHub mails a red scheduled run only to the person who created the
       # workflow or last changed its cron line, so the issue says it too. The
       # text goes on top and the rest of the issue stays. The job is still red.
-      # When GitHub's API or the token fails, the red job is all there is.
-      - name: Say in the issue that the scan failed
+      # docs/runtime-image.md says when the red job is all there is.
+      - name: Say in the issue that the run failed
         if: failure()
         run: |
           DIR="$RUNNER_TEMP/feilet"
           mkdir -p "$DIR"
           MERKE="<!-- trivy-vakt:$APP -->"
-          gh api "repos/$GH_REPO/actions/workflows/trivy-vakt.yml/runs?per_page=100" > "$DIR/runs.json" || {
-            echo "::error::could not list this workflow's runs"; exit 1
-          }
-          jq -r '.workflow_runs[].id' "$DIR/runs.json" > "$DIR/runs.txt"
+          FEIL=$(cat "$RUNNER_TEMP/aarsak" 2> /dev/null || echo annet)
+          [ ! -e "$RUNNER_TEMP/skannet" ] || FEIL=issue
           SIST=""
-          while read -r ID; do
-            # filter=all: a later attempt of a green job may have failed.
-            gh api "repos/$GH_REPO/actions/runs/$ID/jobs?filter=all&per_page=100" > "$DIR/jobs.json" || {
-              echo "::error::could not read the jobs of run $ID"; exit 1
-            }
-            SIST=$(jq -r --arg n "skann $APP" '[.jobs[] | select(.name == $n and .conclusion == "success") | .completed_at[:10]] | max // ""' "$DIR/jobs.json")
-            [ -z "$SIST" ] || break
-          done < "$DIR/runs.txt"
+          if [ "$FEIL" != issue ]; then
+            if gh api "repos/$GH_REPO/actions/workflows/trivy-vakt.yml/runs?per_page=100" > "$DIR/runs.json"; then
+              for ID in $(jq '.workflow_runs[].id' "$DIR/runs.json"); do
+                # filter=all: a later attempt may have failed. The step, not the
+                # job: a job is red too when only the issue failed.
+                gh api "repos/$GH_REPO/actions/runs/$ID/jobs?filter=all&per_page=100" > "$DIR/jobs.json" || { SIST=ukjent; break; }
+                SIST=$(jq -r --arg n "skann $APP" '[.jobs[] | select(.name == $n) | .steps[]?
+                  | select(.name == "Evaluate the report" and .conclusion == "success") | .completed_at[:10]] | max // ""' "$DIR/jobs.json")
+                [ -z "$SIST" ] || break
+              done
+            else
+              SIST=ukjent
+            fi
+            [ "$SIST" != ukjent ] || echo "::warning::could not find when $APP was last scanned"
+          fi
           gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" > "$DIR/issues.json" || {
             echo "::error::could not list the open issues"; exit 1
           }
@@ -302,25 +309,36 @@ jobs:
           NR=$(jq -r '.[0].number // ""' "$DIR/egne.json")
           jq -r '.[0].body // "" | gsub("<!-- vaktfeil:[a-z]+ -->[\\s\\S]*?<!-- /vaktfeil -->\\s*"; "") | sub("\\s+$"; "")' "$DIR/egne.json" > "$DIR/resten.md"
 
-          FEIL=$(cat "$RUNNER_TEMP/aarsak" 2> /dev/null || echo annet)
+          IGJEN="start trivy-vakt på nytt under Actions"
+          HVA="\`$APP\` ble ikke skannet i [denne kjøringen]($RUN_URL)."
+          UNDER="er fra en tidligere skanning"
+          if [ "$FEIL" = issue ]; then
+            HVA="\`$APP\` ble skannet i [denne kjøringen]($RUN_URL), men issuen ble ikke ferdig oppdatert."
+            UNDER="kan være fra en tidligere skanning" # the edit may have gone through
+          fi
           {
             echo "<!-- vaktfeil:$FEIL -->"
-            if [ -n "$SIST" ]; then
-              echo "**\`$APP\` er ikke skannet siden $SIST.** Den ukentlige skanningen stoppet i [denne kjøringen]($RUN_URL)."
-            else
-              echo "**Fant ingen fullført skanning av \`$APP\`.** Den ukentlige skanningen stoppet i [denne kjøringen]($RUN_URL)."
-            fi
+            case "$FEIL:$SIST" in
+              issue:*) echo "**\`$APP\` ble skannet, men issuen ble ikke ferdig oppdatert.** Loggen fra [denne kjøringen]($RUN_URL) viser hva skanningen fant." ;;
+              *:ukjent) echo "**\`$APP\` ble ikke skannet, og datoen for siste skanning er ukjent.** Den ukentlige skanningen stoppet i [denne kjøringen]($RUN_URL)." ;;
+              *:) echo "**Fant ingen fullført skanning av \`$APP\`.** Den ukentlige skanningen stoppet i [denne kjøringen]($RUN_URL)." ;;
+              *) echo "**\`$APP\` er ikke skannet siden $SIST.** Den ukentlige skanningen stoppet i [denne kjøringen]($RUN_URL)." ;;
+            esac
             echo
-            if [ "$FEIL" = logg ]; then
-              echo "- **Vanlig årsak:** Vakten leser hvilket bilde som kjører, i loggen fra siste deploy. GitHub sletter logger etter 90 dager."
-              echo "- **Hva som må gjøres:** Deploy \`$APP\` på nytt, så kan neste skanning lese den nye loggen. Er siste deploy nyere enn 90 dager, start trivy-vakt på nytt under Actions."
-            else
-              echo "- **Vanlig årsak:** En midlertidig feil hos GitHub, Nais eller Trivy, eller en feil i \`$UNNTAK\`."
-              echo "- **Hva som må gjøres:** Se hvorfor kjøringen stoppet. Rett unntakslista hvis feilen er der, og start trivy-vakt på nytt under Actions."
-            fi
+            case "$FEIL" in
+              issue)
+                echo "- **Vanlig årsak:** En midlertidig feil hos GitHub."
+                echo "- **Hva som må gjøres:** Les loggen, og $IGJEN for å få oppdatert issuen." ;;
+              logg)
+                echo "- **Vanlig årsak:** Vakten leser hvilket bilde som kjører, i loggen fra siste deploy. GitHub sletter logger etter 90 dager."
+                echo "- **Hva som må gjøres:** Deploy \`$APP\` på nytt, så kan neste skanning lese den nye loggen. Er siste deploy nyere enn 90 dager, $IGJEN." ;;
+              *)
+                echo "- **Vanlig årsak:** En midlertidig feil hos GitHub, Nais eller Trivy, eller en feil i \`$UNNTAK\`."
+                echo "- **Hva som må gjøres:** Se hvorfor kjøringen stoppet. Rett unntakslista hvis feilen er der, og $IGJEN." ;;
+            esac
             echo
             if grep -q '<!-- funn:' "$DIR/resten.md"; then
-              echo "Det som står under, er fra en tidligere skanning."
+              echo "Det som står under, $UNDER."
               echo
             fi
             echo "<!-- /vaktfeil -->"
@@ -332,7 +350,7 @@ jobs:
           else
             # One comment per kind of failure, not one per week.
             if ! jq -e --arg f "<!-- vaktfeil:$FEIL -->" '.[0].body | contains($f)' "$DIR/egne.json" > /dev/null; then
-              gh issue comment "$NR" --body "\`$APP\` ble ikke skannet i [denne kjøringen]($RUN_URL). Se øverst i issuen."
+              gh issue comment "$NR" --body "$HVA Se øverst i issuen."
             fi
             gh issue edit "$NR" --body-file "$DIR/issue.md"
           fi
