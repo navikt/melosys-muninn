@@ -32,8 +32,8 @@ holds code that runs in production. It contains:
 - in `scripts/`, the wiki publishing script (`scripts/publiser-felles-wiki.ts`,
   also copied into the muninn image), the deploy helper `scripts/deploy.sh`,
   and tests;
-- four GitHub Actions workflows: `deploy.yml`, `deploy-yggdrasil.yml`,
-  `step-zero.yml` and `fnr-guard.yml`.
+- five GitHub Actions workflows: `deploy.yml`, `deploy-yggdrasil.yml`,
+  `step-zero.yml`, `fnr-guard.yml` and `trivy-vakt.yml`.
 
 muninn and yggdrasil themselves are built from their own public repositories.
 No ref is pinned in this repo: each deploy run is dispatched by hand with the

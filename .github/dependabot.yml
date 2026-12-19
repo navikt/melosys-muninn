@@ -1,0 +1,31 @@
+# Version updates for the actions the workflows use. Dependabot bumps a SHA pin
+# together with its `# vX.Y.Z` comment.
+#
+# No `docker` entry:
+#   - Dockerfile.nais and Dockerfile.yggdrasil pin the team's private GAR mirror
+#     of dhi-bun. Reading it needs a Workload Identity grant for Dependabot that
+#     does not exist, and the mirror only has the tags somebody copied into it by
+#     hand (docs/runtime-image.md, "The mirror in GAR").
+#   - build/echo/Dockerfile follows the floating `oven/bun:1-debian`.
+# trivy-vakt.yml reports findings in the deployed images instead.
+#
+# No `bun` entry: the repo has no package.json.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Europe/Oslo
+    open-pull-requests-limit: 3
+    # The trailing space stops Dependabot from adding a colon: "TEK Bump …".
+    commit-message:
+      prefix: "TEK "
+    # A major bump gets its own pull request: no CI job runs the deploy
+    # workflows, so it has to be read.
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]

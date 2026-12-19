@@ -62,9 +62,9 @@ digest equals the upstream one. To move to a new DHI release:
    moved on purpose. The yggdrasil image is described in
    [yggdrasil.md](yggdrasil.md).
 
-The mirror does not update itself. Until a digest updater and a daily rescan
-exist (PR 2b in the mimir plan), a new CVE in a base package surfaces only on
-the next deploy's scan.
+The mirror does not update itself, and nothing proposes a new digest. A new CVE
+in a base package surfaces on the next deploy's scan or in
+[the weekly scan](#the-weekly-scan), whichever comes first.
 
 ## What the deploy checks before it deploys
 
@@ -98,6 +98,28 @@ printf 'sha256 Dockerfile %s\nsha256 scripts/docker-entrypoint.sh %s\nscripts.st
 ```
 
 On macOS, `sha256sum` is `/sbin/sha256sum`. A missing `scripts.start` makes `jq -er` fail, so check the command's exit status before committing.
+
+## The weekly scan
+
+`.github/workflows/trivy-vakt.yml` scans the deployed image of both apps every
+Monday with the gate's scanner, rules and exception lists. It opens one issue
+per app when the gate would now stop on that image, or when an exception ends
+within 14 days (or has ended). The next scans update the same issue, comment on it only when the set changes,
+and close it when there is nothing left.
+
+- **Which image.** The digest in the log of the last successful deploy run. The
+  workflow has no cluster access, so it does not see a rollback made outside the
+  deploy workflows. GitHub keeps logs for 90 days; after that the job fails
+  until the app is deployed again.
+- **What is public.** The issue gives the number of new findings, not their
+  names, because `SECURITY.md` keeps security problems out of public issues and
+  an issue is readable and indexed without a login. The names are in the run log,
+  which needs a GitHub login and which each deploy already prints them to.
+  Exceptions are named: the lists are in this repo.
+- **Green means scanned.** A failed pull, a failed scan, an empty report or a
+  malformed list makes the job red and leaves the issue alone.
+- **GitHub stops schedules** in a public repo after 60 days without repository
+  activity. Turn it on again under Actions → trivy-vakt.
 
 ## Findings the gate lets through
 
