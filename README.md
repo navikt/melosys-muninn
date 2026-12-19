@@ -63,6 +63,8 @@ to prevent.
 | `build/Dockerfile.yggdrasil` | The yggdrasil image: the DHI Bun base with `git` and `rg` copied in and the embedding model baked. |
 | `build/trivy-unntak-yggdrasil.json` | The yggdrasil image's Trivy exception list, read by `deploy-yggdrasil.yml`. |
 | `.github/workflows/deploy-yggdrasil.yml` | Check out yggdrasil at a tag or full SHA → resolve it to a SHA → build and push → pull the digest → check → scan → deploy. |
+| `.github/workflows/trivy-vakt.yml` | Every Monday: scan the deployed image of both apps with the deploy gate's rules, and open or update one issue per app. See `docs/runtime-image.md`, "The weekly scan". |
+| `.github/dependabot.yml` | Weekly version updates for the GitHub Actions. |
 | `docs/yggdrasil.md` | What melosys-yggdrasil is, what its deploy checks, and the first-deploy runbook. |
 | `.github/workflows/step-zero.yml` | Builds the echo image → pushes it → applies the stub. Deliberately separate from `deploy.yml`, which refuses while `vars.json` holds a `REPLACE_ME`. |
 | `build/echo/` | The WebSocket echo image step zero deploys. Built by the workflow above; it has nothing to do with the muninn build. |

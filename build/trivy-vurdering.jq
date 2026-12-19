@@ -3,9 +3,10 @@
 #   jq -c --arg today YYYY-MM-DD --slurpfile unntak build/trivy-unntak.json \
 #     -f build/trivy-vurdering.jq report.json
 #
-# Output: {problems: [..], accepted: [..], blocking: N}. Any problem means the
-# list is malformed and the deploy stops (blocking is then null). A finding
-# blocks when it is Critical, or High with a fixed version. Only such a High is
+# Output: {problems: [..], accepted: [..], blocked: [..], blocking: N}. Any
+# problem means the list is malformed and the deploy stops (blocking is then
+# null). `blocked` has one line per blocking finding; trivy-vakt.yml reads it.
+# A finding blocks when it is Critical, or High with a fixed version. Only such a High is
 # exempt, when an entry whose `until` is on or after $today names both its CVE
 # and its package; a Critical always blocks. Runs on jq 1.7 and later.
 
@@ -38,7 +39,7 @@ def entry_problems($i; $today):
   end
   + (if $today | is_date then [] else ["today \($today | tojson) is not a YYYY-MM-DD date"] end)
 ) as $problems
-| if ($problems | length) > 0 then {problems: $problems, accepted: [], blocking: null}
+| if ($problems | length) > 0 then {problems: $problems, accepted: [], blocked: [], blocking: null}
   else
     [$unntak[0][] | select(.until >= $today)] as $live
     | [ .Results[]?.Vulnerabilities[]?
@@ -52,5 +53,7 @@ def entry_problems($i; $today):
     | { problems: [],
         accepted: [$found[] | select(.entry != null)
                    | "accepted until \(.entry.until): \(.f.Severity) \(.f.PkgName) \(.f.InstalledVersion) \(.f.VulnerabilityID) fixed in \(.f.FixedVersion)"],
+        blocked: [$found[] | select(.entry == null)
+                  | "\(.f.Severity) \(.f.PkgName) \(.f.InstalledVersion) \(.f.VulnerabilityID) \(if (.f.FixedVersion // "") == "" then "no fix" else "fixed in \(.f.FixedVersion)" end)"],
         blocking: [$found[] | select(.entry == null)] | length }
   end

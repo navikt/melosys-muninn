@@ -9,6 +9,16 @@ Use GitHub's private vulnerability reporting on this repository
 through the team's internal channel. For NAV-wide coordinated disclosure, use
 the contact in NAV's <https://www.nav.no/.well-known/security.txt>.
 
+The one exception is automated: `.github/workflows/trivy-vakt.yml` opens a
+public issue when its weekly scan of a deployed image has findings that the
+deploy gate stops on, when an exception in a Trivy list has ended or ends within
+14 days, when it is uncertain which image runs, or when the scan could not run
+or its issue could not be updated. An exception is named with its CVE and
+packages, as it already is in the list in this repository. Other than that the
+text leaves out the findings, their number and severity, and the image digest,
+but a hidden checksum in it gives a short list of findings away
+(`docs/runtime-image.md`, "The weekly scan").
+
 ## What is in scope
 
 This repository is the **deploy repository** for two applications, and it also
@@ -32,8 +42,8 @@ holds code that runs in production. It contains:
 - in `scripts/`, the wiki publishing script (`scripts/publiser-felles-wiki.ts`,
   also copied into the muninn image), the deploy helper `scripts/deploy.sh`,
   and tests;
-- four GitHub Actions workflows: `deploy.yml`, `deploy-yggdrasil.yml`,
-  `step-zero.yml` and `fnr-guard.yml`.
+- five GitHub Actions workflows: `deploy.yml`, `deploy-yggdrasil.yml`,
+  `step-zero.yml`, `fnr-guard.yml` and `trivy-vakt.yml`.
 
 muninn and yggdrasil themselves are built from their own public repositories.
 No ref is pinned in this repo: each deploy run is dispatched by hand with the
