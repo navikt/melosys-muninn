@@ -4,11 +4,12 @@ name: trivy-vakt
 # scanner, rules (build/trivy-vurdering.jq) and exception lists. The deploy
 # scans only when somebody deploys; this finds what was published since.
 #
-# One issue per app when the deploy gate would now stop on its image, or when an
-# exception ends within 14 days. An open issue is updated, never duplicated, and
-# closed by a clean scan. The issue gives counts; names of new findings stay in
-# this run's log, where deploy.yml also prints them (docs/runtime-image.md,
-# "The weekly scan").
+# One issue per app when the deploy gate would now stop on its image, when an
+# exception ends within 14 days or has ended, or when a newer deploy may have
+# changed the running image. An open issue is updated, never duplicated, and
+# closed by a clean scan of an image that is known to be the running one. The
+# issue says that there are findings; which ones stays in this run's log, where
+# deploy.yml also prints them (docs/runtime-image.md, "The weekly scan").
 #
 # A green run means the scan ran. Anything that stops it, an empty report
 # included, makes the job red. Tested by scripts/trivy-vakt.test.ts.
@@ -69,29 +70,65 @@ jobs:
           path: deploy
           persist-credentials: false
 
-      # The digest comes from the log of the last successful deploy: the line
-      # `IMAGE: <ref>@sha256:…` is the env of the nais/deploy step. A tag would
-      # not do, because a later failed run of the same ref re-pushes it.
+      # The digest comes from the log of the last deploy that went through: the
+      # line `IMAGE: <ref>@sha256:…` is the env of the nais/deploy step. A tag
+      # would not do, because a later failed run of the same ref re-pushes it.
       # run_started_at, not created_at: a rollback can be a re-run of an old run.
       # `gh run view --log`, not `gh api …/logs`: newer gh refuses the escape
       # sequences in the latter.
+      #
+      # Attempts, not runs: the list has only a run's latest attempt, and an
+      # earlier one may have deployed. From the newest attempt down, one that
+      # stopped before "Deploy to nais" changed nothing, and one that got through
+      # that step is the running image. Any other may have changed the pod: it
+      # goes into usikker.md, which keeps the issue open.
       - name: Find the deployed image
         id: bilde
         env:
           DEPLOY_WORKFLOW: ${{ matrix.deploy_workflow }}
           IMAGE_NAME: ${{ matrix.image_name }}
         run: |
+          FORSOK="$RUNNER_TEMP/forsok.json"
+          USIKKER="$RUNNER_TEMP/usikker.md"
+          : > "$USIKKER"
           gh api "repos/$GH_REPO/actions/workflows/$DEPLOY_WORKFLOW/runs?per_page=100" > "$RUNNER_TEMP/runs.json" || {
             echo "::error::could not list the runs of $DEPLOY_WORKFLOW"; exit 1
           }
-          ID=$(jq -r '[.workflow_runs[] | select(.conclusion == "success")] | max_by(.run_started_at) | .id // empty' "$RUNNER_TEMP/runs.json")
-          [ -n "$ID" ] || { echo "::error::no successful run among the last 100 of $DEPLOY_WORKFLOW — cannot tell what is deployed"; exit 1; }
-          DEPLOY_URL="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$ID"
-          # A deploy step that timed out may still have changed the pod.
-          jq -r --argjson id "$ID" '(.workflow_runs[] | select(.id == $id) | .run_started_at) as $t
-                 | .workflow_runs[] | select(.run_started_at > $t) | "::warning::\(.html_url) is newer and did not succeed (\(.conclusion // .status)); scanning the last successful deploy"' \
-            "$RUNNER_TEMP/runs.json"
-          gh run view "$ID" --log > "$RUNNER_TEMP/deploy.log" || {
+          jq -c '.workflow_runs[]' "$RUNNER_TEMP/runs.json" > "$FORSOK"
+          # An earlier attempt is newer than the last success only if its run's latest attempt is.
+          jq -r '([.workflow_runs[] | select(.conclusion == "success") | .run_started_at] | max // "") as $t
+                 | .workflow_runs[] | select(.run_started_at > $t) | .id as $id | range(1; .run_attempt) | "\($id) \(.)"' \
+            "$RUNNER_TEMP/runs.json" > "$RUNNER_TEMP/eldre.txt"
+          while read -r ID N; do
+            gh api "repos/$GH_REPO/actions/runs/$ID/attempts/$N" >> "$FORSOK" || {
+              echo "::error::could not read attempt $N of run $ID"; exit 1
+            }
+          done < "$RUNNER_TEMP/eldre.txt"
+          jq -rs 'sort_by(.run_started_at) | reverse[] | "\(.id) \(.run_attempt) \(.status) \(.conclusion)"' "$FORSOK" > "$RUNNER_TEMP/rekke.txt"
+
+          DEPLOY_URL=""
+          while read -r ID N STATUS RESULTAT; do
+            URL="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$ID/attempts/$N"
+            if [ "$RESULTAT" = success ]; then DEPLOY_URL="$URL"; break; fi
+            if [ "$STATUS" != completed ]; then
+              HVORFOR="er ikke ferdig"
+            else
+              gh api "repos/$GH_REPO/actions/runs/$ID/attempts/$N/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" || {
+                echo "::error::could not read the steps of $URL"; exit 1
+              }
+              STEG=$(jq -r '[.jobs[].steps[]? | select(.name == "Deploy to nais") | .conclusion // "ukjent"] | join(",")' "$RUNNER_TEMP/jobs.json")
+              case "$STEG" in
+                skipped) continue ;;
+                success) DEPLOY_URL="$URL"; break ;;
+                "" | ukjent) HVORFOR="stoppet, og det går ikke å se om «Deploy to nais» kjørte" ;;
+                *) HVORFOR="stoppet i «Deploy to nais» ($STEG)" ;;
+              esac
+            fi
+            echo "  - [Denne kjøringen]($URL) $HVORFOR." >> "$USIKKER"
+            echo "::warning::$URL is newer and may have changed the pod ($STATUS, $RESULTAT); scanning the last deploy that went through"
+          done < "$RUNNER_TEMP/rekke.txt"
+          [ -n "$DEPLOY_URL" ] || { echo "::error::no successful run among the last 100 of $DEPLOY_WORKFLOW — cannot tell what is deployed"; exit 1; }
+          gh run view "$ID" --attempt "$N" --log > "$RUNNER_TEMP/deploy.log" || {
             echo "::error::could not read the log of $DEPLOY_URL — GitHub keeps logs for 90 days, so an older deploy needs a new one before it can be scanned"; exit 1
           }
           IMG=$(sed -nE "s|^.* IMAGE: ([^ ]+/$IMAGE_NAME:[^ @]+@sha256:[0-9a-f]{64})\$|\1|p" "$RUNNER_TEMP/deploy.log" | sort -u)
@@ -150,15 +187,15 @@ jobs:
           jq -r '.accepted[], (.blocked[] | "blocking: \(.)")' "$DIR/eval.json"
           # A malformed date was refused above, so `until` always parses here.
           jq -c --arg today "$TODAY" 'def epoch: strptime("%Y-%m-%d") | mktime;
-            [.[] | select((.until | epoch) - ($today | epoch) <= 14 * 86400) | {cve, packages, until}]' "deploy/$UNNTAK" > "$DIR/utloper.json"
-          jq -r '.[] | "exception ends \(.until): \(.cve) (\(.packages | join(", ")))"' "$DIR/utloper.json"
+            [.[] | select((.until | epoch) - ($today | epoch) <= 14 * 86400) | {cve, packages, until, utlopt: (.until < $today)}]' "deploy/$UNNTAK" > "$DIR/utloper.json"
+          jq -r '.[] | "exception \(if .utlopt then "expired after" else "ends" end) \(.until): \(.cve) (\(.packages | join(", ")))"' "$DIR/utloper.json"
 
       - name: Open, update or close the issue
         env:
-          IMG: ${{ steps.bilde.outputs.image }}
           DEPLOY_URL: ${{ steps.bilde.outputs.deploy_url }}
         run: |
           DIR="$RUNNER_TEMP/trivy"
+          USIKKER=$(cat "$RUNNER_TEMP/usikker.md")
           MERKE="<!-- trivy-vakt:$APP -->"
           DOC="$GITHUB_SERVER_URL/$GH_REPO/blob/main/docs/runtime-image.md#accepted-findings-with-a-fix"
           # Only an issue the workflow itself opened: anybody can write the
@@ -171,41 +208,53 @@ jobs:
           NR=$(jq -r .number <<< "$ISSUE")
 
           BLOCKING=$(jq -r .blocking "$DIR/eval.json")
-          ENDING=$(jq -r length "$DIR/utloper.json")
-          if [ "$BLOCKING" -eq 0 ] && [ "$ENDING" -eq 0 ]; then
+          UTGAR=$(jq -r '.[] | select(.utlopt | not) | "  - \(.cve) (\(.packages | join(", "))), gjelder til og med \(.until)"' "$DIR/utloper.json")
+          UTLOPT=$(jq -r '.[] | select(.utlopt) | "  - \(.cve) (\(.packages | join(", "))), gikk ut etter \(.until)"' "$DIR/utloper.json")
+          if [ "$BLOCKING" -eq 0 ] && [ -z "$UTGAR$UTLOPT$USIKKER" ]; then
             if [ -n "$NR" ]; then
-              gh issue close "$NR" --comment "Ingen blokkerende funn, og ingen unntak som går ut innen 14 dager, i [denne skanningen]($RUN_URL)."
+              gh issue close "$NR" --comment "Ingen blokkerende funn, og ingen unntak som har gått ut eller går ut innen 14 dager, i [denne skanningen]($RUN_URL)."
             fi
             echo "$APP: nothing to report"; exit 0
           fi
 
-          # An edit notifies nobody, a comment does: comment only when the set
-          # of findings or ending exceptions is not the one the issue has.
-          FUNN=$(jq -rs '(.[0].blocked[] | split(" ") | "\(.[0]) \(.[1]) \(.[3])"), (.[1][] | "\(.until) \(.cve) \(.packages | join(","))")' \
-                   "$DIR/eval.json" "$DIR/utloper.json" | sort -u | sha256sum | cut -d' ' -f1)
-          KRITISKE=$(jq '[.blocked[] | select(startswith("CRITICAL "))] | length' "$DIR/eval.json")
+          # An edit notifies nobody, a comment does: comment only when what the
+          # issue reports has changed. The version is left out, as it changes
+          # with every deploy.
+          FUNN=$({ jq -r '.blocked[] | split(" ") | "\(.[0]) \(.[1]) \(.[3])"' "$DIR/eval.json" && printf '%s\n' "$UTGAR" "$UTLOPT" "$USIKKER"; } \
+                   | sort -u | sha256sum | cut -d' ' -f1)
           {
             echo "$MERKE"
             echo "<!-- funn:$FUNN -->"
-            echo "Den ukentlige Trivy-skanningen av bildet som sist ble deployet som \`$APP\`, har noe som må vurderes."
+            echo "Den ukentlige Trivy-skanningen av \`$APP\` har noe som må vurderes."
             echo
-            echo "- **Blokkerende funn:** $BLOCKING ($KRITISKE Critical, $((BLOCKING - KRITISKE)) High med fiks). Deploy-porten stopper på slike funn."
-            if [ "$BLOCKING" -ne 0 ]; then
-              echo "  Pakker og CVE-er står på linjene «blocking:» i [loggen]($RUN_URL), ikke her, siden issuen er åpen for alle."
+            if [ -n "$USIKKER" ]; then
+              echo "- **Det er usikkert hvilket bilde som kjører.** Skanningen gjelder [siste deploy som sikkert gikk gjennom]($DEPLOY_URL), men noe nyere kan ha byttet bildet. Issuen blir stående åpen til en ny deploy har gått gjennom."
+              printf '%s\n' "$USIKKER"
+            else
+              echo "- **Skannet bilde:** det fra [denne deployen]($DEPLOY_URL)."
             fi
-            echo "- **Unntak i \`$UNNTAK\` som går ut innen 14 dager:** $ENDING"
-            jq -r '.[] | "  - \(.cve) (\(.packages | join(", "))), gjelder til og med \(.until)"' "$DIR/utloper.json"
-            echo "- **Skannet bilde:** \`${IMG##*@}\` fra [denne deployen]($DEPLOY_URL)"
+            if [ "$BLOCKING" -ne 0 ]; then
+              echo "- **Blokkerende funn.** Deploy-porten avviser nå det skannede bildet. Funnene står på linjene «blocking:» i [loggen]($RUN_URL), ikke her, siden issuen er åpen for alle."
+            fi
+            if [ -n "$UTLOPT" ]; then
+              echo "- **Unntak i \`$UNNTAK\` som har gått ut.** Deploy-porten avviser nå bilder med disse funnene."
+              printf '%s\n' "$UTLOPT"
+            fi
+            if [ -n "$UTGAR" ]; then
+              echo "- **Unntak i \`$UNNTAK\` som går ut innen 14 dager.** Etter datoen avviser deploy-porten bilder med disse funnene."
+              printf '%s\n' "$UTGAR"
+            fi
             echo
             echo "Hva som kan gjøres, står i [docs/runtime-image.md]($DOC). Issuen oppdateres ved hver skanning og lukkes når en skanning er ren."
           } > "$DIR/issue.md"
 
           if [ -z "$NR" ]; then
-            gh issue create --title "TEK Trivy-vakt: $APP har funn eller unntak å vurdere" --body-file "$DIR/issue.md"
+            gh issue create --title "TEK Trivy-vakt: $APP har noe å vurdere" --body-file "$DIR/issue.md"
           else
-            gh issue edit "$NR" --body-file "$DIR/issue.md"
+            # The comment first: the new `funn:` in the body says it was posted.
             if [ "$(jq -r .funn <<< "$ISSUE")" != "$FUNN" ]; then
-              gh issue comment "$NR" --body "Funnene eller unntakene er endret siden forrige skanning: $BLOCKING blokkerende funn, $ENDING unntak som går ut innen 14 dager. [Loggen]($RUN_URL)."
+              gh issue comment "$NR" --body "Det issuen melder om, er endret siden forrige skanning. Se issuen og [loggen]($RUN_URL)."
             fi
+            gh issue edit "$NR" --body-file "$DIR/issue.md"
           fi
-          echo "::warning::$APP: $BLOCKING blocking finding(s), $ENDING exception(s) ending within 14 days"
+          echo "::warning::$APP has something to assess; see the issue"

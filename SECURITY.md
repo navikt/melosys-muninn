@@ -9,6 +9,11 @@ Use GitHub's private vulnerability reporting on this repository
 through the team's internal channel. For NAV-wide coordinated disclosure, use
 the contact in NAV's <https://www.nav.no/.well-known/security.txt>.
 
+The one exception is automated: `.github/workflows/trivy-vakt.yml` opens a
+public issue when its weekly scan of a deployed image has new findings, and the
+issue leaves out which findings they are, how many, how severe, and the image
+digest.
+
 ## What is in scope
 
 This repository is the **deploy repository** for two applications, and it also
