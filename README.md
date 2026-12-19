@@ -240,7 +240,8 @@ ready and never restarts, while the old one serves.
 ### What to do
 
 The commands need `kubectl` with context `prod-gcp`, naisdevice and a logged-in
-`gh`. `<app>` is `melosys-muninn` or `melosys-yggdrasil`.
+`gh`. `scripts/deploy.sh` runs from a clone of this repo and also needs `git`,
+`jq` and `shasum`. `<app>` is `melosys-muninn` or `melosys-yggdrasil`.
 
 **1. See what is wrong.**
 
@@ -283,22 +284,68 @@ gh run view <run-id> -R navikt/melosys-muninn --log | grep '"yggdrasil_ref"'
 ```
 
 Take the newest SHA from before the trouble started; a green run can be the one
-that broke it. For muninn:
+that broke it. If no SHA passes the checks below, deploy a newer commit with a
+fix instead.
+
+**muninn.** The workflow refuses some SHAs that were green before. Check yours
+first; this starts nothing:
+
+```sh
+sha=<sha>
+gh api -H 'Accept: application/vnd.github.raw' \
+  'repos/navikt/melosys-muninn/contents/.github/workflows/deploy.yml?ref=main' |
+  grep -oE '[A-Z]+_MIN_COMMIT: [0-9a-f]{40}' | while read -r name min; do
+    echo "$name $(gh api "repos/RuneLind/muninn/compare/$min...$sha" -q .status)"
+  done
+DRY_RUN=1 scripts/deploy.sh "$sha"
+```
+
+Every `_MIN_COMMIT` line must say `ahead` or `identical`, and the last line must
+say that the workflow is not started (`starter ikke workflowen`). Otherwise:
+
+- `SIGNATURE_MIN_COMMIT: behind`: the SHA is too old for the bot's Gemini 3
+  model. This holds for every SHA deployed before 18 December 2026. To use one,
+  first revert [#45](https://github.com/navikt/melosys-muninn/pull/45) (the model
+  change) on `main`.
+- `QUIZ_MIN_COMMIT: behind`: take a newer SHA.
+- `upstream-pinnen stemmer ikke`: set the pin back first, see
+  `docs/db-setup.md`, "A muninn ref that adds a table".
+
+Then deploy it:
 
 ```sh
 scripts/deploy.sh <sha>
 ```
 
-Not `make deploy`, which ships the newest muninn `main`. For yggdrasil, which
-has no script:
+Not `make deploy`, which ships the newest muninn `main`. The run builds the image
+again and scans it against today's vulnerability database, so it can still go red
+on a SHA that was green. Nothing is deployed then. The log names the finding, and
+`docs/runtime-image.md`, "Accepted findings with a fix", says what can be
+accepted. A rollback does not undo database migrations.
+
+**yggdrasil.** Roll back only to a SHA whose `EXTRACTOR_VERSION` is at least as
+high as in every SHA deployed after it:
+
+```sh
+gh api -H 'Accept: application/vnd.github.raw' \
+  'repos/RuneLind/yggdrasil/contents/src/indexer/index.ts?ref=<sha>' | grep 'EXTRACTOR_VERSION ='
+```
+
+With a lower version the pod gets ready but refuses to update the index, so the
+bot answers from old code and no alert fires. By December 2026 that rules out the
+only earlier green SHA: `1757f7f` has 9, and `57e336c` has 12. Deploy a newer
+commit with a fix, or leave yggdrasil down: chat and the wikis still work, and
+the bot is told to say that it cannot look up code.
+
+There is no script for this deploy:
 
 ```sh
 gh workflow run deploy-yggdrasil.yml -R navikt/melosys-muninn --ref main -f yggdrasil_ref=<sha> -f cluster=prod-gcp
 ```
 
-Both deploys take the manifest and the bot folder from this repo's `main`, so a
-fault that came with a change here needs a revert here, merged, and then a
-deploy of the same SHA.
+Both deploys take the manifest from this repo's `main`, and muninn's also takes
+the bot folder. A fault that came with a change here therefore needs a revert
+here, merged, and then a deploy of the same SHA.
 
 **Channel.** The rules carry `namespace: teammelosys`, which nais's default
 route sends to the Slack channel set for the team in
@@ -319,11 +366,24 @@ the default route, so without the rest its alerts go nowhere.
    Both deploys apply the file, so do not use `{{ app_name }}` in it: that gives
    two configs and two messages per alert.
 2. Put a backslash before every `{{` in its Alertmanager templates, as in
-   `nais/varsler.yaml`; nais/deploy fills in this file too.
+   `nais/varsler.yaml`; nais/deploy fills in this file too. Then change three
+   lines of the guide's example. Its `text` reads annotations our rules do not
+   have, so these two lines replace `*Alert:*` and `*Description:*`:
+
+   ```yaml
+   *Alert:* \{{ .Annotations.summary }}\{{ if .Labels.severity }} - `\{{ .Labels.severity }}`\{{ end }}
+   *Description:* \{{ .Annotations.consequence }} \{{ .Annotations.action }} \{{ .Annotations.runbook_url }}
+   ```
+
+   Set `repeatInterval: 4h`; the example's `2m` repeats the message every two
+   minutes.
 3. Give every rule in `nais/varsler.yaml` and `nais/yggdrasil/varsler.yaml` both
    labels: `alert_type: custom` and the one the route matches. Keep `namespace`.
-4. Add the new file to `RESOURCE` in both `deploy.yml` and
-   `deploy-yggdrasil.yml`, before `varsler.yaml`, and to the `RESOURCE` test in
-   `scripts/varsler.test.ts`. Then deploy both apps.
+4. Add the new file (`deploy/nais/alertmanagerconfig.yaml`) to `RESOURCE` in both
+   `deploy.yml` and `deploy-yggdrasil.yml`, before `varsler.yaml`.
+5. Two tests pin what you changed, and CI is red until they follow: the
+   `RESOURCE` test in `scripts/varsler.test.ts`, and `exp_labels` in
+   `scripts/varsler.promtool.yaml`, which needs both new labels.
+6. Merge, then deploy both apps.
 
 Firing alerts are listed at <https://alertmanager.prod-gcp.nav.cloud.nais.io>.

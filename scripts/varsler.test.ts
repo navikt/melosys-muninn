@@ -164,6 +164,29 @@ test("«Alerts» i README har tilbakerulling for begge appene", () => {
   for (const { arbeidsflyt } of APPER) expect(alerts).toContain(arbeidsflyt);
 });
 
+test("sjekken av en muninn-SHA i README finner alle *_MIN_COMMIT i deploy.yml", () => {
+  const blokk = les("README.md").split("```sh\n").map((b) => b.split("\n```")[0]!).find((b) => b.startsWith("sha=<sha>\n"))!;
+  const bin = mkdtempSync(path.join(tmpdir(), "varsler-gh-"));
+  try {
+    const gh = `#!/bin/sh\ncase "$*" in *deploy.yml*) cat '${path.join(rot, ".github/workflows/deploy.yml")}';; *) echo "$2";; esac\n`;
+    writeFileSync(path.join(bin, "gh"), gh, { mode: 0o755 });
+    const skript = blokk.replace("<sha>", "abc").replace(/\nDRY_RUN=1 .*$/, "");
+    const ut = Bun.spawnSync(["bash", "-c", skript], { env: { PATH: `${bin}:${process.env.PATH}` } }).stdout.toString();
+    const minste = [...les(".github/workflows/deploy.yml").matchAll(/^ +(\w+_MIN_COMMIT): (\w+)$/gm)];
+    expect(minste.length).toBeGreaterThan(0);
+    expect(ut.trim().split("\n")).toEqual(minste.map(([, navn, sha]) => `${navn}: repos/RuneLind/muninn/compare/${sha}...abc`));
+    for (const [, navn] of minste) expect(alertsTekst()).toContain(`- \`${navn}: behind\``);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test("Slack-linjene i README leser bare annotasjoner reglene har", () => {
+  const navn = [...alertsTekst().matchAll(/\\\{\{ \.Annotations\.(\w+) \}\}/g)].map((m) => m[1]!);
+  const regler = APPER.flatMap(({ mappe }) => varsler(mappe).spec.groups.flatMap((g) => g.rules));
+  for (const r of regler) expect(navn.sort()).toEqual(Object.keys(r.annotations).sort());
+});
+
 // En docker som svarer slik kroppen sier; `$*` er argumentene til `docker`.
 test.each([
   ["begge kjøringene er grønne", "exit 0", true],

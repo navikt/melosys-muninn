@@ -22,8 +22,10 @@ spec:
         # then a back-off of at most 300 s, so about 7 an hour. increase()
         # extrapolates, so 2 restarts can read as 2.03: hence 2.5 and 3.5.
         # Both conditions come and go between restarts; keep_firing_for bridges
-        # that up to one restart every two hours, and a redeploy into the same
-        # fault. The last line ends the condition when the pod is gone.
+        # that up to one restart every two hours. It also bridges a redeploy into
+        # the same fault, but only up to one restart every 30 minutes; at one an
+        # hour the alert is gone for two hours. The last line ends the condition
+        # when the pod is gone.
         # Every container in the pod counts; texas is an init container that
         # keeps running, with its own metric. Kubernetes uses no vowels in a
         # pod's two suffixes, so the Naisjob `-provision-…` does not match.

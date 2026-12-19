@@ -48,6 +48,20 @@ tests:
         eval_time: 160m
         exp_samples: []
 
+  # 80 and 64 minutes from the first to the third: a 90-minute window counts all
+  # three.
+  - name: three restarts 40 or 32 minutes apart are not three in an hour
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
+        values: "1x60 2x39 3x39 4x300"
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="wonderwall"}'
+        values: "1x60 2x31 3x31 4x300"
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="MelosysMuninnStarterPaaNytt"}[440m])
+        eval_time: 440m
+        exp_samples: []
+
   # The new pod of a rollout never starts; the old pod keeps serving. A restart
   # every 8 minutes is the slowest loop the startup probe allows. Removing the
   # pod at minute 48 ends the alert two hours later.
@@ -312,6 +326,22 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 170
+
+  # The longest pace without a gap: 31 minutes apart leaves 3 minutes, and 60
+  # apart leaves 119.
+  - name: a redeploy into a loop of one restart every 30 minutes leaves no gap
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
+        values: "0x29 1x29 2x29 3x29 4x29 5x29 6x29 7x29 8x29 9x29 stale"
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-66c4f9d7bb-q5zlt", container="melosys-muninn"}'
+        values: "_x299 0x29 1x29 2x29 3x29 4x29 5x29 6x29 7x29 8x29 9x29 10x29 11x29 12x29 13x29 14x29 15x29 16x29 17x29 18x29 19x29"
+    promql_expr_test:
+      - expr: count_over_time(count(ALERTS{alertname="MelosysMuninnStarterPaaNytt", alertstate="firing"})[600m:1m])
+        eval_time: 899m
+        exp_samples:
+          - labels: '{}'
+            value: 600
 
   # Down from minute 10, redeployed at 70, 130 and 190. A deploy moves the
   # Deployment's generation.
