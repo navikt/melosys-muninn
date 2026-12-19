@@ -2,19 +2,19 @@
   {
     "cve": "CVE-2026-107494",
     "packages": ["openssl", "libssl3t64", "openssl-provider-legacy"],
-    "until": "2027-01-06",
-    "reason": "Fixed in openssl 3.5.10, which no DHI bun image carries yet (dhi.io/bun:1 ships 3.5.9, checked 2026-12-07). The flaw is in OpenSSL's QUIC stack. The image's only user of the system libssl is git's https path (git-remote-https through libcurl); git asks libcurl for HTTP/1.1 or HTTP/2 over TCP and never enables HTTP/3 or Alt-Svc, so no QUIC connection is made. Bun links its own BoringSSL. Evidence: the pull request that added this entry."
+    "until": "2027-02-17",
+    "reason": "Fixed in openssl 3.5.10-1~deb13u1. The pinned base (dhi-bun 1.4.2-debian13.7, openssl 3.5.7) lacks it. The newest DHI base, dhi.io/bun:1 at sha256:6dcf2789, carries it (read from its dpkg files 2026-12-19), so this entry is a bridge until the digest is moved, which needs the owner's registry logins; remove it then. The flaw is in OpenSSL's QUIC stack. git's https path (git-remote-https through libcurl) is what loads the system libssl. That libcurl can do HTTP/3, but git 2.47.3 has only HTTP/1.1 and HTTP/2 as http.version values and never sets Alt-Svc, so no QUIC connection is made. Bun has BoringSSL built in (checked 2026-12-19 in the image of 2026-12-09 and in git's source). Evidence: the pull request that set this date."
   },
   {
     "cve": "CVE-2026-124709",
     "packages": ["openssl", "libssl3t64", "openssl-provider-legacy"],
-    "until": "2027-01-06",
-    "reason": "Fixed in openssl 3.5.10, which no DHI bun image carries yet (dhi.io/bun:1 ships 3.5.9, checked 2026-12-07). The flaw is in OpenSSL's QUIC server stream handling; nothing in the image runs a QUIC server, and git's https path (git-remote-https through libcurl) is a TCP client that never enables HTTP/3. Bun links its own BoringSSL. Evidence: the pull request that added this entry."
+    "until": "2027-02-17",
+    "reason": "Fixed in openssl 3.5.10-1~deb13u1. The pinned base (dhi-bun 1.4.2-debian13.7, openssl 3.5.7) lacks it. The newest DHI base, dhi.io/bun:1 at sha256:6dcf2789, carries it (read from its dpkg files 2026-12-19), so this entry is a bridge until the digest is moved, which needs the owner's registry logins; remove it then. The flaw is in OpenSSL's QUIC server stream handling. Nothing in the image runs a QUIC server. git's https path (git-remote-https through libcurl) is what loads the system libssl. That libcurl can do HTTP/3, but git 2.47.3 has only HTTP/1.1 and HTTP/2 as http.version values and never sets Alt-Svc, so no QUIC connection is made. Bun has BoringSSL built in (checked 2026-12-19 in the image of 2026-12-09 and in git's source). Evidence: the pull request that set this date."
   },
   {
     "cve": "CVE-2026-136270",
     "packages": ["libc6"],
-    "until": "2027-01-06",
-    "reason": "Fixed in glibc 2.41-12+deb13u6, which no DHI bun image carries yet (dhi.io/bun:1 at sha256:0209c860 ships 2.41-12+deb13u5, checked 2026-12-09). The flaw lets a crafted OUTPUT_CHARSET reach an AT_SECURE program; exploiting it needs both control of the environment and a program the kernel runs with AT_SECURE (for example setuid, setgid, file capabilities, or an LSM domain transition on exec). The image has no setuid, setgid or file-capability file and runs as user 65532 with no shell; an LSM exec transition depends on the node's security policy, not on the image. Evidence: the pull request that added this entry."
+    "until": "2027-02-17",
+    "reason": "Fixed in glibc 2.41-12+deb13u6. The pinned base (dhi-bun 1.4.2-debian13.7, libc6 2.41-12+deb13u4) lacks it. The newest DHI base, dhi.io/bun:1 at sha256:6dcf2789, carries it (read from its dpkg files 2026-12-19), so this entry is a bridge until the digest is moved, which needs the owner's registry logins; remove it then. The flaw lets a crafted OUTPUT_CHARSET reach an AT_SECURE program; exploiting it needs both control of the environment and a program the kernel runs with AT_SECURE (for example setuid, setgid, file capabilities, or an LSM domain transition on exec). The image of 2026-12-09 has no setuid, setgid or file-capability file and no shell (checked 2026-12-19), and its user is not root; an LSM exec transition depends on the node's security policy, not on the image. Evidence: the pull request that set this date."
   }
 ]

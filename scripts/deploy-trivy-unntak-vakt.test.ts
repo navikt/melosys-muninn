@@ -198,19 +198,19 @@ describe.skipIf(!harVerktøy).each(ARBEIDSFLYTER)("$arbeidsflyt: trivy-unntak", 
     expect(r.ut).toContain('today "" is not a YYYY-MM-DD date');
   });
 
-  test("den innsjekkede lista er gyldig 2026-12-07 og slipper gjennom kjøringens seks funn", () => {
-    const liste = JSON.parse(readFileSync(path.join(rot, "build", a.listenavn), "utf8"));
-    const r = kjør(a, rapport(KJØRINGEN), liste);
-    expect(r.kode).toBe(0);
-    expect(r.godtatt).toHaveLength(6);
-  });
-
-  test("den innsjekkede lista slipper gjennom libc6 CVE-2026-136270 til 2027-01-06", () => {
+  test("den innsjekkede lista er gyldig 2026-12-19 og slipper gjennom basens sju funn til og med 2027-02-17", () => {
     const liste = JSON.parse(readFileSync(path.join(rot, "build", a.listenavn), "utf8"));
     const libc = funn("HIGH", "libc6", "CVE-2026-136270", "2.41-12+deb13u6");
-    const r = kjør(a, rapport([...KJØRINGEN, libc]), liste, "2026-12-09");
-    expect(r.kode).toBe(0);
-    expect(r.godtatt).toContain("accepted until 2027-01-06: HIGH libc6 1.0 CVE-2026-136270 fixed in 2.41-12+deb13u6");
+    const alle = rapport([...KJØRINGEN, libc]);
+    // 2027-01-07 er dagen etter at de første unntakene gikk ut.
+    for (const idag of ["2026-12-19", "2027-01-07", "2027-02-17"]) {
+      const r = kjør(a, alle, liste, idag);
+      expect(r.kode).toBe(0);
+      expect(r.godtatt).toHaveLength(7);
+    }
+    const etter = kjør(a, alle, liste, "2027-02-18");
+    expect(etter.kode).toBe(1);
+    expect(etter.ut).toContain("::error::7 Critical or fixable High finding(s)");
   });
 });
 

@@ -144,8 +144,16 @@ The run log prints each exempted finding as `accepted until <date>: …`.
 
 | CVE | Packages | Until | Evidence |
 |---|---|---|---|
-| CVE-2026-107494, CVE-2026-124709 | `openssl`, `libssl3t64`, `openssl-provider-legacy` 3.5.7 (fix 3.5.10; `dhi.io/bun:1` ships 3.5.9) | 2027-01-06 | [melosys-muninn#30](https://github.com/navikt/melosys-muninn/pull/30) |
-| CVE-2026-136270 | `libc6` 2.41-12+deb13u4 (fix deb13u6; `dhi.io/bun:1` ships deb13u5, checked 2026-12-09). Needs an AT_SECURE program (for example setuid, setgid, file capabilities or an LSM exec transition); the image has no setuid, setgid or file-capability file and runs as user 65532 | 2027-01-06 | [melosys-muninn#39](https://github.com/navikt/melosys-muninn/pull/39) |
+| CVE-2026-107494, CVE-2026-124709 | `openssl`, `libssl3t64`, `openssl-provider-legacy` 3.5.7 (fix 3.5.10) | 2027-02-17 | [melosys-muninn#30](https://github.com/navikt/melosys-muninn/pull/30) |
+| CVE-2026-136270 | `libc6` 2.41-12+deb13u4 (fix deb13u6). Needs an AT_SECURE program (for example setuid, setgid, file capabilities or an LSM exec transition); the image has no setuid, setgid or file-capability file and does not run as root | 2027-02-17 | [melosys-muninn#39](https://github.com/navikt/melosys-muninn/pull/39) |
+
+On 2026-12-19 the newest DHI base carried all three fixes: `dhi.io/bun:1`
+(`sha256:6dcf2789b68265c1405124837b05987f3d7ad1fcdb3dc9ed03356cd3683a9ec9`,
+bun 1.4.5) and `dhi.io/bun:1-dev`
+(`sha256:34d7884b7e82015c92890a47205505debedac232d9dc51f9ce19fbcdada1ad89`)
+have openssl 3.5.10 and libc6 deb13u6. The entries are a bridge until the
+digests are moved ([The mirror in GAR](#the-mirror-in-gar)). From 2027-02-18
+they exempt nothing, and every deploy on the old base stops, rollbacks included.
 
 ## Debugging a pod without a shell
 
