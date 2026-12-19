@@ -111,6 +111,16 @@ spec:
         tier: {{ db_tier }}
         diskAutoresize: true
         cascadingDelete: false
+        # Backups. The hour (UTC) and the two sevens are the platform's
+        # defaults, written out. Rows muninn deletes stay restorable through
+        # them for up to seven more days.
+        autoBackupHour: 2
+        retainedBackups: 7
+        transactionLogRetentionDays: 7
+        # Restore to a point between two nightly backups. Off by default.
+        # Turning it on or off restarts the database, and turning it off
+        # deletes the logs it restores from.
+        pointInTimeRecovery: true
         databases:
           - name: {{ db_name }}
             # This is what makes the platform inject DB_URL (rather than
