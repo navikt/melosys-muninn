@@ -346,7 +346,7 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
       `describe("bots/*/.mcp.json: HTTP-serverne"` block from
       `scripts/yggdrasil-kobling.test.ts`: two of its tests read the entry.
       Do not use `describe.skip`, because CI refuses a skipped test.
-   2. Redeploy muninn with the SHA that is in prod, `scripts/deploy.sh <full
+   2. Redeploy muninn with the ref step 2 noted, `scripts/deploy.sh <full
       sha>`. The new pod's `.mcp.json` has no `yggdrasil` server, so muninn
       never connects it and sends only the fag-wiki tools. The persona still
       describes the code tools; the bot has none to call.
