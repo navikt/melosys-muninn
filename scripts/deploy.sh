@@ -86,14 +86,14 @@ echo "upstream-pinnen stemmer"
 # Samme regel som varselet i deploy.yml. Det varselet når ikke hit, fordi
 # skriptet ikke viser utskriften fra kjøringen. Det som ikke kan hentes eller
 # lagres, gir også et varsel; ingenting her stopper deployen.
-slettes() {
-  SJEKK=$(mktemp -d "${TMPDIR:-/tmp}/samtaletekst.XXXXXX" 2> /dev/null) || return 1
-  trap 'rm -rf "$SJEKK"' EXIT
+SJEKK=$(mktemp -d "${TMPDIR:-/tmp}/samtaletekst.XXXXXX" 2> /dev/null) || SJEKK=
+trap 'rm -rf "$PIN" "$SJEKK"' EXIT
+SVAR=
+if [ -n "$SJEKK" ]; then
   raw "$DEPLOY_REPO" nais/app.yaml "$DEPLOY_SHA" > "$SJEKK/app.yaml" 2> /dev/null || rm -f "$SJEKK/app.yaml"
   raw "$MUNINN_REPO" src/config.ts "$SHA" > "$SJEKK/config.ts" 2> /dev/null || rm -f "$SJEKK/config.ts"
-  "$ROOT/scripts/samtaletekst-slettes.sh" "$SJEKK/app.yaml" "$SJEKK/config.ts"
-}
-if SVAR=$(slettes); then
+fi
+if [ -n "$SJEKK" ] && SVAR=$("$ROOT/scripts/samtaletekst-slettes.sh" "$SJEKK/app.yaml" "$SJEKK/config.ts"); then
   echo "$SVAR"
 else
   echo "  ADVARSEL: ${SVAR:-fikk ikke sjekket om denne muninn-SHA-en sletter samtaletekst}"

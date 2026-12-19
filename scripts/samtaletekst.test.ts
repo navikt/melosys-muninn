@@ -185,7 +185,8 @@ describe("deploy.sh: det samme varselet før workflowen startes", () => {
 
   test("kan ikke lage en midlertidig mappe: varsler og går videre til å starte workflowen", () => {
     const r = deploySh({ "app.yaml": app, "config.ts": MED }, "", true);
-    expect(r.ut).toContain("\n  ADVARSEL: fikk ikke sjekket om");
+    expect(r.ut).toContain("\n  ADVARSEL: fikk ikke sjekket om denne muninn-SHA-en sletter samtaletekst\n");
+    expect(r.feil).not.toContain("mktemp");
     expect(r.startet).toContain("workflow run deploy.yml");
   });
 
