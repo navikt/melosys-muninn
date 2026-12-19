@@ -50,3 +50,7 @@ jobs:
           bun test --reporter=junit --reporter-outfile="$RUNNER_TEMP/junit.xml" build/ scripts/ || rc=$?
           bun scripts/hoppede-tester.ts "$RUNNER_TEMP/junit.xml"
           exit "$rc"
+      # The alert rules, rendered as the deploy renders them, against promtool
+      # from the digest-pinned prom/prometheus image.
+      - name: promtool check and test the alert rules
+        run: bun scripts/varsler-promtool.ts

@@ -53,6 +53,7 @@ to prevent.
 |---|---|
 | `nais/app.yaml` | The Application manifest. Templated with `{{ }}`; every comment in it explains a constraint that is easy to "simplify" into an outage. |
 | `nais/vars.json` | The values. Ships full of `REPLACE_ME_` — see `docs/PREREQUISITES.md`. |
+| `nais/varsler.yaml`, `nais/yggdrasil/varsler.yaml` | The alert rules, one file per app, applied by that app's deploy workflow. See "Alerts" below. |
 | `bots/melosys/` | The bot: persona, `config.json`, and a `.mcp.json` with two servers: `yggdrasil`, the code tools at `http://melosys-yggdrasil/mcp` (see `docs/yggdrasil.md`), and one that starts the fag wiki search server (`wiki-sok`) with every key the deployment spec and its `envFrom` secrets set blanked, except its three `WIKI_*` keys; what Kubernetes, the image and muninn add is not blanked, and the server deletes all but those three from its own environment at start. Copied into `bots/` in the build context. See `docs/bot-folder-notes.md` §4. |
 | `.github/workflows/deploy.yml` | Check out muninn at a pinned ref → resolve it to a SHA → assign the Vertex base URL → overlay → build and push → pull the digest → assert → scan → deploy. |
 | `build/Dockerfile.nais` + `build/nais-entrypoint.ts` | The deployed image: Docker Hardened Images Bun, no shell, and a shell-free entrypoint. See `docs/runtime-image.md`. |
@@ -70,6 +71,7 @@ to prevent.
 | `build/svar-skanner.ts` | The answer scanner muninn loads through `WIKI_ANSWER_SCANNER`: `scanAnswer` runs the publish script's scanner over an answer to a `<Question>` card. It passes e-mail addresses and NAV idents, always refuses a fødselsnummer, D-nummer or H-nummer, and passes an organisasjonsnummer, which is public. Same rule as the script uses for pages. The workflow copies it and the script into the image under `/app/nais-skanner/`, and checks that it loads there. |
 | `build/wiki-sok.ts` + `wiki-sok-env.ts` + `wiki-sok-kjerne.ts` | The fag wiki search server: an MCP server over stdio with two tools, `fagwiki_sok` (literal search over the `.md` pages) and `fagwiki_les` (one page, up to 400 lines). It serves its root only when the root is in both `WIKI_MODEL_ROOTS` and `WIKI_READONLY_ROOTS` (both tools answer with an error otherwise) and, on Linux, is reached without a symlink anywhere in its path: when the root exists and is reached through a symlink, both tools answer with an error; when the path cannot be resolved (a dangling symlink, or a symlinked parent whose root does not exist yet), they treat it as a root that does not exist yet (search answers that the wiki is loading) until the target exists, and answer with the error from then on. It refuses every path outside it, and answers that the wiki is loading until `index.md` and 90 % of the pages it links are present. Links to the reader are absolute when `WIKI_READER_BASE_URL` is set. The value must start with `http://` or `https://` (either case) directly followed by the host, may have a path, and must not contain a username, password, `?`, `#` or whitespace; a value that breaks one of these rules, or that `new URL` cannot parse, makes both tools answer with an error, except an empty `@` or `:@` before the host, which is accepted and dropped. An accepted value is normalised by `new URL` (lower-case host, default port dropped, `\` in the path becomes `/`). Unset gives relative links. The chat makes a link only of `[text](url)` or `<url>`, never of a bare URL, so a link is clickable only when the model writes it as a markdown link. The workflow copies it under `/app/nais-skanner/build/` and runs `scripts/wiki-sok-bildesjekk.sh` against the pushed image, which also starts it from `bots/melosys/.mcp.json` through muninn's `connectToServer`. `bots/melosys/.mcp.json` starts it on `/tmp/wikis/melosys-fagwiki`; it gets its three values from the pod, where `nais/app.yaml` sets `WIKI_MODEL_ROOTS` to that root and `WIKI_READER_BASE_URL` to `{{ ingress }}` as it sets `MUNINN_ALLOWED_ORIGINS`. A deploy step fails when a bot runs `wiki-sok` and `nais/app.yaml` has no `WIKI_READER_BASE_URL` entry whose value is `"{{ ingress }}"` or an `https://` URL, when the server's root argument is not a whole entry of both `WIKI_MODEL_ROOTS` and `WIKI_READONLY_ROOTS` there, or when a `.mcp.json` `env` sets `WIKI_READER_BASE_URL`. The persona tells the model to write links as markdown links (see `docs/bot-folder-notes.md` §4). |
 | Tests | `bun test scripts/ build/` runs the tests (no install step; Bun only). The `bun-test` job in `fnr-guard.yml` runs them on every pull request and fails on any skipped test except the two that need `MUNINN_KILDE`. |
+| `scripts/varsler-promtool.ts` | Renders the alert rules as the deploy does and runs `promtool` on them in Docker, with the series in `scripts/varsler.promtool.yaml`. The `bun-test` job runs it on every pull request. |
 | `CODEOWNERS` | The team, on everything. This repo is public and takes outside pull requests. |
 | `docs/` | The prerequisites, the schema runbook, step zero, why the bot folder looks the way it does, and every form of the pipeline's guards that was wrong. |
 
@@ -207,3 +209,184 @@ until 2026-12; see `docs/PREREQUISITES.md` §7).
   model features stay off on the root. Tool results are not kept on traces
   (`TRACING_CAPTURE_TOOL_OUTPUTS=false`). huginn is not on nais, so there is no
   knowledge search beyond that — see `docs/bot-folder-notes.md` §4.
+
+## Alerts
+
+Each deploy workflow applies its app's alert rules (a `PrometheusRule`) in the
+same step as the app, so a change to a rule reaches the cluster with the next
+deploy of that app, not with the merge.
+
+| Alert | Fires when | Severity |
+|---|---|---|
+| `MelosysMuninnStarterPaaNytt`, `MelosysYggdrasilStarterPaaNytt` | one container in the app's pod, the login proxy and other sidecars included, has restarted three times in an hour, or four times in six hours | warning |
+| `MelosysMuninnIngenKlarPod` | no pod has been ready for 5 minutes, the deployment is scaled to zero or gone, or the metric is missing | critical |
+| `MelosysYggdrasilIngenKlarPod` | the same for 45 minutes | warning |
+
+The wait in the table is also roughly the time from the outage to the message.
+A restart alert names the container and the pod. It stays on for two hours
+after its condition has ended, at most four hours after the last restart, so a
+loop gives one message and not one per restart. A loop that restarts less often
+than every two hours gives no alert, and neither does one crash a day.
+
+yggdrasil waits 45 minutes because a deploy stops it first (`Recreate`): the
+three deploy steps that rolled out a new image on 8 and 9 December 2026 took
+14, 16 and 28 minutes. A deploy that builds the whole index again (an empty
+database, or a ref that bumps `EXTRACTOR_VERSION`) can take up to 95 minutes
+and then gives one alert, which ends when the pod is ready.
+
+One case gives a red deploy run and no alert: a new muninn pod that never gets
+ready and never restarts, while the old one serves.
+
+### What to do
+
+The commands need `kubectl` with context `prod-gcp`, naisdevice and a logged-in
+`gh`. `scripts/deploy.sh` runs from a clone of this repo and also needs `git`,
+`jq` and `shasum`. `<app>` is `melosys-muninn` or `melosys-yggdrasil`.
+
+**1. See what is wrong.**
+
+```sh
+kubectl --context prod-gcp -n teammelosys get deploy,pod -l app=<app>
+```
+
+- The deployment shows `READY 1/1` and the alert says no pod is ready: only the
+  metric is missing, because the rule also fires without one. Do not deploy. The
+  alert ends when the metric is back; if it does not come back, ask the nais team.
+- A pod restarts, or is not ready: go to step 2.
+- There is no deployment, or it shows `READY 0/0`: go to step 3 and deploy the
+  newest SHA in the list.
+
+**2. Read why.** `<container>` is in the restart alert; otherwise use the app's
+name. Without `--previous` you get the running container's log.
+
+```sh
+kubectl --context prod-gcp -n teammelosys logs <pod> -c <container> --previous
+kubectl --context prod-gcp -n teammelosys describe pod <pod>
+kubectl --context prod-gcp -n teammelosys get sqlinstance <app>
+```
+
+In `describe`, "Last State" says how the container stopped; `OOMKilled` means it
+ran out of memory (`resources` in the app's `app.yaml`). Both apps need their
+database to get ready, so `sqlinstance` must show `READY True`. A yggdrasil pod
+that logs `Indexed …` is still building its index and gets ready by itself.
+
+**3. Roll back, when it started with a deploy.** List the last green runs, and
+read which SHA a run deployed. The commit GitHub shows on the run is this
+repo's, not the app's.
+
+```sh
+# muninn
+gh run list -R navikt/melosys-muninn --workflow deploy.yml --status success -L 5
+gh run view <run-id> -R navikt/melosys-muninn --log | grep '"muninn_ref"'
+# yggdrasil
+gh run list -R navikt/melosys-muninn --workflow deploy-yggdrasil.yml --status success -L 5
+gh run view <run-id> -R navikt/melosys-muninn --log | grep '"yggdrasil_ref"'
+```
+
+Take the newest SHA from before the trouble started; a green run can be the one
+that broke it. If no SHA passes the checks below, deploy a newer commit with a
+fix instead.
+
+**muninn.** The workflow refuses some SHAs that were green before. Check yours
+first; this starts nothing:
+
+```sh
+sha=<sha>
+gh api -H 'Accept: application/vnd.github.raw' \
+  'repos/navikt/melosys-muninn/contents/.github/workflows/deploy.yml?ref=main' |
+  grep -oE '[A-Z]+_MIN_COMMIT: [0-9a-f]{40}' | while read -r name min; do
+    echo "$name $(gh api "repos/RuneLind/muninn/compare/$min...$sha" -q .status)"
+  done
+DRY_RUN=1 scripts/deploy.sh "$sha"
+```
+
+Every `_MIN_COMMIT` line must say `ahead` or `identical`, and the last line must
+say that the workflow is not started (`starter ikke workflowen`). Otherwise:
+
+- `SIGNATURE_MIN_COMMIT: behind`: the SHA is too old for the bot's Gemini 3
+  model. This holds for every SHA deployed before 18 December 2026. To use one,
+  first revert [#45](https://github.com/navikt/melosys-muninn/pull/45) (the model
+  change) on `main`.
+- `QUIZ_MIN_COMMIT: behind`: take a newer SHA.
+- `upstream-pinnen stemmer ikke`: for an older SHA, take a newer one. For a SHA
+  newer than the last deploy, mirror the upstream change and pin again, see
+  `docs/runtime-image.md`, "What the deploy checks before it deploys".
+- No last line and no refusal, or only `Broken pipe`: run the script again.
+
+Then deploy it:
+
+```sh
+scripts/deploy.sh <sha>
+```
+
+Not `make deploy`, which ships the newest muninn `main`. The run builds the image
+again and scans it against today's vulnerability database, so it can still go red
+on a SHA that was green. Nothing is deployed then. The log names the finding, and
+`docs/runtime-image.md`, "Accepted findings with a fix", says what can be
+accepted. A rollback does not undo database migrations.
+
+**yggdrasil.** Roll back only to a SHA whose `EXTRACTOR_VERSION` is at least as
+high as in every SHA deployed after it, red runs that reached `Deploy to nais`
+included:
+
+```sh
+gh api -H 'Accept: application/vnd.github.raw' \
+  'repos/RuneLind/yggdrasil/contents/src/indexer/index.ts?ref=<sha>' | grep 'EXTRACTOR_VERSION ='
+```
+
+With a lower version the pod gets ready but refuses to update the index, so the
+bot answers from old code and no alert fires. By December 2026 that rules out the
+only earlier green SHA: `1757f7f` has 9, and `57e336c` has 12. Deploy a newer
+commit with a fix, or leave yggdrasil down: chat and the wikis still work, and
+the bot is told to say that it cannot look up code.
+
+There is no script for this deploy:
+
+```sh
+gh workflow run deploy-yggdrasil.yml -R navikt/melosys-muninn --ref main -f yggdrasil_ref=<sha> -f cluster=prod-gcp
+```
+
+Both deploys take the manifest from this repo's `main`, and muninn's also takes
+the bot folder. A fault that came with a change here therefore needs a revert
+here, merged, and then a deploy of the same SHA.
+
+**Channel.** The rules carry `namespace: teammelosys`, which nais's default
+route sends to the Slack channel set for the team in
+[Nais Console](https://console.nav.cloud.nais.io/team/teammelosys)
+([nais docs](https://doc.nais.io/observability/alerting/reference/prometheusrule/)).
+
+For another channel for these apps only, follow
+[nais's guide](https://doc.nais.io/observability/alerting/how-to/prometheus-advanced/)
+and make all of these changes in one PR. `alert_type: custom` takes a rule off
+the default route, so without the rest its alerts go nowhere.
+
+1. Add an `AlertmanagerConfig`, for example `nais/alertmanagerconfig.yaml`, with
+   the channel in `slackConfigs` and a matcher in `route` on a label of our own,
+   for example `varselkanal: melosys-muninn`. nais matches it against every alert
+   in the cluster, so the value must be unique to the team. The guide reads the
+   Slack webhook from a Secret named `slack-webhook`, key `apiUrl`; check that it
+   exists in `teammelosys`.
+   Both deploys apply the file, so do not use `{{ app_name }}` in it: that gives
+   two configs and two messages per alert.
+2. Put a backslash before every `{{` in its Alertmanager templates, as in
+   `nais/varsler.yaml`; nais/deploy fills in this file too. Then change three
+   lines of the guide's example. Its `text` reads annotations our rules do not
+   have, so these two lines replace `*Alert:*` and `*Description:*`:
+
+   ```yaml
+   *Alert:* \{{ .Annotations.summary }}\{{ if .Labels.severity }} - `\{{ .Labels.severity }}`\{{ end }}
+   *Description:* \{{ .Annotations.consequence }} \{{ .Annotations.action }} \{{ .Annotations.runbook_url }}
+   ```
+
+   Set `repeatInterval: 4h`; the example's `2m` repeats the message every two
+   minutes.
+3. Give every rule in `nais/varsler.yaml` and `nais/yggdrasil/varsler.yaml` both
+   labels: `alert_type: custom` and the one the route matches. Keep `namespace`.
+4. Add the new file (`deploy/nais/alertmanagerconfig.yaml`) to `RESOURCE` in both
+   `deploy.yml` and `deploy-yggdrasil.yml`, before `varsler.yaml`.
+5. Two tests pin what you changed, and CI is red until they follow: the
+   `RESOURCE` test in `scripts/varsler.test.ts`, and `exp_labels` in
+   `scripts/varsler.promtool.yaml`, which needs both new labels.
+6. Merge, then deploy both apps.
+
+Firing alerts are listed at <https://alertmanager.prod-gcp.nav.cloud.nais.io>.
