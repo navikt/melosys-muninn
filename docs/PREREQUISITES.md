@@ -850,7 +850,7 @@ first. Only the write proof in step 5 below calls the script directly.
 ## Not prerequisites, but decided
 
 - **prod-gcp, since 2026-10.** v1 ran in dev-gcp as `melosys-muninn-q2`.
-  Chat text is deleted after 90 days; see the last item below.
+  Each chat message is deleted after 90 days; see "Chat-text retention" below.
 - **Two tool servers, the fag wiki search and the code tools.** No huginn on
   nais, so the bot's sources are the fag wiki above and the public repos
   melosys-yggdrasil indexes, and its persona says so. See
@@ -868,14 +868,7 @@ first. Only the write proof in step 5 below calls the script directly.
   `nais` profile drops the log line that used to preview message text at `info`;
   the `activity_log` copy is admin-zone by design.
 
-  **Retention: 90 days.** `CHAT_TEXT_RETENTION_DAYS=90` in `nais/app.yaml` makes
-  muninn delete both copies, and the Jira drafts made from a chat, 90 days after
-  they were written. Thread names stay; muninn's `src/db/CLAUDE.md`,
-  "Chat-text retention", lists all that does. It needs muninn #1009
-  (`fc59d8e8`): an older ref deletes nothing, and the deploy then gives a
-  warning and not a refusal, so a rollback still works. The chat shows the 90
-  days in `bots/melosys/welcome.md`, and `scripts/samtaletekst.test.ts` keeps
-  the two equal.
+  How long they live: "Chat-text retention" below.
 
   **Two stores, and the manifest is what makes that true.** muninn's file sink
   defaults to a daily-rotating JSONL under `./logs`, so without `LOG_DIR=none`
@@ -887,3 +880,40 @@ first. Only the write proof in step 5 below calls the script directly.
   is lost: the console sink still goes to the platform's log aggregator, and the
   `/api/logs*` route group is not registered on this profile anyway, so nothing
   could read the file.
+
+## Chat-text retention
+
+`CHAT_TEXT_RETENTION_DAYS=90` in `nais/app.yaml` makes muninn's hourly cleanup
+delete **each message, and its copy in `activity_log`, 90 days after it was
+written**. The window follows the message, not the thread, so a long thread loses
+its start while the rest stays. The question text in the search statistics is
+cleared after the same 90 days.
+
+**It holds only for a muninn SHA from `fc59d8e8` (RuneLind/muninn#1009) on.** An
+older one ignores the variable and deletes no messages; that includes `ea6647ce`,
+the SHA deployed on 2026-12-18. `deploy.yml` and `scripts/deploy.sh` both warn about
+such a SHA and go on, so a rollback still works. The next deploy of a newer SHA
+deletes what fell due meanwhile.
+
+**What stays.** The thread keeps its name and description, and opens empty once
+every message is gone. Error rows in `activity_log` stay too and can quote the
+model. The full list is in muninn's
+[`src/db/CLAUDE.md`](https://github.com/RuneLind/muninn/blob/main/src/db/CLAUDE.md),
+"Chat-text retention"; its last column says what an ordinary user here can cause.
+
+**What can hold a message's text past its 90 days:**
+
+- **A Jira draft made from a thread** has its own 90 days, counted from when the
+  draft was made. One made from an 80-day-old message keeps that text until about
+  170 days after the message was written.
+- **Prompt snapshots (3 days) and traces (7 days)** have their own windows, which
+  come on top: a snapshot quotes the thread's history as it was when made. Both
+  numbers are muninn's defaults; `nais/app.yaml` sets neither.
+- **Cloud SQL's own backups** keep deleted rows for up to 7 more days.
+- **nais takes a daily copy outside Google.** Its documentation does not say how
+  long that copy is kept.
+
+So there is no single number for when the last copy is gone. The chat shows the 90
+days and the thread name in `bots/melosys/welcome.md`, and
+`scripts/samtaletekst.test.ts` keeps the number there equal to the one in
+`nais/app.yaml`.

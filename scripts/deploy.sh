@@ -83,6 +83,19 @@ if ! printf 'sha256 Dockerfile %s\nsha256 scripts/docker-entrypoint.sh %s\nscrip
 fi
 echo "upstream-pinnen stemmer"
 
+# Samme regel som varselet i deploy.yml. Det varselet når ikke hit, fordi
+# skriptet ikke viser utskriften fra kjøringen. En fil som ikke kan hentes,
+# gir også et varsel; ingenting her stopper deployen.
+SJEKK=$(mktemp -d "${TMPDIR:-/tmp}/samtaletekst.XXXXXX")
+trap 'rm -rf "$PIN" "$SJEKK"' EXIT
+raw "$DEPLOY_REPO" nais/app.yaml "$DEPLOY_SHA" > "$SJEKK/app.yaml" 2> /dev/null || rm -f "$SJEKK/app.yaml"
+raw "$MUNINN_REPO" src/config.ts "$SHA" > "$SJEKK/config.ts" 2> /dev/null || rm -f "$SJEKK/config.ts"
+if SVAR=$("$ROOT/scripts/samtaletekst-slettes.sh" "$SJEKK/app.yaml" "$SJEKK/config.ts"); then
+  echo "$SVAR"
+else
+  echo "  ADVARSEL: ${SVAR:-fikk ikke sjekket om denne muninn-SHA-en sletter samtaletekst}"
+fi
+
 # `get --raw` gjør ett kall uten API-oppdagelse, så en utilgjengelig klynge
 # feiler etter tidsavbruddet. `get deploy/…` prøver oppdagelsen på nytt og
 # bruker flere ganger så lang tid.

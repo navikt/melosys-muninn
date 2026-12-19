@@ -442,11 +442,8 @@ spec:
       value: "false"
 
     # --- the chat --------------------------------------------------------------
-    # Chat text is deleted this many days after it was written (muninn #1009).
+    # Each message is deleted this many days after it was written
+    # (RuneLind/muninn#1009). docs/PREREQUISITES.md says what lives longer.
     # bots/melosys/welcome.md promises the same number; a test compares them.
     - name: CHAT_TEXT_RETENTION_DAYS
       value: "90"
-    # Model requests one turn may make; muninn's default is 50. In local runs of
-    # this bot's model, 102 wiki questions took at most 13, code analyses 21-48.
-    - name: OPENAI_COMPAT_MAX_TOOL_TURNS
-      value: "40"

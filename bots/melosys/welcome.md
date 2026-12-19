@@ -13,6 +13,6 @@ Jeg kan ta feil. Svar fra wikien og koden lenker til kildene, så sjekk dem før
 - Hva er årsavregning av trygdeavgift?
 - Hvem kaller `SaksrelasjonService.finnVedRinaSaksnummer` i melosys-eessi?
 
-**Ikke lim inn navn, fødselsnummer eller opplysninger fra en sak.** Meldingene i samtalen slettes etter 90 dager.
+**Ikke lim inn navn, fødselsnummer eller opplysninger fra en sak.** Samtalene lagres på brukeren din, ikke anonymt. Hver melding slettes 90 dager etter at den ble skrevet. Navnet på samtalen blir stående.
 
-Lurer du på noe om verktøyet? Spør teamet `teammelosys`.
+Lurer du på noe om verktøyet? Spør Team Melosys.

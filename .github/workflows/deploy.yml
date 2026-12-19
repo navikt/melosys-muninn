@@ -175,28 +175,19 @@ jobs:
           esac
 
       # bots/melosys/welcome.md promises that chat text is deleted after the
-      # days in CHAT_TEXT_RETENTION_DAYS; a muninn ref from before #1009 ignores
-      # the variable without a word. A warning, not a refusal: when the variable
-      # came, every ref to roll back to was older, the running one included, and
-      # rows past the window go at the first sweep of a later ref. Such a ref
-      # does not show the welcome text either (#1010). Tested by
-      # scripts/samtaletekst.test.ts.
+      # days in CHAT_TEXT_RETENTION_DAYS; a muninn ref from before
+      # RuneLind/muninn#1009 ignores the variable without a word. A warning, not
+      # a refusal: when the variable came, every ref to roll back to was older,
+      # the running one included, and rows past the window go at the first sweep
+      # of a later ref. The rule is in the script, which scripts/deploy.sh runs
+      # too. Tested by scripts/samtaletekst.test.ts.
       - name: Warn when the muninn ref does not delete chat text
         run: |
-          rc=0
-          grep -Eq '^[^#]*[^[:alnum:]_#]CHAT_TEXT_RETENTION_DAYS([^[:alnum:]_]|$)' deploy/nais/app.yaml || rc=$?
-          case "$rc" in
-            0) ;;
-            1) echo "nais/app.yaml does not set CHAT_TEXT_RETENTION_DAYS; nothing to check"; exit 0 ;;
-            *) echo "::warning::could not search deploy/nais/app.yaml (grep exit $rc)"; exit 0 ;;
-          esac
-          rc=0
-          grep -qF CHAT_TEXT_RETENTION_DAYS muninn/src/config.ts || rc=$?
-          case "$rc" in
-            0) echo "nais/app.yaml sets CHAT_TEXT_RETENTION_DAYS and muninn's src/config.ts names it" ;;
-            1) echo "::warning::this muninn ref does not read CHAT_TEXT_RETENTION_DAYS (#1009, fc59d8e8): the pod keeps chat text until a later ref is deployed" ;;
-            *) echo "::warning::could not read muninn/src/config.ts (grep exit $rc)" ;;
-          esac
+          if msg=$(deploy/scripts/samtaletekst-slettes.sh deploy/nais/app.yaml muninn/src/config.ts); then
+            echo "$msg"
+          else
+            echo "::warning::${msg:-fikk ikke sjekket om denne muninn-SHA-en sletter samtaletekst}"
+          fi
 
       # The fag quiz bank's TryggNok paragraph promises that quiz verdicts are
       # deleted 30 days after export and 90 days without one; muninn's sweep

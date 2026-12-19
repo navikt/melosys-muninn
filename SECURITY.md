@@ -93,7 +93,8 @@ convenience.
 Both applications deploy to **prod-gcp** (muninn ran in dev-gcp until 2026-10).
 Colleague chat content is personopplysninger and lands in two tables in
 muninn's Cloud SQL database (`messages`, `activity_log`) keyed to a NAVident.
-muninn deletes it 90 days after it was written (`CHAT_TEXT_RETENTION_DAYS` in
-`nais/app.yaml`); `docs/PREREQUISITES.md`, "Not prerequisites, but decided",
-says what stays. yggdrasil's own Cloud SQL instance holds only its index of
-public repositories.
+Each message is deleted there 90 days after it was written, on a muninn SHA new
+enough to do it. Other copies have their own windows, and the backups keep
+deleted rows longer: see
+[Chat-text retention](docs/PREREQUISITES.md#chat-text-retention). yggdrasil's
+own Cloud SQL instance holds only its index of public repositories.
