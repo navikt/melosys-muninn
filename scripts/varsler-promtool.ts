@@ -15,13 +15,14 @@ const BILDE = "prom/prometheus@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be1
 const rot = path.join(import.meta.dir, "..");
 const tmp = mkdtempSync(path.join(tmpdir(), "varsler-promtool-"));
 
-function promtool(...args: string[]): number {
+// exitCode er null når docker dør av et signal, og process.exit(null) gir 0.
+function promtool(...args: string[]): boolean {
   const bruker = `${process.getuid!()}:${process.getgid!()}`;
   const kommando = ["docker", "run", "--rm", "--network", "none", "--user", bruker, "-v", `${tmp}:/w:ro`, "-w", "/w"];
-  return Bun.spawnSync([...kommando, "--entrypoint", "promtool", BILDE, ...args], { stdout: "inherit", stderr: "inherit" }).exitCode;
+  return Bun.spawnSync([...kommando, "--entrypoint", "promtool", BILDE, ...args], { stdout: "inherit", stderr: "inherit" }).exitCode === 0;
 }
 
-let kode = 0;
+let grønn = false;
 try {
   for (const [mappe, navn] of [["nais", "muninn"], ["nais/yggdrasil", "yggdrasil"]] as const) {
     const vars = JSON.parse(readFileSync(path.join(rot, mappe, "vars.json"), "utf8")) as Record<string, string>;
@@ -30,8 +31,8 @@ try {
     writeFileSync(path.join(tmp, `${navn}.yaml`), JSON.stringify(ressurs.spec, null, 2));
   }
   copyFileSync(path.join(import.meta.dir, "varsler.promtool.yaml"), path.join(tmp, "test.yaml"));
-  kode = promtool("check", "rules", "muninn.yaml", "yggdrasil.yaml") || promtool("test", "rules", "test.yaml");
+  grønn = promtool("check", "rules", "muninn.yaml", "yggdrasil.yaml") && promtool("test", "rules", "test.yaml");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
-process.exit(kode);
+process.exit(grønn ? 0 : 1);

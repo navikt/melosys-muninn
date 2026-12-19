@@ -304,8 +304,26 @@ deploy of the same SHA.
 route sends to the Slack channel set for the team in
 [Nais Console](https://console.nav.cloud.nais.io/team/teammelosys)
 ([nais docs](https://doc.nais.io/observability/alerting/reference/prometheusrule/)).
-For another channel for these apps only, add an `AlertmanagerConfig` with that
-channel and the label `alert_type: custom` on the rules, which keeps them off
-the default route
-([how](https://doc.nais.io/observability/alerting/how-to/prometheus-advanced/)).
+
+For another channel for these apps only, follow
+[nais's guide](https://doc.nais.io/observability/alerting/how-to/prometheus-advanced/)
+and make all of these changes in one PR. `alert_type: custom` takes a rule off
+the default route, so without the rest its alerts go nowhere.
+
+1. Add an `AlertmanagerConfig`, for example `nais/alertmanagerconfig.yaml`, with
+   the channel in `slackConfigs` and a matcher in `route` on a label of our own,
+   for example `varselkanal: melosys-muninn`. nais matches it against every alert
+   in the cluster, so the value must be unique to the team. The guide reads the
+   Slack webhook from a Secret named `slack-webhook`, key `apiUrl`; check that it
+   exists in `teammelosys`.
+   Both deploys apply the file, so do not use `{{ app_name }}` in it: that gives
+   two configs and two messages per alert.
+2. Put a backslash before every `{{` in its Alertmanager templates, as in
+   `nais/varsler.yaml`; nais/deploy fills in this file too.
+3. Give every rule in `nais/varsler.yaml` and `nais/yggdrasil/varsler.yaml` both
+   labels: `alert_type: custom` and the one the route matches. Keep `namespace`.
+4. Add the new file to `RESOURCE` in both `deploy.yml` and
+   `deploy-yggdrasil.yml`, before `varsler.yaml`, and to the `RESOURCE` test in
+   `scripts/varsler.test.ts`. Then deploy both apps.
+
 Firing alerts are listed at <https://alertmanager.prod-gcp.nav.cloud.nais.io>.

@@ -2,7 +2,8 @@
 // tar dem med, malen overlever utfyllingen, ventetidene følger probene og målte deployer, og
 // tekstene har hele kommandoer. Selve uttrykkene prøves av scripts/varsler-promtool.ts.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fyllMal } from "./nais-mal.ts";
 
@@ -43,6 +44,8 @@ function deploySteg(arbeidsflyt: string) {
   };
   return Object.values(yml.jobs).flatMap((j) => j.steps).find((s) => s.name === "Deploy to nais")!.env!;
 }
+/** «Alerts» i README, på én linje. */
+const alertsTekst = () => les("README.md").split("\n## Alerts\n")[1]!.replace(/\s+/g, " ");
 const minutter = (s: string | undefined) => Number(/^(\d+)m$/.exec(s ?? "")?.[1]);
 /** Lengste tid fra containeren starter til startup-proben gir opp, i minutter. */
 function oppstart(mappe: string) {
@@ -87,7 +90,9 @@ describe.each(APPER)("varslene for $app", ({ app, mappe, arbeidsflyt }) => {
 
   test("tekstene har hele kommandoer, og sier at målingen kan mangle", () => {
     const uklar = regel(mappe, "IngenKlarPod").annotations;
-    expect(uklar.summary).toContain("eller målingen mangler");
+    const vent = minutter(regel(mappe, "IngenKlarPod").for);
+    expect(uklar.summary).toEndWith(` på ${vent === 5 ? "fem" : vent} minutter, eller målingen mangler`);
+    expect(uklar.action).toContain("Har deploymenten READY 1/1, er appen klar, og bare målingen mangler.");
     expect(uklar.consequence).toStartWith("Er poden nede, ");
     expect(uklar.action).toContain(`\`kubectl --context prod-gcp -n teammelosys get deploy,pod -l app=${app}\``);
     expect(regel(mappe, "StarterPaaNytt").annotations.action).toContain(
@@ -106,6 +111,35 @@ describe.each(APPER)("varslene for $app", ({ app, mappe, arbeidsflyt }) => {
 test("yggdrasil: «ingen klar pod» venter lenger enn den lengste målte deployen", () => {
   // Deploy-steget i kjøring 48355530284 tok 28 min 5 s.
   expect(minutter(regel("nais/yggdrasil", "IngenKlarPod").for)).toBeGreaterThan(28 + 5);
+});
+
+test("yggdrasil: teksten sier at en full indeksering gir ett ventet varsel", () => {
+  expect(regel("nais/yggdrasil", "IngenKlarPod").annotations.action).toContain(
+    "Etter en deploy som bygger hele indeksen på nytt, er ett varsel ventet, og det slutter når poden er klar.",
+  );
+  const lengst = minutter(deploySteg("deploy-yggdrasil.yml").TIMEOUT);
+  expect(alertsTekst()).toMatch(
+    new RegExp(`builds the whole index again \\([^)]*\\) can take up to ${lengst} minutes and then gives one alert, which ends when the pod is ready\\.`),
+  );
+});
+
+test("tabellen i README har reglenes ventetider og alvorlighet", () => {
+  const rader = les("README.md").split("\n").filter((l) => l.startsWith("| `Melosys")).map((l) => l.split("|").map((c) => c.trim()));
+  const regler = APPER.flatMap(({ mappe }) => varsler(mappe).spec.groups.flatMap((g) => g.rules));
+  expect(rader.flatMap((r) => r[1]!.match(/\w+/g)!).sort()).toEqual(regler.map((r) => r.alert).sort());
+  for (const r of regler) {
+    const [, , når, alvor] = rader.find((rad) => rad[1]!.includes(r.alert))!;
+    expect([r.alert, alvor]).toEqual([r.alert, r.labels.severity]);
+    if (r.for) expect(når).toContain(`for ${minutter(r.for)} minutes`);
+  }
+  expect(alertsTekst()).toContain(`yggdrasil waits ${minutter(regel("nais/yggdrasil", "IngenKlarPod").for)} minutes`);
+});
+
+test("README sier at en manglende måling gir samme varsel", () => {
+  expect(les("README.md")).toMatch(/\n\| `MelosysMuninnIngenKlarPod` \| .*, or the metric is missing \|/);
+  expect(alertsTekst()).toContain(
+    "shows `READY 1/1` and the alert says no pod is ready: only the metric is missing, because the rule also fires without one. Do not deploy.",
+  );
 });
 
 test("omstartsregelen er den samme for begge appene", () => {
@@ -128,6 +162,25 @@ test("«Alerts» i README har tilbakerulling for begge appene", () => {
     "\ngh workflow run deploy-yggdrasil.yml -R navikt/melosys-muninn --ref main -f yggdrasil_ref=<sha> -f cluster=prod-gcp\n",
   );
   for (const { arbeidsflyt } of APPER) expect(alerts).toContain(arbeidsflyt);
+});
+
+// En docker som svarer slik kroppen sier; `$*` er argumentene til `docker`.
+test.each([
+  ["begge kjøringene er grønne", "exit 0", true],
+  ["docker drept av et signal", "kill -KILL $$", false],
+  ["docker drept under «test rules»", 'case "$*" in *" test rules "*) kill -KILL $$;; esac', false],
+  ["«check rules» feiler", 'case "$*" in *" check rules "*) exit 3;; esac', false],
+  ["«test rules» feiler", 'case "$*" in *" test rules "*) exit 1;; esac', false],
+  ["docker finnes ikke", null, false],
+] as const)("varsler-promtool.ts: %s", (_, kropp, grønn) => {
+  const bin = mkdtempSync(path.join(tmpdir(), "varsler-docker-"));
+  try {
+    if (kropp) writeFileSync(path.join(bin, "docker"), `#!/bin/sh\n${kropp}\n`, { mode: 0o755 });
+    const p = Bun.spawnSync([process.execPath, path.join(rot, "scripts/varsler-promtool.ts")], { env: { PATH: bin } });
+    expect(p.exitCode === 0).toBe(grønn);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
 });
 
 test("fnr-guard.yml kjører promtool på varslene", () => {

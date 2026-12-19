@@ -98,11 +98,11 @@ tests:
       - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-muninn"}'
         values: "1x9 0x2 1x9 0x20 1x10"
     promql_expr_test:
-      - expr: count_over_time(ALERTS{alertname="MelosysMuninnIngenKlarPod", alertstate="firing"}[26m])
-        eval_time: 26m
+      - expr: count_over_time(ALERTS{alertname="MelosysMuninnIngenKlarPod", alertstate="firing"}[27m])
+        eval_time: 27m
         exp_samples: []
       - expr: count by (alertname, alertstate, deployment, severity) (ALERTS{alertname="MelosysMuninnIngenKlarPod"})
-        eval_time: 30m
+        eval_time: 28m
         exp_samples:
           - labels: '{alertname="MelosysMuninnIngenKlarPod", alertstate="firing", deployment="melosys-muninn", severity="critical"}'
             value: 1
@@ -159,12 +159,12 @@ tests:
         values: "1x10 0x94 1x100"
     promql_expr_test:
       - expr: count by (alertname, alertstate) (ALERTS{alertname="MelosysYggdrasilIngenKlarPod"})
-        eval_time: 54m
+        eval_time: 55m
         exp_samples:
           - labels: '{alertname="MelosysYggdrasilIngenKlarPod", alertstate="pending"}'
             value: 1
       - expr: count by (alertname, alertstate) (ALERTS{alertname="MelosysYggdrasilIngenKlarPod"})
-        eval_time: 57m
+        eval_time: 56m
         exp_samples:
           - labels: '{alertname="MelosysYggdrasilIngenKlarPod", alertstate="firing"}'
             value: 1
@@ -258,11 +258,12 @@ tests:
         eval_time: 5700m
         exp_samples: []
 
-  - name: three restarts in six hours give no alert
+  # At minutes 61, 162, 263 and 440: the first and the last are 379 minutes apart.
+  - name: three restarts in six hours and a fourth just after give no alert
     interval: 1m
     input_series:
       - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
-        values: "1x60 2x100 3x100 4x400"
+        values: "1x60 2x100 3x100 4x176 5x200"
     promql_expr_test:
       - expr: count_over_time(ALERTS{alertname="MelosysMuninnStarterPaaNytt"}[650m])
         eval_time: 650m
@@ -280,15 +281,16 @@ tests:
         eval_time: 115m
         exp_samples: []
 
-  # Five restarts in 40 minutes, then the pod stays up.
-  - name: the alert ends within four hours of the last restart
+  # Five restarts, the last at minute 40, then the pod stays up: the two-hour
+  # window and the two hours of keep_firing_for end at minute 280.
+  - name: the alert ends four hours after the last restart
     interval: 1m
     input_series:
       - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
         values: "0x7 1x7 2x7 3x7 4x7 5x7 5x500"
     promql_expr_test:
       - expr: count(ALERTS{alertname="MelosysMuninnStarterPaaNytt", alertstate="firing"})
-        eval_time: 150m
+        eval_time: 275m
         exp_samples:
           - labels: '{}'
             value: 1
