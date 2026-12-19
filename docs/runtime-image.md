@@ -121,11 +121,12 @@ duplicates.
   workflows. GitHub keeps logs for 90 days; after that the job fails until the
   app is deployed again.
 - **Uncertain image.** An attempt that is still running may change the pod. So
-  may one that stopped in "Deploy to nais", or whose steps GitHub does not show,
-  unless it ended before the deployed one started. The issue then says so and links to each such attempt, the scan
-  covers the last deploy that went through, and a clean scan does not close the
-  issue. A running attempt is settled when it ends; one that stopped keeps the
-  image uncertain until a new deploy has gone through.
+  may one that stopped in "Deploy to nais", or whose steps GitHub does not
+  show, unless it ended before the deployed one started. The issue then says so
+  and links to each such attempt, the scan covers the last deploy that went
+  through, and a clean scan does not close the issue. A running attempt is
+  settled when it ends; one that stopped keeps the image uncertain until a new
+  deploy has gone through.
 - **What is public.** The text of the issue says only that there are findings
   and links to the run log. It leaves out their names, number and severity and
   the image digest, because `SECURITY.md` keeps security problems out of public
