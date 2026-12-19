@@ -1,0 +1,52 @@
+# Alerts for melosys-yggdrasil, applied by deploy-yggdrasil.yml together with
+# app.yaml. The notes in nais/varsler.yaml (the backslash, the 2.5, what a
+# missing series does) hold here too.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ app_name }}-varsler
+  namespace: {{ namespace }}
+  labels:
+    team: {{ team }}
+spec:
+  groups:
+    - name: {{ app_name }}
+      rules:
+        # The slowest startup loop here: 10 + 30 x 10 = 310 s (app.yaml), up to
+        # 30 s to stop and at most 300 s of back-off, about 5 an hour.
+        - alert: MelosysYggdrasilStarterPaaNytt
+          expr: >-
+            max by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace="{{ namespace }}", container="{{ app_name }}"}[1h])) > 2.5
+            and max by (namespace, pod, container) (kube_pod_container_status_restarts_total{namespace="{{ namespace }}", container="{{ app_name }}"})
+          labels:
+            namespace: {{ namespace }}
+            severity: warning
+          annotations:
+            summary: "{{ app_name }} har startet på nytt minst tre ganger den siste timen (pod \{{ $labels.pod }})"
+            consequence: "Melosys-boten mangler kodeverktøyene. Chat og fagwiki virker."
+            action: "Les først hvorfor forrige container stoppet: `kubectl --context prod-gcp -n {{ namespace }} logs \{{ $labels.pod }} -c {{ app_name }} --previous`. Er loggen tom, se «Last State» i `kubectl --context prod-gcp -n {{ namespace }} describe pod \{{ $labels.pod }}` (OOMKilled er for lite minne, se `resources` i nais/yggdrasil/app.yaml)."
+            runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"
+        # Recreate stops the old pod first, and the new one is not ready until
+        # every repo is indexed, which the deploy gives 95 minutes (TIMEOUT in
+        # deploy-yggdrasil.yml). A deploy changes the Deployment's generation,
+        # so an unready pod is ignored for 100 minutes after one. Scaled to
+        # zero and gone are never ignored. Without the generation series
+        # nothing is ignored. 15m covers the 310 s startup budget and an index
+        # of changed files when the pod moves to another node.
+        - alert: MelosysYggdrasilIngenKlarPod
+          expr: >-
+            (
+            max by (namespace, deployment) (kube_deployment_status_replicas_available{namespace="{{ namespace }}", deployment="{{ app_name }}"}) == 0
+            unless max by (namespace, deployment) (changes(kube_deployment_status_observed_generation{namespace="{{ namespace }}", deployment="{{ app_name }}"}[100m])) > 0
+            )
+            or max by (namespace, deployment) (kube_deployment_spec_replicas{namespace="{{ namespace }}", deployment="{{ app_name }}"}) == 0
+            or absent(kube_deployment_status_replicas_available{namespace="{{ namespace }}", deployment="{{ app_name }}"})
+          for: 15m
+          labels:
+            namespace: {{ namespace }}
+            severity: warning
+          annotations:
+            summary: "{{ app_name }} har ikke hatt en klar pod på et kvarter"
+            consequence: "Melosys-boten mangler kodeverktøyene. Chat og fagwiki virker."
+            action: "Se først om det finnes en pod: `kubectl --context prod-gcp -n {{ namespace }} get deploy,pod -l app={{ app_name }}`. Finnes den, les loggen: en pod som skriver «Indexed …», bygger fortsatt indeksen og blir klar av seg selv. Ellers sjekk at Cloud SQL-instansen svarer. Mangler deploymenten eller står den på 0 replikaer, deploy på nytt."
+            runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"
