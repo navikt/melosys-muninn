@@ -84,7 +84,7 @@ yggdrasil's `scripts/nais-entrypoint.ts`: adopt `DB_URL`, migrate, check the
 migration ledger, serve.
 
 To move the base image, follow `docs/runtime-image.md`, "The mirror in GAR",
-and edit only `build/Dockerfile.yggdrasil`.
+and of the two Dockerfiles edit only `build/Dockerfile.yggdrasil`.
 
 ## What the deploy checks
 

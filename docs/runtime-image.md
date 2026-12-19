@@ -64,9 +64,10 @@ digest equals the upstream one. To move to a new DHI release:
    `build/trivy-unntak-yggdrasil.json`); the other keeps its pins until it is
    moved on purpose. The yggdrasil image is described in
    [yggdrasil.md](yggdrasil.md).
-5. If the new base carries the fix for a listed finding, empty that image's
+5. If the new base carries the fix for every listed finding, empty that image's
    exception list and set `baseHarFiksene: true` for it in
-   `scripts/deploy-trivy-unntak-vakt.test.ts`.
+   `scripts/deploy-trivy-unntak-vakt.test.ts`. If it fixes only some of them,
+   remove only those entries and adjust the test's expected findings.
 
 The mirror does not update itself. Until a digest updater and a daily rescan
 exist (PR 2b in the mimir plan), a new CVE in a base package surfaces only on
@@ -129,8 +130,9 @@ the workflow's. Explain a difference per CVE, not in total.
 
 ## Accepted findings with a fix
 
-A fixable High that cannot be cleared by re-pinning can be accepted for a
-limited time in `build/trivy-unntak.json`. Only a fixable High can be accepted:
+A fixable High that re-pinning cannot clear, or cannot clear yet (one bridge
+renewal, below), can be accepted for a limited time in
+`build/trivy-unntak.json`. Only a fixable High can be accepted:
 a Critical always blocks, even when its CVE and package are listed. Each entry
 names one CVE, the exact packages it covers, an `until` date (UTC, inclusive)
 and a reason. `build/trivy-vurdering.jq` applies the list in the scan step; it
