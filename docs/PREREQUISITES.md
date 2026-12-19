@@ -850,7 +850,7 @@ first. Only the write proof in step 5 below calls the script directly.
 ## Not prerequisites, but decided
 
 - **prod-gcp, since 2026-10.** v1 ran in dev-gcp as `melosys-muninn-q2`.
-  Retention of colleague chat content is still open; see `SECURITY.md`.
+  Chat text is deleted after 90 days; see the last item below.
 - **Two tool servers, the fag wiki search and the code tools.** No huginn on
   nais, so the bot's sources are the fag wiki above and the public repos
   melosys-yggdrasil indexes, and its persona says so. See
@@ -861,13 +861,21 @@ first. Only the write proof in step 5 below calls the script directly.
 - **No scheduler, no watchers.** They start only for bots with platform tokens,
   and this bot has none. Do not add `SCHEDULER_ENABLED`: from muninn `248495bb`
   it also gates the hourly cleanup of traces (7 days), prompt snapshots (3 days
-  chat) and chat citations, which runs on the pod, and `false` turns it off.
+  chat), chat citations and chat text, which runs on the pod, and `false` turns
+  it off.
 - **Colleague chat content is personopplysninger, and lands in two stores** —
   `messages` and `activity_log`, both in Cloud SQL, keyed to a NAVident. The
   `nais` profile drops the log line that used to preview message text at `info`;
-  the `activity_log` copy is admin-zone by design. Retention is **not** answered
-  here and should be before colleagues are invited. This is the item that keeps
-  v1 at dev.
+  the `activity_log` copy is admin-zone by design.
+
+  **Retention: 90 days.** `CHAT_TEXT_RETENTION_DAYS=90` in `nais/app.yaml` makes
+  muninn delete both copies, and the Jira drafts made from a chat, 90 days after
+  they were written. Thread names stay; muninn's `src/db/CLAUDE.md`,
+  "Chat-text retention", lists all that does. It needs muninn #1009
+  (`fc59d8e8`): an older ref deletes nothing, and the deploy then gives a
+  warning and not a refusal, so a rollback still works. The chat shows the 90
+  days in `bots/melosys/welcome.md`, and `scripts/samtaletekst.test.ts` keeps
+  the two equal.
 
   **Two stores, and the manifest is what makes that true.** muninn's file sink
   defaults to a daily-rotating JSONL under `./logs`, so without `LOG_DIR=none`

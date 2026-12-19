@@ -93,6 +93,7 @@ convenience.
 Both applications deploy to **prod-gcp** (muninn ran in dev-gcp until 2026-10).
 Colleague chat content is personopplysninger and lands in two tables in
 muninn's Cloud SQL database (`messages`, `activity_log`) keyed to a NAVident.
-yggdrasil's own Cloud SQL instance holds only its index of public
-repositories. Retention of the chat content is still an open question; moving
-to prod-gcp did not answer it. See `docs/PREREQUISITES.md`.
+muninn deletes it 90 days after it was written (`CHAT_TEXT_RETENTION_DAYS` in
+`nais/app.yaml`); `docs/PREREQUISITES.md`, "Not prerequisites, but decided",
+says what stays. yggdrasil's own Cloud SQL instance holds only its index of
+public repositories.
