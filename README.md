@@ -308,8 +308,10 @@ say that the workflow is not started (`starter ikke workflowen`). Otherwise:
   first revert [#45](https://github.com/navikt/melosys-muninn/pull/45) (the model
   change) on `main`.
 - `QUIZ_MIN_COMMIT: behind`: take a newer SHA.
-- `upstream-pinnen stemmer ikke`: set the pin back first, see
-  `docs/db-setup.md`, "A muninn ref that adds a table".
+- `upstream-pinnen stemmer ikke`: for an older SHA, take a newer one. For a SHA
+  newer than the last deploy, mirror the upstream change and pin again, see
+  `docs/runtime-image.md`, "What the deploy checks before it deploys".
+- No last line and no refusal, or only `Broken pipe`: run the script again.
 
 Then deploy it:
 
@@ -324,7 +326,8 @@ on a SHA that was green. Nothing is deployed then. The log names the finding, an
 accepted. A rollback does not undo database migrations.
 
 **yggdrasil.** Roll back only to a SHA whose `EXTRACTOR_VERSION` is at least as
-high as in every SHA deployed after it:
+high as in every SHA deployed after it, red runs that reached `Deploy to nais`
+included:
 
 ```sh
 gh api -H 'Accept: application/vnd.github.raw' \
