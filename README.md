@@ -176,8 +176,9 @@ until 2026-12; see `docs/PREREQUISITES.md` §7).
 
 - **prod-gcp, as `melosys-muninn`**, with its own Entra group in tenant
   `nav.no`. It ran in dev-gcp as `melosys-muninn-q2` until 2026-10. Colleague
-  chat content is personopplysninger; see `SECURITY.md` for what is still
-  open.
+  chat content is personopplysninger. Each message is deleted 90 days after it
+  was written, on a muninn SHA new enough to do it;
+  [what stays or lives longer](docs/PREREQUISITES.md#chat-text-retention).
 - **One ingress**, on `ansatt.nav.no`. `MUNINN_ALLOWED_ORIGINS` is derived
   from it rather than maintained beside it. That domain authenticates through
   a single shared SSO client ahead of the sidecar, so whether this app's group

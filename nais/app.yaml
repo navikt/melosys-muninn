@@ -440,3 +440,10 @@ spec:
     # wiki text; the pages are already in the bucket and need no third copy.
     - name: TRACING_CAPTURE_TOOL_OUTPUTS
       value: "false"
+
+    # --- the chat --------------------------------------------------------------
+    # Each message is deleted this many days after it was written
+    # (RuneLind/muninn#1009). docs/PREREQUISITES.md says what lives longer.
+    # bots/melosys/welcome.md promises the same number; a test compares them.
+    - name: CHAT_TEXT_RETENTION_DAYS
+      value: "90"
