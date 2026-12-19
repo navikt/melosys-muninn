@@ -1,18 +1,36 @@
 # Drift når eieren er borte
 
-- **Appen er nede etter en deploy?** Gå til [Rull tilbake](#rull-tilbake).
-- **Kjøringen er rød?** Finn steget i [tabellen](#rød-kjøring).
+Repoet deployer to apper: `melosys-muninn` (chatten og wikiene) og `melosys-yggdrasil` (kodesøket boten bruker).
+
+- **Appen virker ikke?** Les [det første avsnittet](#appen-virker-ikke).
+- **Kjøringen er rød?** Les [om røde kjøringer](#kjøringen-er-rød).
 - **Data er borte?** Ikke deploy. Les [siste avsnitt](#data-er-borte) først.
 
-Repoet deployer to apper: `melosys-muninn` (chatten og wikiene) og `melosys-yggdrasil` (kodesøket boten bruker).
-Alle i GitHub-teamet `teammelosys` kan merge og deploye her. Merge alene deployer ingenting. Bare eieren
-(`RuneLind`) kan merge i repoene til muninn og yggdrasil, så en feil i den koden må vente. Er yggdrasil ødelagt,
-lar du den være nede. Chatten og wikiene virker uten, og boten har beskjed om å si at den ikke kan slå opp kode.
+Alle i GitHub-teamet `teammelosys` kan merge og deploye her. Merge alene deployer ingenting. Bare eieren (`RuneLind`)
+kan merge i repoene til muninn og yggdrasil, så en feil i den koden må vente på eieren. Er du usikker på hva du skal
+gjøre, er det trygt å la være. Appene er interne verktøy, og ingen saksbehandling stopper om de er nede.
+
+## Appen virker ikke
+
+README har kommandoene under [Alerts](../README.md#alerts): steg 1 viser status, steg 2 viser hvorfor, og steg 3 er
+tilbakerulling. Velg først hva som passer:
+
+- **Det begynte med en deploy:** rull tilbake med steg 3. Kom feilen med en PR i dette repoet, hjelper ikke en eldre
+  SHA. Revert PR-en, merge, og deploy samme SHA på nytt.
+- **Det begynte uten en deploy:** ikke deploy. Følg steg 1 og 2, og spør nais-teamet hvis databasen eller plattformen
+  er årsaken.
+- **Wikiene virker, men chatten svarer med feilen HTTP 400 på alt etter en deploy:** kodeverktøyene kan være årsaken.
+  Følg punkt 8 under [Connecting the melosys bot](yggdrasil.md#connecting-the-melosys-bot).
+- **Bare yggdrasil er nede:** la den være nede. Chatten og wikiene virker uten, og boten har beskjed om å si at den
+  ikke kan slå opp kode. Etter en deploy kan den bygge indeksen på nytt. Det kan ta halvannen time.
+
+En tilbakerulling bygger bildet på nytt og skanner det mot dagens liste over sårbarheter. Den kan derfor bli rød på en
+SHA som var grønn sist.
 
 ## Deploy en bestemt SHA
 
 Du trenger alle 40 tegnene i SHA-en. Er den nyere enn den i prod, les først [migreringene den har med
-seg](db-setup.md#migrations-while-the-old-pod-writes). Sjekk også at ingen annen deploy av samme app pågår.
+seg](db-setup.md#migrations-while-the-old-pod-writes). Sjekk at ingen annen deploy av samme app pågår.
 
 **Fra GitHub:**
 
@@ -21,7 +39,7 @@ seg](db-setup.md#migrations-while-the-old-pod-writes). Sjekk også at ingen anne
 2. Trykk **Run workflow**. La grenen stå på `main`, lim inn SHA-en, og la `prod-gcp` stå.
 3. Blir kjøringen grønn, still boten et spørsmål på <https://melosys-muninn.ansatt.nav.no/chat>.
 
-**Fra terminalen.** For muninn trenger du en klone av repoet, `gh` (innlogget), `git`, `jq`, `shasum`, `kubectl`
+**Fra terminalen (bare muninn).** Du trenger en klone av repoet, `gh` (innlogget), `git`, `jq`, `shasum`, `kubectl`
 og naisdevice. Start med en tørrkjøring fra roten av repoet:
 
 ```sh
@@ -34,86 +52,38 @@ Siste linje skal slutte med `starter ikke workflowen`. Hvis ikke, stopp og les m
 scripts/deploy.sh <sha>
 ```
 
-yggdrasil har ikke noe skript. Denne kommandoen starter deployen med en gang:
-
-```sh
-gh workflow run deploy-yggdrasil.yml -R navikt/melosys-muninn --ref main -f yggdrasil_ref=<sha> -f cluster=prod-gcp
-```
+Stopper skriptet, se etter ordet `workflowen` i den siste meldingen. Står det der, kan deployen være startet eller
+ferdig. Da ser du på kjøringen på GitHub før du gjør noe mer. Står det ikke der, er ingenting startet.
 
 - **Bruk aldri `make deploy`.** Den tar alltid nyeste muninn `main`.
-- **Ikke trykk «Re-run» på en gammel kjøring.** Den bruker dette repoet slik det var da, med gammelt manifest og
-  gammel bot. Start en ny kjøring.
+- **Ikke trykk «Re-run» på en gammel kjøring.** Den bruker dette repoet slik det var da. Start en ny kjøring.
 
-**Hvis skriptet stopper med en feil**, betyr meldingen:
+## Kjøringen er rød
 
-- `workflowen er trolig startet`: deployen er i gang. Finn kjøringen på GitHub og følg den.
-- `workflowen feilet`: åpne lenken. Går kjøringen fortsatt, mistet skriptet bare kontakten.
-- `workflowen er grønn …, men …`: deployen er ferdig, og bare sjekken etterpå feilet. Ikke deploy igjen. Still
-  boten et spørsmål, og rull tilbake hvis den ikke svarer. Står det `forventet <sha>`, har kanskje noen andre
-  deployet samtidig.
-- Alt annet: deployen er ikke startet. Rett det meldingen sier. Sier den `klarte ikke å starte workflowen`, se
-  på GitHub at det ikke kom en kjøring likevel. Kjør så skriptet igjen.
+**«Deploy to nais» ble ikke kjørt.** Da er ingenting endret i prod.
 
-## Rull tilbake
+1. Les den røde feillinja. Sier den at SHA-en er feil, for gammel eller ikke en commit, velger du en annen.
+2. Ellers starter du en ny kjøring med samme SHA. Nettet, registeret og nedlastingen av sårbarhetslista svikter av og
+   til, så vent gjerne en time først.
+3. Stopper den på det samme, la prod stå som den er til eieren er tilbake. Ikke fjern en sjekk, og ikke endre
+   Dockerfile eller pinnen for å komme forbi den.
 
-Kom feilen med en PR i dette repoet, hjelper ikke en eldre SHA. Revert PR-en her, merge, og deploy samme SHA på
-nytt. Ellers deployer du den siste SHA-en som virket:
+Er appen nede, og tilbakerullingen også stopper, finnes det to utveier:
 
-1. Åpne appens arbeidsflyt (lenkene over), og der en grønn kjøring fra før feilen begynte.
-2. Åpne jobben og steget «Deploy to nais», og les `MUNINN_SHA` eller `YGGDRASIL_SHA`. SHA-en GitHub viser øverst
-   på kjøringen, er dette repoets.
-3. Gjør sjekken for appen under, og [deploy SHA-en](#deploy-en-bestemt-sha).
+- En PR her er merget siden siste grønne kjøring: revert den, og deploy på nytt. Blir bare `drift-side.test.ts` rød i
+  PR-en, navngir denne siden noe som ble fjernet, og du kan merge likevel.
+- `Critical or fixable High` i loggen: skanneren fant et sikkerhetshull. Er alle funnene High, kan de godtas en periode
+  med en PR. [Accepted findings with a fix](runtime-image.md#accepted-findings-with-a-fix) sier hva som kreves. Critical
+  kan ikke godtas.
 
-Migreringer rulles ikke tilbake. Den eldre koden må tåle databasen slik den er nå.
-
-**muninn.** Deployen avviser noen eldre SHA-er. Tørrkjøringen ser ikke det. Sjekk din slik, det starter ingenting:
-
-```sh
-sha=<sha>
-gh api -H 'Accept: application/vnd.github.raw' \
-  'repos/navikt/melosys-muninn/contents/.github/workflows/deploy.yml?ref=main' |
-  grep -oE '[A-Z]+_MIN_COMMIT: [0-9a-f]{40}' | while read -r name min; do
-    echo "$name $(gh api "repos/RuneLind/muninn/compare/$min...$sha" -q .status)"
-  done
-```
-
-Alle linjene skal si `ahead` eller `identical`. Ellers:
-
-- `SIGNATURE_MIN_COMMIT: behind`: SHA-en er for gammel for modellen boten bruker. Det gjelder alle som ble
-  deployet før 18. desember 2026. Må du ha en av dem, revert
-  [#45](https://github.com/navikt/melosys-muninn/pull/45) og merge først.
-- En annen linje sier `behind`: ta en nyere SHA.
-
-Stopper deployen på `upstream-pinnen`, er pinnen flyttet siden SHA-en var ute. Sett den til hashene for SHA-en i
-en PR, og merge før du deployer. Se «That includes a rollback» i
-[db-setup.md](db-setup.md#a-muninn-ref-that-adds-a-table). Flytt pinnen fram igjen før neste nyere SHA.
-
-Den 19. desember 2026 var `ea6647ce269bfb4ba81ce8b1195e507f65196823` i prod. Den forrige var
-`283e85ccdf7c8ac2f13cbbda10cb582bfa54cea9`, og den besto sjekken.
-
-**yggdrasil.** Ta aldri en SHA med lavere `EXTRACTOR_VERSION` (i `src/indexer/index.ts`) enn den høyeste som har
-kjørt. Da oppdateres ikke indeksen, og boten svarer fra gammel kode. Den 19. desember 2026 var `57e336c` i prod
-med versjon 12. Den eneste eldre, `1757f7f`, har 9. Det var altså ingen SHA å rulle tilbake til.
-
-## Rød kjøring
-
-Er et steg før «Deploy to nais» rødt, er ingenting endret i prod.
-
-| Rødt steg | Årsak | Gjør dette |
-|---|---|---|
-| `The ref must be a tag …`, `Check out public …` | SHA-en er feil, for kort eller en gren | Kopier alle 40 tegnene |
-| `WIKI_MODEL_ROOTS in app.yaml …`, `WIKI_QUIZ_BANKS in app.yaml needs a muninn ref …`, `A Gemini 3+ bot model …`, `The ref carries the nais entrypoint` | SHA-en er for gammel | Ta en nyere, se [Rull tilbake](#rull-tilbake) |
-| `WIKI_QUIZ_BANKS in app.yaml needs 30/90-day …`, `A bot that runs wiki-sok …`, `No placeholder survives …`, `The wiki bucket values …`, `The vars have a usable shape`, `Derive the Vertex base URL …`, `Overlay the bot folder …`, `The image contains exactly this repo's bots`, `The answer scanner …`, `The fag wiki search server …` | Som regel en feil i dette repoet, ikke i appen | Revert PR-en her som innførte feilen. En eldre SHA hjelper ikke |
-| `build/Dockerfile.nais still mirrors …` | Pinnen passer ikke til SHA-en | Eldre SHA: se [Rull tilbake](#rull-tilbake). Nyere: behold SHA-en som er i prod, til eieren er tilbake |
-| `Build and push the image`, `Pull the pushed image by digest`, `rg, the embedding model and git …` | Ofte nettet eller registeret. Den 16. desember 2026 feilet innloggingen i registeret fem ganger på rad | Start en ny kjøring. Les loggen hvis den feiler likt igjen |
-| `The image carries no shell …`, `The app user cannot write …`, `The baked embedding model …`, `The entrypoint refuses …` | Bildet oppfører seg feil | Ta SHA-en som virket sist. Ikke fjern sjekken |
-| `Scan the pushed image …` | `trivy failed` i loggen: skanneren eller nedlastingen av sårbarhetsdatabasen feilet | Start en ny kjøring |
-| `Scan the pushed image …` | `Critical or fixable High` i loggen: et sikkerhetshull. De tre kjente har unntak til `until`-datoen i `build/trivy-unntak*.json` | Flytt til nyere DHI-base: [runtime-image.md](runtime-image.md#the-mirror-in-gar). En eldre SHA hjelper ikke mot hull i basen. Andre funn: [samme side](runtime-image.md#accepted-findings-with-a-fix) |
-| `Deploy to nais` | Poden ble ikke klar i tide. Den gamle muninn-poden svarer som regel fortsatt. yggdrasil er nede, men kan være i gang med å indeksere | muninn: [rull tilbake](#rull-tilbake). yggdrasil: vent, og la den ellers være nede |
+**«Deploy to nais» er rød.** Da kan noe være endret. Se status med steg 1 og 2 i [Alerts](../README.md#alerts) før du
+gjør noe mer. Den gamle muninn-poden svarer som regel fortsatt. yggdrasil kan være i gang med å bygge indeksen.
 
 ## Data er borte
 
-Skriv ned klokkeslettet, og kontakt nais-teamet på Slack og eieren. Ikke deploy, og ikke opprett eller slett
-noe. nais tar kopi av databasen hver natt og beholder som standard [de sju
-siste](https://doc.nais.io/persistence/cloudsql/reference/#automated-backup). Er hele instansen slettet, si det
-til nais straks: plattformen kan lage den på nytt av seg selv, men tom. Ingen har prøvd å gjenopprette den her.
+1. Ikke deploy, og ikke opprett eller slett noe.
+2. Skriv ned klokkeslettet, og hva som er borte.
+3. Kontakt nais-teamet på Slack med en gang, og eieren.
+
+Det finnes nattlige kopier av databasen, men ingen har prøvd å hente en tilbake her. Er hele instansen slettet, si det
+til nais straks. Da kan kopiene være borte også, og Google må få beskjed innen fire dager.

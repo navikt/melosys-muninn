@@ -1,20 +1,25 @@
-// Driftssiden (docs/drift-uten-eier.md) navngir steg i de to deploy-arbeidsflytene.
-// Et steg som får nytt navn, skal gjøre siden rød her, ikke ukjent for den som leser den.
+// docs/drift-uten-eier.md lærer leseren to regler om skript og arbeidsflyt. De skal holde.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const les = (sti: string) => readFileSync(join(import.meta.dir, "..", sti), "utf8");
+const side = les("docs/drift-uten-eier.md");
 
-test("hvert steg i tabellen «Rød kjøring» finnes i en av deploy-arbeidsflytene", () => {
-  const steg = ["deploy.yml", "deploy-yggdrasil.yml"].flatMap((f) =>
-    [...les(`.github/workflows/${f}`).matchAll(/^      - name: (.+)$/gm)].map((m) => m[1]!),
-  );
-  const rader = les("docs/drift-uten-eier.md").split("\n## Rød kjøring\n")[1]!.split("\n## ")[0]!
-    .split("\n").filter((l) => l.startsWith("| `"));
-  const navn = rader.flatMap((l) => [...l.split(" | ")[0]!.matchAll(/`([^`]+)`/g)].map((m) => m[1]!));
-  expect(navn).toContain("Deploy to nais");
-  // «Navn …» er starten på et stegnavn; uten «…» er det hele navnet.
-  const ukjente = navn.filter((n) => !steg.some((s) => (n.endsWith(" …") ? s.startsWith(n.slice(0, -2)) : s === n)));
-  expect(ukjente).toEqual([]);
+test("ordet «workflowen» står i hver feilmelding fra deploy.sh etter at deployen kan være startet, og i ingen før", () => {
+  expect(side).toContain("se etter ordet `workflowen`");
+  const [for_, etter, ...rest] = les("scripts/deploy.sh").split("\nOUT=$(gh workflow run ");
+  expect(rest).toEqual([]);
+  const meldinger = (del: string) => [...del.matchAll(/\bfail "([^"]*)"/g)].map((m) => m[1]!);
+  expect(meldinger(for_!).length).toBeGreaterThan(5);
+  expect(meldinger(for_!).filter((m) => m.includes("workflowen"))).toEqual([]);
+  expect(meldinger(etter!).length).toBeGreaterThan(5);
+  expect(meldinger(etter!).filter((m) => !m.includes("workflowen"))).toEqual([]);
+});
+
+test.each(["deploy.yml", "deploy-yggdrasil.yml"])("«Deploy to nais» er siste steg i %s, så et rødt steg før det har ikke endret prod", (fil) => {
+  expect(side).toContain("«Deploy to nais»");
+  const steg = [...les(`.github/workflows/${fil}`).matchAll(/^      - name: (.+)$/gm)].map((m) => m[1]!);
+  expect(steg.filter((s) => s === "Deploy to nais")).toHaveLength(1);
+  expect(steg.at(-1)).toBe("Deploy to nais");
 });
