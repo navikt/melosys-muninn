@@ -11,14 +11,17 @@ const rot = path.join(import.meta.dir, "..");
 const les = (...del: string[]) => readFileSync(path.join(rot, ...del), "utf8");
 const yml = les(".github", "workflows", "trivy-vakt.yml");
 const deployYml = les(".github", "workflows", "deploy.yml");
-type Steg = { name?: string; uses?: string; run?: string; with?: Record<string, unknown> };
+type Steg = { id?: string; name?: string; if?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
 type Flyt = {
   on: Record<string, unknown>;
   permissions: Record<string, string>;
   concurrency: Record<string, unknown>;
   defaults: { run: { shell: string } };
   env: Record<string, string>;
-  jobs: Record<string, { permissions: Record<string, string>; strategy: { matrix: { include: Record<string, string>[] } }; steps: Steg[] }>;
+  jobs: Record<
+    string,
+    { name: string; permissions: Record<string, string>; env: Record<string, string>; strategy: { matrix: { include: Record<string, string>[] } }; steps: Steg[] }
+  >;
 };
 const flyt = Bun.YAML.parse(yml) as Flyt;
 const jobb = flyt.jobs.skann!;
@@ -27,6 +30,8 @@ const BILDE = "Find the deployed image";
 const SKANN = "Scan the deployed image";
 const VURDER = "Evaluate the report";
 const ISSUE = "Open, update or close the issue";
+const FEILET = "Say in the issue that the scan failed";
+const [MUNINN, YGGDRASIL] = jobb.strategy.matrix.include as [Record<string, string>, Record<string, string>];
 
 const tmp = mkdtempSync(path.join(tmpdir(), "trivy-vakt-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -42,10 +47,10 @@ case "$1 $2" in
 esac
 case "$*" in
   "api repos/navikt/x/actions/runs/"*)
-    f="$FALSK/api-$(sed -E 's|^api repos/navikt/x/actions/runs/||; s|[?]per_page=100$||; s|/|-|g' <<< "$*")"
+    f="$FALSK/api-$(sed -E 's|^api repos/navikt/x/actions/runs/||; s|[?&]per_page=100$||; s|/|-|g' <<< "$*")"
     [ -e "$f" ] || { echo "gh: 404 $*" >&2; exit 1; }
     cat "$f"; exit 0 ;;
-  "api repos/navikt/x/actions/workflows/deploy.yml/runs?per_page=100") cat "$FALSK/runs.json"; exit 0 ;;
+  "api repos/navikt/x/actions/workflows/"*"/runs?per_page=100") f="\${2#*workflows/}"; cat "$FALSK/runs-\${f%%/*}.json"; exit ;;
   "api --paginate repos/navikt/x/issues?state=open&per_page=100") cat "$FALSK/issues.json"; exit 0 ;;
 esac
 printf '%s\\n' "$*" >> "$FALSK/kall"
@@ -62,7 +67,23 @@ exit 0
 const SIFFER = "878cd5fa0c4e5927a688f5b5de0a119ca90d454bbb4094e7f6a05e226adb3e24";
 const IMG = `reg.example/team/melosys-muninn:2026.12.18-13.24-abc@sha256:${SIFFER}`;
 
-function arena(idag = "2026-12-21") {
+/** `idag` er mandagen vakten kjører. Miljøet til hvert steg leses fra arbeidsflyten, med disse verdiene i uttrykkene. */
+function arena(idag = "2026-12-21", matrix = MUNINN) {
+  const uttrykk: Record<string, string> = {
+    "github.token": "falsk",
+    "github.server_url": "https://github.com",
+    "github.repository": "navikt/x",
+    "github.run_id": "99",
+    "steps.bilde.outputs.image": IMG,
+    "steps.bilde.outputs.deploy_url": "https://github.com/navikt/x/actions/runs/7",
+    ...Object.fromEntries(Object.entries(matrix).map(([k, v]) => [`matrix.${k}`, v])),
+  };
+  const fyll = (t: string) =>
+    t.replace(/\$\{\{ *(\S+) *\}\}/g, (_, navn: string) => {
+      if (!(navn in uttrykk)) throw new Error(`ukjent uttrykk: ${navn}`);
+      return uttrykk[navn]!;
+    });
+  const fyllAlle = (e: Record<string, string> = {}) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, fyll(v)]));
   const dir = path.join(tmp, String(n++));
   const falsk = path.join(dir, "falsk");
   for (const d of ["bin", "falsk", "runner/trivy", "deploy/build"]) mkdirSync(path.join(dir, d), { recursive: true });
@@ -73,15 +94,18 @@ function arena(idag = "2026-12-21") {
   copyFileSync(path.join(rot, "build", "trivy-vurdering.jq"), path.join(dir, "deploy/build/trivy-vurdering.jq"));
   const lesFil = (f: string) => (existsSync(path.join(falsk, f)) ? readFileSync(path.join(falsk, f), "utf8") : "");
   return {
+    fyll,
     skriv: (f: string, innhold: unknown) =>
       writeFileSync(path.join(dir, f), typeof innhold === "string" ? innhold : JSON.stringify(innhold)),
     les: (f: string) => readFileSync(path.join(dir, f), "utf8"),
     finnes: (f: string) => existsSync(path.join(dir, f)),
+    dir,
     kall: () => lesFil("kall").split("\n").filter(Boolean),
     docker: () => lesFil("docker"),
     body: () => lesFil("body.md"),
     output: () => lesFil("output"),
     kjør(steg: string, env: Record<string, string> = {}) {
+      const { id, env: stegEnv } = jobb.steps.find((s) => s.name === steg)!;
       const p = Bun.spawnSync(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", stegKropp(yml, steg)!], {
         cwd: dir,
         env: {
@@ -90,19 +114,13 @@ function arena(idag = "2026-12-21") {
           RUNNER_TEMP: path.join(dir, "runner"),
           GITHUB_OUTPUT: path.join(falsk, "output"),
           GITHUB_SERVER_URL: "https://github.com",
-          GH_REPO: "navikt/x",
-          GH_TOKEN: "falsk",
-          RUN_URL: "https://github.com/navikt/x/actions/runs/99",
-          APP: "melosys-muninn",
-          UNNTAK: "build/trivy-unntak.json",
-          DEPLOY_WORKFLOW: "deploy.yml",
-          IMAGE_NAME: "melosys-muninn",
-          TRIVY_IMAGE: flyt.env.TRIVY_IMAGE!,
-          IMG,
-          DEPLOY_URL: "https://github.com/navikt/x/actions/runs/7",
+          ...flyt.env,
+          ...fyllAlle(jobb.env),
+          ...fyllAlle(stegEnv),
           ...env,
         },
       });
+      for (const [, navn, verdi] of lesFil("output").matchAll(/^(\w+)=(.*)$/gm)) if (id) uttrykk[`steps.${id}.outputs.${navn}`] = verdi!;
       return { kode: p.exitCode, ut: p.stdout.toString() + p.stderr.toString() };
     },
   };
@@ -234,6 +252,22 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: vurdering og issue", () => {
     expect(r.kall.filter((k) => k.startsWith("issue comment 50 "))).toHaveLength(1);
   });
 
+  test.each([
+    ["en ny frist", [], [oppføring("2026-12-28")], [], [oppføring("2026-12-30")]],
+    ["en ny alvorlighetsgrad", [NY], [], [{ ...NY, Severity: "CRITICAL" }], []],
+    ["en annen pakke", [NY], [], [{ ...NY, PkgName: "annen" }], []],
+    ["en annen CVE", [NY], [], [{ ...NY, VulnerabilityID: "CVE-2026-2003" }], []],
+  ])("%s er en endring og gir én kommentar", (_navn, funnFør, listeFør, funnNå, listeNå) => {
+    const før = vakt(rapport(funnFør), listeFør).body;
+    const r = vakt(rapport(funnNå), listeNå, [åpen(før)]);
+    expect(r.kall.filter((k) => k.startsWith("issue comment 50 "))).toHaveLength(1);
+  });
+
+  test("de samme funnene i en annen rekkefølge er ingen endring", () => {
+    const r = vakt(rapport([KRITISK, NY]), [], [åpen(vakt(rapport([NY, KRITISK]), []).body)]);
+    expect(r.kall).toEqual([expect.stringMatching(/^issue edit 50 /)]);
+  });
+
   test.each([["issue comment"], ["issue edit"]])("feiler «%s», varsler neste kjøring, og kjøringen etter den tier", (GH_FEIL) => {
     const gammel = vakt(rapport([NY]), []).body;
     const nå = rapport([NY, KRITISK]);
@@ -250,6 +284,24 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: vurdering og issue", () => {
     expect(r.kode).toBe(0);
     expect(r.kall).toHaveLength(1);
     expect(r.kall[0]).toStartWith("issue close 50 --comment ");
+  });
+
+  const MED_LINJE = (b: string) => `Vi ser på denne i januar.\r\n\r\n${b}`;
+
+  test("en issue med en linje lagt til øverst er fortsatt den samme issuen", () => {
+    const body = MED_LINJE(vakt(rapport([NY]), []).body);
+    expect(vakt(rapport([NY]), [], [åpen(body)]).kall).toEqual([expect.stringMatching(/^issue edit 50 /)]);
+    expect(vakt(rapport([]), [], [åpen(body)]).kall).toEqual([expect.stringMatching(/^issue close 50 /)]);
+  });
+
+  test("av flere åpne issuer beholdes den eldste, og en ren skanning lukker alle", () => {
+    const { body } = vakt(rapport([NY]), []);
+    const alle = [åpen(body, { number: 61 }), åpen(body), åpen(MED_LINJE(body), { number: 60 })];
+    const funnet = vakt(rapport([NY]), [], alle).kall;
+    expect(funnet.map((k) => k.split(" ").slice(0, 3).join(" "))).toEqual(["issue edit 50", "issue close 60", "issue close 61"]);
+    expect(funnet[1]).toContain("Duplikat av #50");
+    const ren = vakt(rapport([]), [], alle).kall;
+    expect(ren.map((k) => k.split(" ").slice(0, 3).join(" "))).toEqual(["issue close 50", "issue close 60", "issue close 61"]);
   });
 
   test.each([
@@ -312,23 +364,24 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: vurdering og issue", () => {
 });
 
 describe.skipIf(!harVerktøy)("trivy-vakt.yml: hvilket bilde er deployet", () => {
-  const kjøring = (id: number, conclusion: string | null, run_started_at: string, run_attempt = 1) => ({
+  const kjøring = (id: number, conclusion: string | null, run_started_at: string, run_attempt = 1, created_at = run_started_at) => ({
     id,
     run_attempt,
     conclusion,
     status: conclusion ? "completed" : "in_progress",
     run_started_at,
+    created_at,
     html_url: `https://github.com/navikt/x/actions/runs/${id}`,
   });
   const linje = (ref: string) => `build-and-deploy\tUNKNOWN STEP\t2026-12-18T13:28:22.8102476Z   IMAGE: ${ref}\n`;
   /** `api` er svarene på runs/<id>/attempts/<n>[/jobs], med «-» for «/». */
   function finn(runs: unknown[], logg: string, env: Record<string, string> = {}, api: Record<string, unknown> = {}) {
     const a = arena();
-    a.skriv("falsk/runs.json", { workflow_runs: runs });
+    a.skriv("falsk/runs-deploy.yml.json", { workflow_runs: runs });
     a.skriv("falsk/deploy.log", logg);
     for (const [navn, svar] of Object.entries(api)) a.skriv(`falsk/${navn}`, svar);
     const r = a.kjør(BILDE, env);
-    return { ...r, a, output: a.output(), usikker: a.finnes("runner/usikker.md") ? a.les("runner/usikker.md") : "" };
+    return { ...r, a, output: a.output(), usikker: a.les("runner/usikker.md") };
   }
   const OK = [kjøring(7, "success", "2026-12-18T13:24:15Z")];
   const jobber = (conclusion: string | null) => ({ jobs: [{ steps: [{ name: "Build", conclusion: "success" }, { name: "Deploy to nais", conclusion }] }] });
@@ -345,13 +398,13 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: hvilket bilde er deployet", () =>
 
   test("en eldre kjøring som er kjørt på nytt sist, er den deployede; en nyere som stoppet før deploy-steget, teller ikke", () => {
     const r = finn(
-      [kjøring(9, "failure", "2026-12-19T09:00:00Z"), ...OK, kjøring(5, "success", "2026-12-19T08:00:00Z"), kjøring(4, "failure", "2026-12-01T08:00:00Z")],
+      [kjøring(9, "failure", "2026-12-19T09:00:00Z"), ...OK, kjøring(5, "success", "2026-12-19T08:00:00Z", 2, "2026-12-02T08:00:00Z"), kjøring(4, "failure", "2026-12-01T08:00:00Z")],
       linje(IMG),
       {},
       { "api-9-attempts-1-jobs": jobber("skipped") },
     );
     expect(r.kode).toBe(0);
-    expect(r.output).toContain(`deploy_url=${url(5, 1)}\n`);
+    expect(r.output).toContain(`deploy_url=${url(5, 2)}\n`);
     expect(r.usikker).toBe("");
     expect(r.ut).not.toContain("::warning::");
   });
@@ -362,7 +415,7 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: hvilket bilde er deployet", () =>
     ["stoppet i deploy-steget", "failure", jobber("failure"), true],
     ["er ikke ferdig", null, undefined, true],
   ])("en vellykket deploy kjørt på nytt, der siste forsøk %s: bildet fra forsøk 1 skannes", (_navn, resultat, jobs, usikker) => {
-    const r = finn([kjøring(9, resultat, "2026-12-19T10:00:00Z", 3), ...OK], linje(IMG), {}, {
+    const r = finn([kjøring(9, resultat, "2026-12-19T10:00:00Z", 3, "2026-12-17T09:00:00Z"), ...OK], linje(IMG), {}, {
       "api-9-attempts-1": kjøring(9, "success", "2026-12-19T09:00:00Z", 1),
       "api-9-attempts-2": kjøring(9, "failure", "2026-12-19T09:30:00Z", 2),
       "api-9-attempts-2-jobs": jobber("skipped"),
@@ -419,10 +472,10 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: hvilket bilde er deployet", () =>
   });
 
   test.each([
-    ["et tidligere forsøk", [kjøring(9, "failure", "2026-12-19T09:00:00Z", 2), ...OK], "could not read attempt 1 of run 9"],
-    ["stegene i en kjøring", [kjøring(9, "failure", "2026-12-19T09:00:00Z"), ...OK], "could not read the steps of"],
-  ])("når %s ikke kan leses, stopper steget", (_navn, runs, melding) => {
-    const r = finn(runs, linje(IMG));
+    ["et tidligere forsøk", [kjøring(9, "failure", "2026-12-19T09:00:00Z", 2), ...OK], "could not read attempt 1 of run 9", { "api-9-attempts-2-jobs": jobber("skipped") }],
+    ["stegene i en kjøring", [kjøring(9, "failure", "2026-12-19T09:00:00Z"), ...OK], "could not read the steps of", {}],
+  ])("når %s ikke kan leses, stopper steget", (_navn, runs, melding, api) => {
+    const r = finn(runs, linje(IMG), {}, api);
     expect(r.kode).toBe(1);
     expect(r.ut).toContain(`::error::${melding}`);
     expect(r.output).toBe("");
@@ -457,6 +510,123 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: skanningen", () => {
     const r = arena().kjør(SKANN, { DOCKER_FEIL });
     expect(r.kode).toBe(1);
     expect(r.ut).toContain("::error::");
+  });
+});
+
+describe.skipIf(!harVerktøy)("trivy-vakt.yml: hele jobben", () => {
+  const start = "2026-12-18T13:24:15Z";
+  const bildeFor = (m: Record<string, string>) => IMG.replace("/melosys-muninn:", `/${m.image_name}:`).replace("878c", m === MUNINN ? "878c" : "2222");
+  const skannet = (app: string, conclusion: string, completed_at: string) => ({ name: `skann ${app}`, conclusion, completed_at });
+
+  /** Alle stegene i rekkefølge, med utdata fra ett steg til det neste. Begge appene har hver sin deploy, liste og team. */
+  function jobben({ matrix = MUNINN, issues = [] as unknown[], funn: f = [] as Funn[], env = {}, utløper = true, aldri = false } = {}) {
+    const a = arena(undefined, matrix);
+    for (const m of [MUNINN, YGGDRASIL]) {
+      mkdirSync(path.dirname(path.join(a.dir, m.vars!)), { recursive: true });
+      a.skriv(m.vars!, { team: `team-${m.app}` });
+      a.skriv(`deploy/${m.unntak}`, utløper ? [oppføring("2026-12-28", `CVE-${m.app}`)] : []);
+      const id = m === MUNINN ? 7 : 8;
+      a.skriv(`falsk/runs-${m.deploy_workflow}.json`, {
+        workflow_runs: [{ id, run_attempt: 1, status: "completed", conclusion: "success", run_started_at: start, created_at: start }],
+      });
+      a.skriv(`falsk/logg-${id}-1`, `x\tx\t${start}   IMAGE: ${bildeFor(m)}\n`);
+    }
+    // Uka før skannet vakten bare yggdrasil. Uka før der igjen gikk begge bra.
+    a.skriv("falsk/runs-trivy-vakt.yml.json", { workflow_runs: [{ id: 99 }, { id: 98 }, { id: 97 }] });
+    a.skriv("falsk/api-99-jobs?filter=all", { jobs: [{ name: `skann ${matrix.app}`, conclusion: null, completed_at: null }] });
+    a.skriv("falsk/api-98-jobs?filter=all", {
+      jobs: [skannet("melosys-muninn", "failure", "2026-12-14T05:20:00Z"), skannet("melosys-yggdrasil", "success", "2026-12-14T05:21:00Z")],
+    });
+    a.skriv("falsk/api-97-jobs?filter=all", {
+      jobs: aldri ? [] : [skannet("melosys-muninn", "success", "2026-12-07T05:20:00Z"), skannet("melosys-yggdrasil", "success", "2026-12-07T05:21:00Z")],
+    });
+    a.skriv("falsk/issues.json", issues);
+    a.skriv("runner/trivy/report.json", rapport(f));
+    let rød = "";
+    let team = "";
+    let ut = "";
+    for (const s of jobb.steps) {
+      if ((s.if === "failure()") !== (rød !== "")) continue;
+      if (s.uses?.startsWith("nais/login@")) team = a.fyll(s.with!.team as string);
+      if (!s.run) continue;
+      const r = a.kjør(s.name!, env);
+      ut += r.ut;
+      if (r.kode !== 0) rød ||= s.name!;
+    }
+    return { rød, team, ut, kall: a.kall(), docker: a.docker(), body: a.body(), output: a.output() };
+  }
+  const verb = (kall: string[]) => kall.map((k) => k.split(" ").slice(0, 3).join(" "));
+
+  test.each([["melosys-muninn", MUNINN], ["melosys-yggdrasil", YGGDRASIL]])("%s skannes med sitt eget bilde, team og sin egen unntaksliste", (app, matrix) => {
+    const r = jobben({ matrix });
+    expect(r.rød).toBe("");
+    expect(r.team).toBe(`team-${app}`);
+    expect(r.docker).toContain(`pull ${bildeFor(matrix)}\n`);
+    expect(r.kall).toEqual([expect.stringContaining(`Trivy-vakt: ${app} `)]);
+    expect(r.body).toContain(`<!-- trivy-vakt:${app} -->`);
+    expect(r.body).toContain(`CVE-${app} (`);
+    expect(r.body).toContain(`\`${matrix.unntak}\``);
+    expect(r.body).toContain(`/actions/runs/${matrix === MUNINN ? 7 : 8}/attempts/1)`);
+  });
+
+  const LOGG_BORTE = { GH_FEIL: "run view" };
+
+  test("når deployloggen er slettet, sier en ny issue siden når, hvorfor og hva som må gjøres", () => {
+    const r = jobben({ env: LOGG_BORTE });
+    expect(r.rød).toBe(BILDE);
+    expect(r.kall).toEqual([expect.stringMatching(/^issue create --title TEK Trivy-vakt: melosys-muninn /)]);
+    expect(r.body).toContain("<!-- trivy-vakt:melosys-muninn -->");
+    expect(r.body).toContain("**`melosys-muninn` er ikke skannet siden 2026-12-07.**"); // ikke yggdrasils 2026-12-14
+    expect(r.body).toContain("[denne kjøringen](https://github.com/navikt/x/actions/runs/99)");
+    expect(r.body).toContain("sletter logger etter 90 dager");
+    expect(r.body).toContain("Deploy `melosys-muninn` på nytt");
+    expect(r.body).not.toContain("tidligere skanning");
+    expect(jobben({ env: LOGG_BORTE, matrix: YGGDRASIL }).body).toContain("**`melosys-yggdrasil` er ikke skannet siden 2026-12-14.**");
+  });
+
+  test("funnene i en åpen issue står urørt når vakten feiler, og samme feil kommenteres bare én gang", () => {
+    const funnene = jobben({ funn: [NY] }).body;
+    const første = jobben({ env: LOGG_BORTE, issues: [åpen(funnene)] });
+    expect(første.rød).toBe(BILDE);
+    expect(verb(første.kall)).toEqual(["issue comment 50", "issue edit 50"]);
+    expect(første.body).toEndWith(`\n${funnene}`);
+    expect(første.body).toContain("er fra en tidligere skanning");
+
+    const andre = jobben({ env: LOGG_BORTE, issues: [åpen(første.body.replace("runs/99", "runs/92").replaceAll("\n", "\r\n"))] });
+    expect(andre.rød).toBe(BILDE);
+    expect(verb(andre.kall)).toEqual(["issue edit 50"]);
+    expect(andre.body.replaceAll("\r", "")).toBe(første.body);
+
+    // En annen feil er noe nytt.
+    const annen = jobben({ env: { DOCKER_FEIL: "pull " }, issues: [åpen(første.body)] });
+    expect(annen.rød).toBe(SKANN);
+    expect(verb(annen.kall)).toEqual(["issue comment 50", "issue edit 50"]);
+    expect(annen.body).not.toContain("90 dager");
+    expect(annen.body).toContain("`build/trivy-unntak.json`");
+    expect(annen.body).toEndWith(`\n${funnene}`);
+
+    // Vakten virker igjen: feilen er borte, og uendrede funn gir ingen kommentar.
+    const igjen = jobben({ funn: [NY], issues: [åpen(første.body)] });
+    expect(verb(igjen.kall)).toEqual(["issue edit 50"]);
+    expect(igjen.body).toBe(funnene);
+  });
+
+  test("en issue som bare sier at vakten feiler, lukkes av en ren skanning", () => {
+    const { body } = jobben({ env: LOGG_BORTE });
+    const r = jobben({ utløper: false, issues: [åpen(body)] });
+    expect(r.rød).toBe("");
+    expect(verb(r.kall)).toEqual(["issue close 50"]);
+  });
+
+  test("uten en fullført skanning å vise til sier issuen det", () => {
+    expect(jobben({ env: LOGG_BORTE, aldri: true }).body).toContain("**Fant ingen fullført skanning av `melosys-muninn`.**");
+  });
+
+  test.each([["workflows/trivy-vakt.yml"], ["runs/98/jobs"], ["issues?state=open"]])("når GitHub ikke svarer på «%s», er den røde jobben det eneste sporet", (GH_FEIL) => {
+    const r = jobben({ env: { GH_FEIL, DOCKER_FEIL: "pull " } });
+    expect(r.rød).toBe(SKANN);
+    expect(r.ut.match(/::error::could not [^\n]+/g)).toHaveLength(2);
+    expect(r.kall).toEqual([]);
   });
 });
 
@@ -506,10 +676,21 @@ describe("trivy-vakt.yml: lik deploy-porten", () => {
     }
   });
 
+  test("begge stegene som skriver til issuen, finner den på samme måte", () => {
+    const velg = (steg: string) => stegKropp(yml, steg)!.split("\n").filter((l) => l.includes("github-actions[bot]"));
+    expect(velg(FEILET)).toHaveLength(1);
+    expect(velg(FEILET)).toEqual(velg(ISSUE));
+  });
+
+  test("jobben heter det vakten leter etter når den ser når appen sist ble skannet", () => {
+    expect(jobb.name).toBe("skann ${{ matrix.app }}");
+  });
+
   test("bare de rettighetene som trengs, én kjøring om gangen, og pipefail", () => {
     expect(flyt.permissions).toEqual({});
     expect(jobb.permissions).toEqual({ contents: "read", actions: "read", "id-token": "write", issues: "write" });
     expect(Object.keys(flyt.on).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(flyt.on.schedule).toEqual([{ cron: expect.stringMatching(/^\d+ \d+ \* \* 1$/) }]); // hver mandag
     expect(flyt.concurrency).toEqual({ group: "trivy-vakt", "cancel-in-progress": false });
     expect(flyt.defaults.run.shell).toBe("bash");
     for (const s of jobb.steps) if (s.uses) expect(s.uses).toMatch(/@[0-9a-f]{40}$/);

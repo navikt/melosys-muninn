@@ -106,7 +106,9 @@ Monday with the gate's scanner, rules and exception lists. It opens one issue
 per app when the gate would now stop on that image, when an exception ends
 within 14 days or has ended, or when it is uncertain which image runs. The next
 scans update the same issue and comment on it only when what it reports changes.
-They close it when there is nothing left.
+They close it when there is nothing left. The workflow replaces the issue text,
+so write in a comment. If an app has several open issues from the workflow, the
+oldest is kept and the others are closed as duplicates.
 
 - **Which image.** The digest in the log of the newest deploy attempt that got
   through the "Deploy to nais" step. Re-runs count by attempt, so a failed
@@ -127,7 +129,15 @@ They close it when there is nothing left.
   somebody who guesses the exact set can confirm the guess with it. Exceptions
   are named: the lists are in this repo.
 - **Green means scanned.** A failed pull, a failed scan, an empty report or a
-  malformed list makes the job red and leaves the issue alone.
+  malformed list makes the job red. The app's issue then says since when the app
+  has not been scanned, the usual reason and what to do; what it already said
+  about findings stays below. It gets one comment per kind of failure, not one
+  per week. The next scan that completes removes the text.
+- **When only the red job tells.** If GitHub's API or the workflow's token
+  fails, nothing can be written to the issue. GitHub mails a failed scheduled
+  run only to
+  [the person who created the workflow or last changed its cron line](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs),
+  or who last turned it on again.
 - **GitHub stops schedules** in a public repo after 60 days without repository
   activity. Turn it on again under Actions → trivy-vakt.
 

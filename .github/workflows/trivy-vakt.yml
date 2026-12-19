@@ -12,7 +12,8 @@ name: trivy-vakt
 # deploy.yml also prints them (docs/runtime-image.md, "The weekly scan").
 #
 # A green run means the scan ran. Anything that stops it, an empty report
-# included, makes the job red. Tested by scripts/trivy-vakt.test.ts.
+# included, makes the job red, and the issue says since when the app has not
+# been scanned. Tested by scripts/trivy-vakt.test.ts.
 
 on:
   schedule:
@@ -37,11 +38,13 @@ defaults:
 
 jobs:
   skann:
+    # The last step finds the app's last green job by this name.
+    name: skann ${{ matrix.app }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
       contents: read
-      actions: read # the deploy runs and their logs
+      actions: read # the deploy runs, their logs, and this workflow's own runs
       id-token: write # nais/login, to pull from the team's GAR
       issues: write
     strategy:
@@ -129,6 +132,7 @@ jobs:
           done < "$RUNNER_TEMP/rekke.txt"
           [ -n "$DEPLOY_URL" ] || { echo "::error::no successful run among the last 100 of $DEPLOY_WORKFLOW — cannot tell what is deployed"; exit 1; }
           gh run view "$ID" --attempt "$N" --log > "$RUNNER_TEMP/deploy.log" || {
+            echo logg > "$RUNNER_TEMP/aarsak"
             echo "::error::could not read the log of $DEPLOY_URL — GitHub keeps logs for 90 days, so an older deploy needs a new one before it can be scanned"; exit 1
           }
           IMG=$(sed -nE "s|^.* IMAGE: ([^ ]+/$IMAGE_NAME:[^ @]+@sha256:[0-9a-f]{64})\$|\1|p" "$RUNNER_TEMP/deploy.log" | sort -u)
@@ -154,6 +158,7 @@ jobs:
 
       # The scan and its guards are deploy.yml's; the test compares them.
       - name: Scan the deployed image
+        timeout-minutes: 30 # below the job's: a cancelled job would skip the last step
         env:
           IMG: ${{ steps.bilde.outputs.image }}
         run: |
@@ -199,21 +204,24 @@ jobs:
           MERKE="<!-- trivy-vakt:$APP -->"
           DOC="$GITHUB_SERVER_URL/$GH_REPO/blob/main/docs/runtime-image.md#accepted-findings-with-a-fix"
           # Only an issue the workflow itself opened: anybody can write the
-          # marker in a public repo. Listed, not searched: the search index lags.
+          # marker in a public repo. Anywhere in the body: a maintainer may have
+          # added a line on top. Listed, not searched: the search index lags.
           gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" > "$DIR/issues.json" || {
             echo "::error::could not list the open issues"; exit 1
           }
-          ISSUE=$(jq -cs --arg m "$MERKE" '[.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and ((.body // "") | startswith($m)))]
-                  | min_by(.number) | {number: (.number // ""), funn: ((.body // "") | (capture("<!-- funn:(?<f>[0-9a-f]{64}) -->").f)? // "")}' "$DIR/issues.json")
-          NR=$(jq -r .number <<< "$ISSUE")
+          jq -s --arg m "$MERKE" '[.[][]
+            | select(.pull_request == null and .user.login == "github-actions[bot]" and ((.body // "") | contains($m)))
+          ] | sort_by(.number)' "$DIR/issues.json" > "$DIR/egne.json"
+          # The oldest is the one to update; the others are duplicates of it.
+          NR=$(jq -r '.[0].number // ""' "$DIR/egne.json")
 
           BLOCKING=$(jq -r .blocking "$DIR/eval.json")
           UTGAR=$(jq -r '.[] | select(.utlopt | not) | "  - \(.cve) (\(.packages | join(", "))), gjelder til og med \(.until)"' "$DIR/utloper.json")
           UTLOPT=$(jq -r '.[] | select(.utlopt) | "  - \(.cve) (\(.packages | join(", "))), gikk ut etter \(.until)"' "$DIR/utloper.json")
           if [ "$BLOCKING" -eq 0 ] && [ -z "$UTGAR$UTLOPT$USIKKER" ]; then
-            if [ -n "$NR" ]; then
-              gh issue close "$NR" --comment "Ingen blokkerende funn, og ingen unntak som har gått ut eller går ut innen 14 dager, i [denne skanningen]($RUN_URL)."
-            fi
+            for N in $(jq '.[].number' "$DIR/egne.json"); do
+              gh issue close "$N" --comment "Ingen blokkerende funn, og ingen unntak som har gått ut eller går ut innen 14 dager, i [denne skanningen]($RUN_URL)."
+            done
             echo "$APP: nothing to report"; exit 0
           fi
 
@@ -245,16 +253,86 @@ jobs:
               printf '%s\n' "$UTGAR"
             fi
             echo
-            echo "Hva som kan gjøres, står i [docs/runtime-image.md]($DOC). Issuen oppdateres ved hver skanning og lukkes når en skanning er ren."
+            echo "Hva som kan gjøres, står i [docs/runtime-image.md]($DOC). Issuen oppdateres ved hver skanning og lukkes når en skanning er ren. Skriv i en kommentar, ikke her: teksten blir erstattet."
           } > "$DIR/issue.md"
 
           if [ -z "$NR" ]; then
             gh issue create --title "TEK Trivy-vakt: $APP har noe å vurdere" --body-file "$DIR/issue.md"
           else
             # The comment first: the new `funn:` in the body says it was posted.
-            if [ "$(jq -r .funn <<< "$ISSUE")" != "$FUNN" ]; then
+            if ! jq -e --arg f "<!-- funn:$FUNN -->" '.[0].body | contains($f)' "$DIR/egne.json" > /dev/null; then
               gh issue comment "$NR" --body "Det issuen melder om, er endret siden forrige skanning. Se issuen og [loggen]($RUN_URL)."
             fi
             gh issue edit "$NR" --body-file "$DIR/issue.md"
+            for N in $(jq '.[1:][].number' "$DIR/egne.json"); do
+              gh issue close "$N" --comment "Duplikat av #$NR."
+            done
           fi
           echo "::warning::$APP has something to assess; see the issue"
+
+      # GitHub mails a red scheduled run only to the person who created the
+      # workflow or last changed its cron line, so the issue says it too. The
+      # text goes on top and the rest of the issue stays. The job is still red.
+      # When GitHub's API or the token fails, the red job is all there is.
+      - name: Say in the issue that the scan failed
+        if: failure()
+        run: |
+          DIR="$RUNNER_TEMP/feilet"
+          mkdir -p "$DIR"
+          MERKE="<!-- trivy-vakt:$APP -->"
+          gh api "repos/$GH_REPO/actions/workflows/trivy-vakt.yml/runs?per_page=100" > "$DIR/runs.json" || {
+            echo "::error::could not list this workflow's runs"; exit 1
+          }
+          jq -r '.workflow_runs[].id' "$DIR/runs.json" > "$DIR/runs.txt"
+          SIST=""
+          while read -r ID; do
+            # filter=all: a later attempt of a green job may have failed.
+            gh api "repos/$GH_REPO/actions/runs/$ID/jobs?filter=all&per_page=100" > "$DIR/jobs.json" || {
+              echo "::error::could not read the jobs of run $ID"; exit 1
+            }
+            SIST=$(jq -r --arg n "skann $APP" '[.jobs[] | select(.name == $n and .conclusion == "success") | .completed_at[:10]] | max // ""' "$DIR/jobs.json")
+            [ -z "$SIST" ] || break
+          done < "$DIR/runs.txt"
+          gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" > "$DIR/issues.json" || {
+            echo "::error::could not list the open issues"; exit 1
+          }
+          jq -s --arg m "$MERKE" '[.[][]
+            | select(.pull_request == null and .user.login == "github-actions[bot]" and ((.body // "") | contains($m)))
+          ] | sort_by(.number)' "$DIR/issues.json" > "$DIR/egne.json"
+          NR=$(jq -r '.[0].number // ""' "$DIR/egne.json")
+          jq -r '.[0].body // "" | gsub("<!-- vaktfeil:[a-z]+ -->[\\s\\S]*?<!-- /vaktfeil -->\\s*"; "") | sub("\\s+$"; "")' "$DIR/egne.json" > "$DIR/resten.md"
+
+          FEIL=$(cat "$RUNNER_TEMP/aarsak" 2> /dev/null || echo annet)
+          {
+            echo "<!-- vaktfeil:$FEIL -->"
+            if [ -n "$SIST" ]; then
+              echo "**\`$APP\` er ikke skannet siden $SIST.** Den ukentlige skanningen stoppet i [denne kjøringen]($RUN_URL)."
+            else
+              echo "**Fant ingen fullført skanning av \`$APP\`.** Den ukentlige skanningen stoppet i [denne kjøringen]($RUN_URL)."
+            fi
+            echo
+            if [ "$FEIL" = logg ]; then
+              echo "- **Vanlig årsak:** Vakten leser hvilket bilde som kjører, i loggen fra siste deploy. GitHub sletter logger etter 90 dager."
+              echo "- **Hva som må gjøres:** Deploy \`$APP\` på nytt, så kan neste skanning lese den nye loggen. Er siste deploy nyere enn 90 dager, start trivy-vakt på nytt under Actions."
+            else
+              echo "- **Vanlig årsak:** En midlertidig feil hos GitHub, Nais eller Trivy, eller en feil i \`$UNNTAK\`."
+              echo "- **Hva som må gjøres:** Se hvorfor kjøringen stoppet. Rett unntakslista hvis feilen er der, og start trivy-vakt på nytt under Actions."
+            fi
+            echo
+            if grep -q '<!-- funn:' "$DIR/resten.md"; then
+              echo "Det som står under, er fra en tidligere skanning."
+              echo
+            fi
+            echo "<!-- /vaktfeil -->"
+            if [ -n "$NR" ]; then cat "$DIR/resten.md"; else echo "$MERKE"; fi
+          } > "$DIR/issue.md"
+
+          if [ -z "$NR" ]; then
+            gh issue create --title "TEK Trivy-vakt: $APP har noe å vurdere" --body-file "$DIR/issue.md"
+          else
+            # One comment per kind of failure, not one per week.
+            if ! jq -e --arg f "<!-- vaktfeil:$FEIL -->" '.[0].body | contains($f)' "$DIR/egne.json" > /dev/null; then
+              gh issue comment "$NR" --body "\`$APP\` ble ikke skannet i [denne kjøringen]($RUN_URL). Se øverst i issuen."
+            fi
+            gh issue edit "$NR" --body-file "$DIR/issue.md"
+          fi
