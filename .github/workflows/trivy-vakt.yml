@@ -238,13 +238,13 @@ jobs:
             echo "Den ukentlige Trivy-skanningen av \`$APP\` har noe som må vurderes."
             echo
             if [ -n "$USIKKER" ]; then
-              echo "- **Det er usikkert hvilket bilde som kjører.** Skanningen gjelder [siste deploy som sikkert gikk gjennom]($DEPLOY_URL), men forsøkene under kan ha byttet bildet. Er alle ferdige, må appen deployes på nytt før det er sikkert igjen."
+              echo "- **Det er usikkert hvilket bilde som kjører.** Skanningen gjelder [siste deploy som sikkert gikk gjennom]($DEPLOY_URL), men forsøkene under kan ha byttet bildet. Et forsøk som ikke er ferdig, avgjøres når det er ferdig. Et som stoppet, gjør bildet usikkert til en ny deploy har gått gjennom."
               printf '%s\n' "$USIKKER"
             else
               echo "- **Skannet bilde:** det fra [denne deployen]($DEPLOY_URL)."
             fi
             if [ "$BLOCKING" -ne 0 ]; then
-              echo "- **Blokkerende funn.** Deploy-porten avviser nå det skannede bildet. Funnene står på linjene «blocking:» i [loggen]($RUN_URL), ikke her, siden issuen er åpen for alle."
+              echo "- **Blokkerende funn.** Deploy-porten avviser nå det skannede bildet. Hvilke det er, står på linjene «blocking:» i [loggen]($RUN_URL). Issuen er åpen for alle, så her navngis bare unntak, som alt står åpent i repoet."
             fi
             if [ -n "$UTLOPT" ]; then
               echo "- **Unntak i \`$UNNTAK\` som har gått ut.** Deploy-porten avviser nå bilder med disse funnene."

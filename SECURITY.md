@@ -13,9 +13,11 @@ The one exception is automated: `.github/workflows/trivy-vakt.yml` opens a
 public issue when its weekly scan of a deployed image has findings that the
 deploy gate stops on, when an exception in a Trivy list has ended or ends within
 14 days, when it is uncertain which image runs, or when the scan could not run
-or its issue could not be updated. The text does not name the findings, their
-number or severity, or the image digest, but a hidden checksum in it gives a
-short list of findings away (`docs/runtime-image.md`, "The weekly scan").
+or its issue could not be updated. An exception is named with its CVE and
+packages, as it already is in the list in this repository. Other than that the
+text leaves out the findings, their number and severity, and the image digest,
+but a hidden checksum in it gives a short list of findings away
+(`docs/runtime-image.md`, "The weekly scan").
 
 ## What is in scope
 

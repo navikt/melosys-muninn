@@ -473,7 +473,7 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: hvilket bilde er deployet", () =>
     expect(r.body).toContain(`[siste deploy som sikkert gikk gjennom](${url(7, 1)})`);
     expect(r.body).toContain(`  - [Denne kjøringen](${url(9, 1)}) ${hvorfor}.\n`);
     expect(r.body).not.toContain("Blokkerende funn");
-    expect(r.body).toContain("Er alle ferdige, må appen deployes på nytt før det er sikkert igjen.");
+    expect(r.body).toContain("Et forsøk som ikke er ferdig, avgjøres når det er ferdig. Et som stoppet, gjør bildet usikkert til en ny deploy har gått gjennom.");
     expect(r.body).toContain("lukkes når en skanning ikke finner noe å vurdere og det er sikkert hvilket bilde som kjører.");
     expect(r.body).not.toContain("blir stående åpen");
 

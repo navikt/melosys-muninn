@@ -105,11 +105,12 @@ On macOS, `sha256sum` is `/sbin/sha256sum`. A missing `scripts.start` makes `jq 
 Monday with the gate's scanner, rules and exception lists. It opens one issue
 per app when the gate would now stop on that image, when an exception ends
 within 14 days or has ended, when it is uncertain which image runs, or when the
-scan could not run. The next scans update the same issue and comment on it only when what it reports changes.
-They close it when a scan finds nothing to assess and it is certain which image
-runs. The workflow replaces the issue text, so write in a comment. If an app has
-several open issues from the workflow, the oldest is kept and the others are
-closed as duplicates.
+scan could not run or its issue could not be updated. The next scans update the
+same issue and comment on it only when what it reports changes. They close it
+when a scan finds nothing to assess and it is certain which image runs. The
+workflow replaces the issue text, so write in a comment. If an app has several
+open issues from the workflow, the oldest is kept and the others are closed as
+duplicates.
 
 - **Which image.** The digest in the log of the deploy attempt whose "Deploy to
   nais" step went through last. That is not always the one that started last:
@@ -120,11 +121,11 @@ closed as duplicates.
   workflows. GitHub keeps logs for 90 days; after that the job fails until the
   app is deployed again.
 - **Uncertain image.** An attempt that is still running may change the pod. So
-  may one that stopped in "Deploy to nais", unless it ended before the deployed
-  one started. The issue then says so and links to each such attempt, the scan
+  may one that stopped in "Deploy to nais", or whose steps GitHub does not show,
+  unless it ended before the deployed one started. The issue then says so and links to each such attempt, the scan
   covers the last deploy that went through, and a clean scan does not close the
-  issue. If all the attempts are finished, the image is certain again after a new
-  deploy has gone through.
+  issue. A running attempt is settled when it ends; one that stopped keeps the
+  image uncertain until a new deploy has gone through.
 - **What is public.** The text of the issue says only that there are findings
   and links to the run log. It leaves out their names, number and severity and
   the image digest, because `SECURITY.md` keeps security problems out of public
