@@ -882,3 +882,128 @@ describe("fiksrunde 1 batch 1", () => {
     });
   });
 });
+
+// ── Fiksrunde 1 batch 2 ──────────────────────────────────────────
+
+describe("fiksrunde 1 batch 2: linjene etter --fjern", () => {
+  const OPPSUMMERING = "\nOppsummering: 1 slettet, 0 feilet. Poden fjerner sidene ved neste poll (~2 min).";
+  const NAVNGITT = `bun scripts/publiser-felles-wiki.ts --bucket ${BØTTE} -- <wiki-rot> ${INNSATSFIL}`;
+  const LISTE = (navn = "**") => ["storage", "objects", "list", `gs://${BØTTE}/${navn}`, "--format=json(name,noncurrent_time)"];
+  const RM = (navn: string) => ["storage", "rm", `gs://${BØTTE}/${navn}`];
+  const CAT = ["storage", "cat", `gs://${BØTTE}/${INNSATSFIL}`];
+  const CP = ["storage", "cp", "--content-type=application/json; charset=utf-8", "-", `gs://${BØTTE}/${INNSATSFIL}`];
+  /** Linjene en --fjern av plans/beta.mdx skriver før innsatsfila, slik de var før fila fantes. */
+  const FØR = [
+    `vil slette gs://${BØTTE}/plans/beta.mdx`,
+    "(datafilene en side viser, slettes ikke med siden — oppgi dem også, og HTML-fila til hvert diagram, ellers blir de liggende i bøtta)",
+    `sletter gs://${BØTTE}/plans/beta.mdx`,
+    `slettet gs://${BØTTE}/plans/beta.mdx`,
+    OPPSUMMERING,
+  ];
+  const medId = () => {
+    const f = structuredClone(BASE);
+    f.efforts[1].id = "z123456";
+    return f;
+  };
+
+  describe("punkt 1: en liste som feiler, sier bare det kjøringen vet", () => {
+    const LINJE =
+      `Innsatsfila: bøtta kunne ikke listes (gcloud storage objects list feilet (exit 1): ERROR: falsk feil), ` +
+      `så det er ikke sjekket om en ${INNSATSFIL} der fortsatt nevner de slettede sidene. Har bøtta en, retter --synk det.`;
+    for (const harFil of [false, true]) {
+      test(`en bøtte ${harFil ? "med" : "uten"} fila: én linje på stderr, exit og oppsummering som med en liste som lykkes`, () => {
+        const innhold = harFil ? { ...sidesInnhold, [INNSATSFIL]: tekst(BASE) } : sidesInnhold;
+        const lykkes = falsk(innhold);
+        const exitLykkes = kjørMed(lykkes, ["--fjern", "--ja", "plans/beta.mdx"]);
+        const f = falsk(innhold);
+        f.feilPå = (a) => a[1] === "objects";
+        const exit = kjørMed(f, ["--fjern", "--ja", "plans/beta.mdx"]);
+        expect(exit).toBe(EXIT_OK);
+        expect(exit).toBe(exitLykkes);
+        expect(f.kall).toEqual([RM("plans/beta.mdx"), LISTE()]);
+        expect(f.ut).toEqual(FØR);
+        expect(f.feil).toEqual([LINJE]);
+        expect(f.feil[0]!.startsWith("Feil: sletting av ")).toBe(false);
+        expect(alt(f)).not.toContain("nevner fortsatt de slettede sidene");
+        expect(alt(f)).not.toContain("så den nevner");
+      });
+    }
+
+    test("kontrollen: en liste som lykkes, i en bøtte uten kopi, skriver det samme som før fila fantes", () => {
+      const f = falsk(sidesInnhold);
+      expect(kjørMed(f, ["--fjern", "--ja", "plans/beta.mdx"])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([RM("plans/beta.mdx"), LISTE()]);
+      expect(f.ut).toEqual(FØR);
+      expect(f.feil).toEqual([]);
+    });
+  });
+
+  describe("punkt 2: rådet på hver linje er det som retter tilstanden", () => {
+    test("en kopi med en NAVident i en id: opplastingen ved navn, aldri --synk; ingen cp, exit uendret, ingen linje med verdien", () => {
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(medId()) });
+      expect(kjørMed(f, ["--fjern", "--ja", "plans/alpha-c.mdx"])).toBe(EXIT_OK);
+      expect(verb(f)).toEqual(["rm", "list", "cat"]);
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(medId()));
+      expect(f.feil).toEqual([
+        "Innsatsfila: avvist (steg 7: skanneren fant NAVident i efforts[1].id — et funn avviser alltid innsatsfila, også med --tillat-ident), " +
+          `så fila i bøtta er uendret og kan fortsatt nevne de slettede sidene. Bare en opplasting ved navn erstatter kopien: ${NAVNGITT}`,
+      ]);
+      expect(alt(f)).not.toContain("--synk");
+      for (const l of [...f.ut, ...f.feil]) expect(l).not.toContain("123456");
+      expect(oppsummeringAv(f)).toEqual([OPPSUMMERING]);
+    });
+
+    test("ingen innsats igjen, men fila kunne ikke slettes: rådet er å slette den ved navn", () => {
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+      f.feilPå = (a) => a[1] === "rm" && a.at(-1) === `gs://${BØTTE}/${INNSATSFIL}`;
+      expect(kjørMed(f, ["--fjern", "--ja", ...SIDER])).toBe(EXIT_OK);
+      expect(f.feil).toEqual([
+        "Innsatsfila: ingen innsats er igjen, men fila kunne ikke slettes (exit 1): ERROR: falsk feil, så den nevner fortsatt de slettede sidene. " +
+          `Slett den med: bun scripts/publiser-felles-wiki.ts --fjern --bucket ${BØTTE} -- ${INNSATSFIL}`,
+      ]);
+      expect(alt(f)).not.toContain("--synk");
+    });
+
+    test("en opplasting eller en henting som feilet: en senere --synk retter det", () => {
+      for (const verbet of ["cp", "cat"]) {
+        const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+        f.feilPå = (a) => a[1] === verbet;
+        expect(kjørMed(f, ["--fjern", "--ja", "plans/alpha-c.mdx"])).toBe(EXIT_OK);
+        expect(f.feil).toHaveLength(1);
+        expect(f.feil[0]!.endsWith(", så den nevner fortsatt de slettede sidene. --synk retter det.")).toBe(true);
+        expect(f.feil[0]).not.toContain("<wiki-rot>");
+      }
+    });
+  });
+
+  describe("punkt 3: hvert utfall, med hele kommandolisten i rekkefølge", () => {
+    test("en side fila ikke nevner: ingen cp og ingen rm av fila, fila er uendret", () => {
+      const f = falsk({ ...sidesInnhold, "plans/delta.mdx": "# D\n", [INNSATSFIL]: tekst(BASE) });
+      expect(kjørMed(f, ["--fjern", "--ja", "plans/delta.mdx"])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([RM("plans/delta.mdx"), LISTE(), CAT]);
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(BASE));
+      expect(f.ut.at(-1)).toBe("Innsatsfila: nevner ingen av de slettede sidene, uendret.");
+      expect(f.feil).toEqual([]);
+    });
+
+    test("lastet opp uten de slettede sidene", () => {
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+      expect(kjørMed(f, ["--fjern", "--ja", "plans/alpha-c.mdx"])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([RM("plans/alpha-c.mdx"), LISTE(), CAT, CP]);
+    });
+
+    test("ingen innsats igjen: fila slettes", () => {
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+      expect(kjørMed(f, ["--fjern", "--ja", ...SIDER])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([...SIDER.map(RM), LISTE(), CAT, RM(INNSATSFIL)]);
+    });
+
+    test("en kopi som ikke leses: latt være som den er", () => {
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: "{ ikke json" });
+      expect(kjørMed(f, ["--fjern", "--ja", "plans/beta.mdx"])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([RM("plans/beta.mdx"), LISTE(), CAT]);
+    });
+  });
+
+  const oppsummeringAv = (f: Falsk) => f.ut.filter((l) => /^\s*Oppsummering:/.test(l));
+});

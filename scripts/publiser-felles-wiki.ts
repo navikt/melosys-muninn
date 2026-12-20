@@ -2025,7 +2025,7 @@ function fjern(valg: Valg, bucket: string, o: Omgivelser): number {
   }
   o.ut(`\nOppsummering: ${mål.length - feilet} slettet, ${feilet} feilet. Poden fjerner sidene ved neste poll (~2 min).`);
   // Utenfor oppsummeringen, og uten å endre exit-koden: muninn leser en fjerning av den.
-  innsatsfilEtterFjern(bucket, slettet, o);
+  innsatsfilEtterFjern(bucket, valg, slettet, o);
   return feilet > 0 ? EXIT_FEILET : EXIT_OK;
 }
 
@@ -2651,14 +2651,18 @@ function skrivVentendeNavn(ventende: number, rotArg: string, valg: Valg, o: Omgi
  * steg 4–7, og opplasting når byteene er ulik kopien, eller sletting når ingen
  * innsats er igjen. Skriver på egne linjer, aldri «Feil: sletting av …», og
  * endrer aldri exit-koden. En bøtte uten kopi gir ingen linje: fagwikiens bøtte
- * har aldri fila.
+ * har aldri fila. Rådet på hver linje er kommandoen som retter tilstanden: en
+ * --synk når en henting eller opplasting feilet, en opplasting ved navn når
+ * kopien selv avvises (en --synk tar id-er og navn fra kopien og avvises igjen).
  */
-function innsatsfilEtterFjern(bucket: string, slettet: readonly string[], o: Omgivelser): void {
+function innsatsfilEtterFjern(bucket: string, valg: Valg, slettet: readonly string[], o: Omgivelser): void {
   if (slettet.length === 0 || slettet.some((s) => nfc(s) === INNSATSFIL)) return;
   const RÅD = "så den nevner fortsatt de slettede sidene. --synk retter det.";
+  const bøtteArg = valg.bucket !== undefined ? ["--bucket", valg.bucket] : [];
   const liste = listObjekter(bucket, o);
   if (typeof liste === "string") {
-    o.feil(`Innsatsfila: bøtta kunne ikke listes (${liste}), ${RÅD}`);
+    // Uten listen vet kjøringen ikke om bøtta har fila; fagwikiens bøtte har den aldri.
+    o.feil(`Innsatsfila: bøtta kunne ikke listes (${liste}), så det er ikke sjekket om en ${INNSATSFIL} der fortsatt nevner de slettede sidene. Har bøtta en, retter --synk det.`);
     return;
   }
   if (!liste.some((x) => x.navn === INNSATSFIL)) return;
@@ -2674,13 +2678,13 @@ function innsatsfilEtterFjern(bucket: string, slettet: readonly string[], o: Omg
   }
   const bygg = byggOgSjekk(kopi.fil, { modus: "fjern", slettet });
   if (!bygg.ok) {
-    o.feil(`Innsatsfila: avvist (steg ${bygg.steg}: ${bygg.grunn}), ${RÅD}`);
+    o.feil(`Innsatsfila: avvist (steg ${bygg.steg}: ${bygg.grunn}), så fila i bøtta er uendret og kan fortsatt nevne de slettede sidene. Bare en opplasting ved navn erstatter kopien: ${kommando([...bøtteArg, "--"])} <wiki-rot> ${INNSATSFIL}`);
     return;
   }
   if (bygg.fil === null) {
     const r = o.gcloud!(["storage", "rm", `gs://${bucket}/${INNSATSFIL}`]);
     if (r.exitCode === 0) o.ut(`Innsatsfila: ingen innsats er igjen, så gs://${bucket}/${INNSATSFIL} er slettet.`);
-    else o.feil(`Innsatsfila: ingen innsats er igjen, men fila kunne ikke slettes (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])}, ${RÅD}`);
+    else o.feil(`Innsatsfila: ingen innsats er igjen, men fila kunne ikke slettes (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])}, så den nevner fortsatt de slettede sidene. Slett den med: ${kommando(["--fjern", ...bøtteArg, "--", INNSATSFIL])}`);
     return;
   }
   if (bygg.tekst === hentet.tekst) {
