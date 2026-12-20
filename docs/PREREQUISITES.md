@@ -600,6 +600,49 @@ every team member, so it refuses rather than warns:
   exponent and digits split over two values are seen too; a hit is reported by
   line. `--tillat-ident` works as in a page. The file is uploaded byte for
   byte. `--status` and `--synk` follow it like `.wiki-reader.json`.
+- **The effort file** (root `.efforts.json`, plan muninn-wiki-rail-tabs,
+  «Efforts on the pod»): muninn's work map and earlier list with the prose
+  taken out, which gives the pod its effort rail. A bucket holds either it or
+  an areas map, never both: neither is uploaded to a bucket that holds the
+  other. The uploaded bytes are built from the local file in seven steps, as a
+  CSV's bytes are when its NAVident columns are dropped: (1) parse it against
+  version 1, strictly (an unknown key anywhere, a state, role or source
+  outside muninn's lists, an id that is no effort id, a day that is no
+  calendar day, a `runAtMs` that is no finite number or another version
+  refuses it); (2) keep the pages that are in the bucket after the run,
+  compared in NFC and written as the bucket names them, but never a page whose
+  own name has a scanner hit; (3) in a run that did not name the file, leave
+  out an effort the bucket's copy does not have and give a renamed one the
+  copy's name; (4) drop a tree edge that leaves its effort, or move it up to
+  the nearest page still in it; (5) drop an effort with no page left, a
+  parent that names nothing in the file and an edges record that is empty
+  or names no earlier effort; (6) check
+  the result against what steps 2 to 5 promise; (7) scan it as the areas map
+  is scanned. A hit always refuses it: `--tillat-ident` does not apply. The
+  steps are tested against a copy of muninn's
+  `src/wiki/work-map/efforts-file.cases.json`. A missing or refused effort
+  file never stops a page: the pages go, the file stays as it is in the
+  bucket, and one line says why, with no value from the file.
+
+  **The first upload is by name**, and so is accepting a new effort or a new
+  name: `bun scripts/publiser-felles-wiki.ts --dry-run <wiki-root>
+  .efforts.json` lists the bucket (so it needs `gcloud`), fetches the
+  bucket's copy, and prints every effort and earlier effort as the file would
+  hold them, marking each one the copy lacks (`[ny]`) or has under another
+  name. Without `--dry-run` it prints the same list and asks before it
+  uploads; `--ja` answers yes. The file is named alone, never with a page.
+
+  **After that it follows the pages.** A run that uploads pages, and
+  `--synk`, build it for the bucket's pages after the run and upload it last,
+  only when its bytes differ from the bucket's copy; a failed upload is one
+  line and does not change the exit code. Such a run holds back what the copy
+  does not have (D39): the efforts and names a named upload would add are the
+  **names that wait**, and the run prints how many there are and the named
+  command that sends them. A dry run of pages does not contact the bucket and
+  only says that the file follows. `--status` reports the file under its own
+  JSON key, `innsatsfil` (`tilstand`: `uendret`, `endret`, `avvist`,
+  `mangler-lokalt` or `ikke-lest`; `ventendeNavn`; `grunn`), never as a row in
+  `sider`, and `null` when the bucket has no effort file.
 - **Size**: over 2 MB for a page, or 1 MB for a data file, the mirror skips the
   object, so the script refuses it.
 - **Encoding**: a UTF-16 or UTF-32 file (a byte-order mark or NUL bytes) is
@@ -669,6 +712,20 @@ it asks, and `sletter …` only once you confirm. The bucket has no soft delete,
 curator's local folder is the copy of record. The pod drops the page on its next
 poll, about 2 minutes later. If a page carried personal data, retract it first,
 then fix the local copy, then check the URL returns no page.
+
+When the bucket holds an `.efforts.json`, `--fjern` updates it after its
+deletes: it lists the bucket, fetches the copy, takes out the pages that were
+deleted (compared in NFC), runs steps 4 to 7, and uploads the result when it
+differs, or deletes the file when no effort is left. A bucket with no copy
+(the fag wiki's) gets no line at all; a copy that does not parse is left as it
+is, with one line. These lines start with `Innsatsfila:`, come after the
+`Oppsummering:` line and never change the exit code: when the step fails, the
+line says that the file still names the deleted pages and that `--synk` puts
+it right. A dry run says nothing about the file.
+
+**The way back**: `bun scripts/publiser-felles-wiki.ts --fjern .efforts.json`
+deletes the file as any object, and the pod returns to the rail it shows
+without it.
 
 ### Operator steps, in order
 
