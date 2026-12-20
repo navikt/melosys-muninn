@@ -25,6 +25,7 @@ import {
   type GcloudSvar,
   type Innsatsfil,
 } from "./publiser-felles-wiki.ts";
+import * as skript from "./publiser-felles-wiki.ts";
 import fasit from "./publiser-felles-wiki.innsatsfil.cases.json";
 
 type Fasit = {
@@ -154,6 +155,67 @@ describe("steg 7: skanningen av den bygde fila", () => {
     f.earlier.entries[0].name = "Gamma ola@example.com";
     const r = byggOgSjekk(les(f), { modus: "kjøring", sidesett: alle, kopi: null, navngitt: true });
     expect(!r.ok && r.steg).toBe(7);
+  });
+});
+
+// Fiksrunde 1 batch 1, punkt 1: en id er en slug med små bokstaver, så en
+// NAVident i en id står med liten bokstav. Steg 7 avviser den i alle fire
+// id-feltene, uten verdien i grunnen.
+describe("steg 7: en NAVident i en id, med liten bokstav", () => {
+  const base = () => structuredClone(F.parse[0]!.file as any);
+  const alle = ["plans/alpha-b.mdx", "plans/alpha-c.mdx", "plans/alpha-d.mdx", "plans/alpha.mdx", "plans/beta.mdx", "archive/gamma-r.mdx", "archive/gamma-x.mdx", "archive/gamma.mdx"];
+  const avvist = (f: unknown, steder: string[]) => {
+    const r = byggOgSjekk(les(f), { modus: "kjøring", sidesett: alle, kopi: null, navngitt: true });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.steg).toBe(7);
+    for (const s of steder) expect(!r.ok && r.grunn).toContain(`NAVident i ${s}`);
+    expect(JSON.stringify(r)).not.toContain("123456");
+  };
+  test("en innsats sin id", () => {
+    const f = base();
+    f.efforts[1].id = "z123456";
+    avvist(f, ["efforts[1].id"]);
+  });
+  test("en tidligere innsats sin id", () => {
+    const f = base();
+    f.earlier.entries[0].id = "team-z123456";
+    f.earlier.edges = [];
+    avvist(f, ["earlier.entries[0].id"]);
+  });
+  test("en parent", () => {
+    const f = base();
+    f.efforts[0].id = "z123456-notat";
+    f.efforts[1].parent = "z123456-notat";
+    f.earlier.entries[0].parent = "z123456-notat";
+    avvist(f, ["efforts[0].id", "efforts[1].parent", "earlier.entries[0].parent"]);
+  });
+  test("en kantpost sin id", () => {
+    const f = base();
+    f.earlier.entries[0].id = "q654321";
+    f.earlier.edges[0].id = "q654321";
+    const r = byggOgSjekk(les(f), { modus: "kjøring", sidesett: alle, kopi: null, navngitt: true });
+    expect(!r.ok && r.steg).toBe(7);
+    expect(!r.ok && r.grunn).toContain("NAVident i earlier.edges[0].id");
+    expect(JSON.stringify(r)).not.toContain("654321");
+  });
+  test("stor bokstav i en id avvises allerede i steg 1: skjemaet tillater bare små", () => {
+    for (const id of ["Z123456", "zZ123456"]) {
+      const f = base();
+      f.efforts[1].id = id;
+      expect(lesInnsatsfil(JSON.stringify(f))).toEqual({ avslag: expect.objectContaining({ sti: "efforts.1.id" }) });
+    }
+  });
+  test("grensene: én bokstav og seks sifre, ikke inntil en annen bokstav eller et siffer", () => {
+    const idHarIdent = (skript as any).idHarIdent as (s: string) => boolean;
+    for (const ja of ["z123456", "team-z123456", "z123456-notat", "Z123456", "a-b-z123456-c"]) expect([ja, idHarIdent(ja)]).toEqual([ja, true]);
+    for (const nei of ["melosys-8308", "a1234567", "ab123456", "z12345", "1z123456", "z123456a", "alpha"]) expect([nei, idHarIdent(nei)]).toEqual([nei, false]);
+  });
+  test("for navn og sider er skanneren som før: små bokstaver der er ikke en NAVident", () => {
+    const f = base();
+    f.efforts[1].name = "Beta z123456";
+    f.efforts[1].pages[0].id = "plans/z123456.mdx";
+    const r = byggOgSjekk(les(f), { modus: "kjøring", sidesett: [...alle, "plans/z123456.mdx"], kopi: null, navngitt: true });
+    expect(r.ok).toBe(true);
   });
 });
 
@@ -660,5 +722,163 @@ describe("--fjern", () => {
     expect(kjørMed(f, ["--fjern", "--ja", INNSATSFIL])).toBe(EXIT_OK);
     expect(verb(f)).toEqual(["rm"]);
     expect(f.bøtte.has(INNSATSFIL)).toBe(false);
+  });
+});
+
+// ── Fiksrunde 1 batch 1 ──────────────────────────────────────────
+
+describe("fiksrunde 1 batch 1", () => {
+  /** Som `statusMed`: listen bærer MD5 av innholdet, så like sider er uendret. Cat og cp går mot bøtta i minnet. */
+  function medMd5(f: Falsk, args: string[]): number {
+    const md5 = (s: string) => new Bun.CryptoHasher("md5").update(s).digest("base64");
+    return kjør(["--bucket", BØTTE, ...args], {
+      env: {},
+      vars: {},
+      gcloud: (a, stdin) => {
+        f.kall.push(a);
+        if (stdin) f.stdin.set(f.kall.length - 1, new TextDecoder().decode(stdin));
+        const navn = (a.find((x) => x.startsWith("gs://")) ?? "").slice(`gs://${BØTTE}/`.length);
+        if (a[1] === "objects") return { exitCode: 0, stdout: JSON.stringify([...f.bøtte].map(([name, v]) => ({ name, md5_hash: md5(v) }))), stderr: "" };
+        if (a[1] === "cat") return f.bøtte.has(navn) ? { exitCode: 0, stdout: f.bøtte.get(navn)!, stderr: "" } : { exitCode: 1, stdout: "", stderr: "ERROR: no URLs matched" };
+        if (a[1] === "cp") f.bøtte.set(navn, new TextDecoder().decode(stdin));
+        return { exitCode: 0, stdout: "", stderr: "" };
+      },
+      spør: () => null,
+      ut: (l) => f.ut.push(l),
+      feil: (l) => f.feil.push(l),
+    });
+  }
+  const mål = (f: Falsk) => f.kall.filter((a) => a[1] === "cp").map((a) => a.at(-1));
+
+  describe("punkt 1: en NAVident i en id stopper fila i hver kjøring", () => {
+    const medId = () => {
+      const f = structuredClone(BASE);
+      f.efforts[1].id = "z123456";
+      return f;
+    };
+
+    test("navngitt tørrkjøring og --ja: exit 1, ingenting lastet opp, ingen liste, ingen linje med verdien", () => {
+      for (const flagg of ["--dry-run", "--ja"]) {
+        wiki(medId());
+        const f = falsk(sidesInnhold);
+        expect(kjørMed(f, [flagg, rot, INNSATSFIL])).toBe(EXIT_AVVIST);
+        expect(verb(f)).toEqual(["list"]);
+        expect(f.bøtte.has(INNSATSFIL)).toBe(false);
+        expect(alt(f)).toContain("avslag: steg 7: skanneren fant NAVident i efforts[1].id");
+        expect(alt(f)).toContain(`${INNSATSFIL} er avvist — ingenting er lastet opp.`);
+        expect(alt(f)).not.toContain("INNSATS ");
+        expect(alt(f)).not.toContain("Sjekken (steg 6) og skanningen (steg 7) gikk gjennom");
+        for (const l of [...f.ut, ...f.feil]) expect(l).not.toContain("123456");
+      }
+    });
+
+    test("en sidekjøring der fila bare følger: sidene går, fila ikke, én linje, exit uendret; --status sier avvist", () => {
+      // Kopien kjenner id-en, ellers holder steg 3 innsatsen tilbake før steg 7.
+      const kopi = medId();
+      kopi.efforts[0].state = "cooling";
+      wiki(medId());
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(kopi) });
+      expect(kjørMed(f, [rot, "plans/beta.mdx"])).toBe(EXIT_OK);
+      expect(verb(f)).toEqual(["list", "cp", "cat"]);
+      expect(mål(f)).toEqual([`gs://${BØTTE}/plans/beta.mdx`]);
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(kopi));
+      expect(f.ut.filter((l) => l.includes("Innsatsfila"))).toEqual([
+        "\nInnsatsfila: avvist — steg 7: skanneren fant NAVident i efforts[1].id — et funn avviser alltid innsatsfila, også med --tillat-ident. Sidene er ikke berørt.",
+      ]);
+      for (const l of [...f.ut, ...f.feil]) expect(l).not.toContain("123456");
+      const s = falsk(Object.fromEntries(f.bøtte));
+      expect(medMd5(s, ["--status", "--json", rot])).toBe(EXIT_OK);
+      expect(JSON.parse(s.ut.join("\n")).innsatsfil).toEqual({
+        tilstand: "avvist",
+        ventendeNavn: 0,
+        grunn: "steg 7: skanneren fant NAVident i efforts[1].id — et funn avviser alltid innsatsfila, også med --tillat-ident",
+      });
+    });
+  });
+
+  describe("punkt 2: --status bygger fila for sidesettet en virkelig --synk etterlater", () => {
+    const DIAGRAMSIDE = '# Flyt\n<Diagram src="flyt.workflow.json" />\n';
+    const JSON_ = '{"nodes":[]}\n';
+    const HTML = "<!doctype html><svg></svg>\n";
+    /** Wikien med en diagramside; `html` er med i den lokale innsatsfila. Bøtta mangler HTML-fila. */
+    function oppsett(kopiHarHtml: boolean) {
+      const lokal = structuredClone(BASE);
+      lokal.efforts[0].pages.push({ id: "plans/f.mdx", role: "reference" }, { id: "plans/flyt.html", role: "reference" });
+      lokal.efforts[0].pages.sort((a: any, b: any) => (a.id < b.id ? -1 : 1));
+      wiki(lokal);
+      skriv("plans/f.mdx", DIAGRAMSIDE);
+      skriv("plans/flyt.workflow.json", JSON_);
+      skriv("plans/flyt.html", HTML);
+      const kopi = structuredClone(lokal);
+      if (!kopiHarHtml) kopi.efforts[0].pages = kopi.efforts[0].pages.filter((p: any) => p.id !== "plans/flyt.html");
+      const f = falsk({ ...sidesInnhold, "plans/f.mdx": DIAGRAMSIDE, "plans/flyt.workflow.json": JSON_, [INNSATSFIL]: tekst(kopi) });
+      return { lokal, kopi, f };
+    }
+    const status = (f: Falsk) => {
+      expect(medMd5(f, ["--status", "--json", rot])).toBe(EXIT_OK);
+      return JSON.parse(f.ut.join("\n")).innsatsfil;
+    };
+
+    test("en HTML-fil synken laster opp, og som er en innsatsside: --status sier endret, tørrkjøringen lister fila, og synken laster opp de samme byteene sist", () => {
+      const { lokal, f } = oppsett(false);
+      const start = Object.fromEntries(f.bøtte);
+      expect(status(f)).toEqual({ tilstand: "endret", ventendeNavn: 0, grunn: null });
+
+      const tørr = falsk(start);
+      expect(medMd5(tørr, ["--synk", "--dry-run", rot])).toBe(EXIT_OK);
+      expect(mål(tørr)).toEqual([]);
+      expect(alt(tørr)).toContain(`vil laste opp gs://${BØTTE}/plans/flyt.html`);
+      expect(alt(tørr)).toContain(`vil laste opp gs://${BØTTE}/${INNSATSFIL} (innsatsfila)`);
+      expect(alt(tørr)).not.toContain("Innsatsfila: lik bøtta");
+
+      const synk = falsk(start);
+      expect(medMd5(synk, ["--synk", rot])).toBe(EXIT_OK);
+      expect(mål(synk)).toEqual([`gs://${BØTTE}/plans/f.mdx`, `gs://${BØTTE}/plans/flyt.html`, `gs://${BØTTE}/${INNSATSFIL}`]);
+      expect(synk.kall.at(-1)!.at(-1)).toBe(`gs://${BØTTE}/${INNSATSFIL}`);
+      expect(synk.bøtte.get(INNSATSFIL)).toBe(tekst(lokal));
+      // Statusen etter synken: uendret, så statusen før bygde de samme byteene som ble lastet opp.
+      const etter = falsk(Object.fromEntries(synk.bøtte));
+      expect(status(etter)).toEqual({ tilstand: "uendret", ventendeNavn: 0, grunn: null });
+    });
+
+    test("motsatt vei: kopien har allerede HTML-fila, så synken laster opp like byte — --status sier ikke endret", () => {
+      const { kopi, f } = oppsett(true);
+      const start = Object.fromEntries(f.bøtte);
+      expect(status(f)).toEqual({ tilstand: "uendret", ventendeNavn: 0, grunn: null });
+      const synk = falsk(start);
+      expect(medMd5(synk, ["--synk", rot])).toBe(EXIT_OK);
+      expect(mål(synk)).toEqual([`gs://${BØTTE}/plans/f.mdx`, `gs://${BØTTE}/plans/flyt.html`]);
+      expect(synk.bøtte.get(INNSATSFIL)).toBe(tekst(kopi));
+      expect(alt(synk)).toContain("Innsatsfila: lik bøtta, lastes ikke opp.");
+      const tørr = falsk(start);
+      expect(medMd5(tørr, ["--synk", "--dry-run", rot])).toBe(EXIT_OK);
+      expect(alt(tørr)).not.toContain(`vil laste opp gs://${BØTTE}/${INNSATSFIL}`);
+    });
+  });
+
+  describe("punkt 3: en --synk der bare navn venter, skriver kommandoen som sender dem", () => {
+    const KOMMANDO = () => `Innsatsfila: 1 navn venter på en opplasting ved navn: bun scripts/publiser-felles-wiki.ts --bucket ${BØTTE} -- ${rot} ${INNSATSFIL}`;
+    test("et nytt navn på en innsats", () => {
+      const lokal = structuredClone(BASE);
+      lokal.efforts[1].name = "Beta, new name";
+      wiki(lokal);
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+      expect(medMd5(f, ["--synk", rot])).toBe(EXIT_OK);
+      expect(verb(f)).toEqual(["list", "cat"]);
+      expect(f.ut).toContain("\nIngenting å synke: ingen fulgt side er endret.");
+      expect(f.ut).toContain(KOMMANDO());
+      expect(f.ut.at(-1)).toBe("\nOppsummering: 0 lastet opp, 0 avvist, 0 feilet, 0 mangler lokalt.");
+    });
+    test("en ny innsats holdt tilbake, også i tørrkjøringen", () => {
+      wiki(medNy());
+      skriv("plans/epsilon.mdx", "# E\n");
+      for (const flagg of [[], ["--dry-run"]]) {
+        const f = falsk({ ...sidesInnhold, "plans/epsilon.mdx": "# E\n", [INNSATSFIL]: tekst(BASE) });
+        expect(medMd5(f, ["--synk", ...flagg, rot])).toBe(EXIT_OK);
+        expect(verb(f)).toEqual(["list", "cat"]);
+        expect(f.ut).toContain("\nIngenting å synke: ingen fulgt side er endret.");
+        expect(f.ut).toContain(KOMMANDO());
+      }
+    });
   });
 });

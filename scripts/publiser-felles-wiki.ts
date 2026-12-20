@@ -1736,7 +1736,20 @@ export function skannInnsatsfil(fil: Innsatsfil, tekst: string): string[] {
   const verdifunn = skannJson(fil);
   const sett = new Set(verdifunn.map((f) => `${f.type}\u0000${f.maskert}`));
   const råfunn = skannTekst(dekodEscapes(tekst)).filter((f) => !sett.has(`${f.type}\u0000${f.maskert}`));
-  return [...verdifunn.map((f) => `${f.type} i ${f.sted}`), ...råfunn.map((f) => `${f.type} på linje ${f.linje}`)];
+  // En id er en slug med små bokstaver, så RE_NAVIDENT (stor bokstav) ser aldri en NAVident der.
+  const idfunn: string[] = [];
+  const id = (verdi: string | undefined, sted: string) => {
+    if (verdi !== undefined && idHarIdent(verdi)) idfunn.push(`NAVident i ${sted}`);
+  };
+  fil.efforts.forEach((e, i) => (id(e.id, `efforts[${i}].id`), id(e.parent, `efforts[${i}].parent`)));
+  fil.earlier.entries.forEach((e, i) => (id(e.id, `earlier.entries[${i}].id`), id(e.parent, `earlier.entries[${i}].parent`)));
+  fil.earlier.edges.forEach((r, i) => id(r.id, `earlier.edges[${i}].id`));
+  return [...verdifunn.map((f) => `${f.type} i ${f.sted}`), ...idfunn, ...råfunn.map((f) => `${f.type} på linje ${f.linje}`)];
+}
+
+/** En NAVident i en id, med stor eller liten bokstav: én bokstav og seks sifre, ikke inntil en annen bokstav eller et siffer. */
+export function idHarIdent(id: string): boolean {
+  return /(?<![A-Za-z0-9])[A-Za-z]\d{6}(?![A-Za-z0-9])/.test(id);
 }
 
 /** Hvor mange innsatser og tidligere innsatser i `fil` kopien mangler, eller har med et annet navn enn steg 3 gir dem. */
@@ -2242,10 +2255,54 @@ interface SynkInfo {
   manglerLokalt: number;
 }
 
+/**
+ * Det en kjøring laster opp av vurderingene i `k`. `bøttenavn`: objektene i
+ * bøtta, så kollisjoner og et områdekart ved innsatsfila avvises; null når
+ * bøtta ikke er listet (en tørrkjøring). `md5`: under synk lastes en datafil
+ * som er lik bøtta, ikke opp på nytt.
+ */
+function velgOpplasting(k: Kjøring, bøttenavn: string[] | null, md5: Map<string, string | null> | undefined) {
+  if (bøttenavn !== null) {
+    const før = k.vurderinger.filter((v) => v.avslag.length === 0);
+    avvisKollisjonerMotBøtta(før, bøttenavn);
+    avvisKartVedInnsatsfil(før, bøttenavn);
+    k.avvisDatafilerUtenSide();
+  }
+  const godkjent = k.vurderinger.filter((v) => v.avslag.length === 0);
+  const likBøtta = (v: Vurdering) => md5 !== undefined && k.sideneTil.has(v) && v.bytes !== undefined && md5.get(v.objekt) === md5Base64(v.bytes);
+  return { godkjent, likBøtta, tilOpplasting: godkjent.filter((v) => !likBøtta(v)) };
+}
+
+/**
+ * Hvorfor `v` ikke lastes opp nå, eller null: en datafil bare når minst én side
+ * som viser den, er lastet opp i kjøringen, og HTML-fila til et diagram bare
+ * når en diagramfil den hører til, er lastet opp eller lik bøtta.
+ */
+function opplastingshinder(k: Kjøring, v: Vurdering, opplastet: Set<Vurdering>): string | null {
+  const sider = k.sideneTil.get(v);
+  if (sider && !sider.some((side) => opplastet.has(side))) return "ingen side som viser den, ble lastet opp";
+  const diagramfiler = k.diagramfilerTil.get(v);
+  if (diagramfiler && !diagramfiler.some((d) => opplastet.has(d))) return "ingen diagramfil den hører til, ble lastet opp";
+  return null;
+}
+
+/** Objektene en virkelig kjøring laster opp av `valgt` når hver opplasting lykkes, i samme rekkefølge og med samme hindre. */
+function opplastesVedSuksess(k: Kjøring, valgt: ReturnType<typeof velgOpplasting>): string[] {
+  const opplastet = new Set<Vurdering>(valgt.godkjent.filter(valgt.likBøtta));
+  const ut: string[] = [];
+  for (const v of valgt.tilOpplasting) {
+    if (opplastingshinder(k, v, opplastet) !== null) continue;
+    opplastet.add(v);
+    ut.push(v.objekt);
+  }
+  return ut;
+}
+
 function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, rotArg: string, stier: string[], o: Omgivelser, synk?: SynkInfo): number {
   const ingress = typeof o.vars.ingress === "string" ? o.vars.ingress : "https://melosys-muninn.ansatt.nav.no";
   // Synk sender stiene fra statusen, ikke fra kommandolinjen, så de får ikke løpenummer.
-  const { vurderinger, sideneTil, manglerTil, diagramfilerTil, avvisDatafilerUtenSide } = vurderKjøring(rot, oppgitt, stier, valg.tillatIdent, synk === undefined);
+  const k = vurderKjøring(rot, oppgitt, stier, valg.tillatIdent, synk === undefined);
+  const { vurderinger, sideneTil, manglerTil } = k;
   // Under synk: en datafil slettet lokalt, men fortsatt i bøtta, viser den gamle filen, ikke «File not available».
   const advarsler = (v: Vurdering) =>
     synk === undefined ? v.advarsler : utenFalskManglerAdvarsel(v.advarsler, (manglerTil.get(v) ?? []).filter((rel) => synk.md5.has(rel.normalize("NFC"))));
@@ -2257,12 +2314,11 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, rotA
     for (const a of advarsler(v)) o.ut(`    advarsel: ${a}`);
   };
 
-  let godkjent = vurderinger.filter((v) => v.avslag.length === 0);
   const lastetOpp: Vurdering[] = [];
   const feilet: Vurdering[] = [];
   let bøttenavn: string[] | null = null;
 
-  if (godkjent.length > 0 && !valg.dryRun) {
+  if (vurderinger.some((v) => v.avslag.length === 0) && !valg.dryRun) {
     if (!o.gcloud) {
       vurderinger.forEach(utskriv);
       o.feil("Feil: finner ikke gcloud på PATH — ingenting er lastet opp");
@@ -2275,18 +2331,14 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, rotA
       return EXIT_BRUK;
     }
     bøttenavn = eksisterende.map((e) => e.navn);
-    avvisKollisjonerMotBøtta(godkjent, bøttenavn);
-    avvisKartVedInnsatsfil(godkjent, bøttenavn);
-    avvisDatafilerUtenSide();
-    godkjent = godkjent.filter((v) => v.avslag.length === 0);
   }
+  const valgt = velgOpplasting(k, bøttenavn, synk?.md5);
+  const { godkjent, likBøtta, tilOpplasting } = valgt;
 
   vurderinger.forEach(utskriv);
 
   // Synk: en datafil som er lik bøtta, lastes ikke opp på nytt.
-  const likBøtta = (v: Vurdering) => synk !== undefined && sideneTil.has(v) && v.bytes !== undefined && synk.md5.get(v.objekt) === md5Base64(v.bytes);
   for (const v of godkjent) if (likBøtta(v)) o.ut(`uendret i bøtta, lastes ikke opp: ${v.visning}`);
-  const tilOpplasting = godkjent.filter((v) => !likBøtta(v));
 
   if (valg.dryRun) {
     for (const v of tilOpplasting) o.ut(`vil laste opp gs://${bucket}/${v.visning}`);
@@ -2302,16 +2354,10 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, rotA
     // og HTML-fila til et diagram bare når en diagramfil den hører til, ble lastet opp eller er lik bøtta.
     const opplastet = new Set<Vurdering>(godkjent.filter(likBøtta));
     for (const v of tilOpplasting) {
-      const sider = sideneTil.get(v);
-      if (sider && !sider.some((side) => opplastet.has(side))) {
+      const hinder = opplastingshinder(k, v, opplastet);
+      if (hinder !== null) {
         feilet.push(v);
-        o.feil(`Feil: ${v.visning} er ikke lastet opp: ingen side som viser den, ble lastet opp`);
-        continue;
-      }
-      const diagramfiler = diagramfilerTil.get(v);
-      if (diagramfiler && !diagramfiler.some((d) => opplastet.has(d))) {
-        feilet.push(v);
-        o.feil(`Feil: ${v.visning} er ikke lastet opp: ingen diagramfil den hører til, ble lastet opp`);
+        o.feil(`Feil: ${v.visning} er ikke lastet opp: ${hinder}`);
         continue;
       }
       const mål = `gs://${bucket}/${v.objekt}`;
@@ -2358,6 +2404,11 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, rotA
 /** Sidene i bøtta, slik steg 2 ser dem: hver side (.md .mdx .html) som ikke er en bankfil. */
 function sidesett(objekter: readonly string[]): string[] {
   return objekter.filter((n) => SIDE_ENDELSER.has(endelse(n)) && !erBankfil(n));
+}
+
+/** Sidesettet etter en kjøring: sidene i bøtta og sidene kjøringen lastet opp. */
+function sidesettEtter(objekter: readonly string[], opplastet: readonly string[]): string[] {
+  return [...new Set([...sidesett(objekter), ...sidesett(opplastet)])];
 }
 
 /**
@@ -2561,7 +2612,7 @@ function følgInnsatsfil(bucket: string, rot: string, rotArg: string, valg: Valg
     else o.ut(`\nInnsatsfila: bøtta har ingen ${INNSATSFIL}, så den følger ikke med. Første opplasting skjer ved navn: ${navngittKommando(rotArg, valg)}`);
     return;
   }
-  const u = vurderFulgtInnsatsfil(bucket, rot, navn, [...new Set([...sidesett(navn), ...sidesett(opplastet)])], o);
+  const u = vurderFulgtInnsatsfil(bucket, rot, navn, sidesettEtter(navn, opplastet), o);
   skrivInnsatsutfall(u, bucket, rotArg, valg, o, true);
 }
 
@@ -2587,7 +2638,12 @@ function skrivInnsatsutfall(u: Innsatsutfall, bucket: string, rotArg: string, va
     if (r.exitCode === 0) o.ut(`\nInnsatsfila: lastet opp gs://${bucket}/${INNSATSFIL}`);
     else o.feil(`Innsatsfila: opplastingen feilet (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])} — --status viser den som endret.`);
   }
-  if (u.ventende > 0) o.ut(`Innsatsfila: ${u.ventende} navn venter på en opplasting ved navn: ${navngittKommando(rotArg, valg)}`);
+  skrivVentendeNavn(u.ventende, rotArg, valg, o);
+}
+
+/** Linjen med navnene som venter og kommandoen som sender dem; ingen linje ved 0. */
+function skrivVentendeNavn(ventende: number, rotArg: string, valg: Valg, o: Omgivelser): void {
+  if (ventende > 0) o.ut(`Innsatsfila: ${ventende} navn venter på en opplasting ved navn: ${navngittKommando(rotArg, valg)}`);
 }
 
 /**
@@ -2843,7 +2899,13 @@ function lagStatus(bucket: string, rot: string, tillatIdent: boolean, o: Omgivel
 
   const maskert = [...uten, ...foreldreløsHtml].sort().map((n) => visningsnavn(n));
   const navn = objekter.map((x) => x.navn);
-  const innsats = vurderFulgtInnsatsfil(bucket, rot, navn, sidesett(navn), o);
+  // Bygd som `--synk` bygger den: for sidesettet etter opplastingene synken ville gjort, med samme utvalg.
+  let synkLaster: string[] = [];
+  if (navn.includes(INNSATSFIL) && endredeObjekter.length > 0) {
+    const sk = vurderKjøring(rot, rot, endredeObjekter, tillatIdent, false);
+    synkLaster = opplastesVedSuksess(sk, velgOpplasting(sk, navn, md5));
+  }
+  const innsats = vurderFulgtInnsatsfil(bucket, rot, navn, sidesettEtter(navn, synkLaster), o);
   return {
     status: {
       bøtte: bucket,
@@ -2935,7 +2997,11 @@ function synk(valg: Valg, bucket: string, rot: string, rotArg: string, o: Omgive
       // Bare innsatsfila er ulik bøtta: den lastes opp alene.
       o.ut("\nIngen fulgt side har noe å laste opp; innsatsfila er endret.");
       skrivInnsatsutfall(r.innsats, bucket, rotArg, valg, o, !valg.dryRun);
-    } else o.ut(r.bareSlettet.length > 0 ? "\nIngenting å synke: ingen endret side har noe å laste opp." : "\nIngenting å synke: ingen fulgt side er endret.");
+    } else {
+      o.ut(r.bareSlettet.length > 0 ? "\nIngenting å synke: ingen endret side har noe å laste opp." : "\nIngenting å synke: ingen fulgt side er endret.");
+      // Fila er lik bøtta, men navn venter: kommandoen som sender dem, som i en kjøring som laster opp sider.
+      if (r.innsats.tilstand === "uendret") skrivVentendeNavn(r.innsats.ventende, rotArg, valg, o);
+    }
     o.ut(
       valg.dryRun
         ? `\nOppsummering: 0 klar(e), ${info.avvistIStatus} avvist, ${info.manglerLokalt} mangler lokalt.`
