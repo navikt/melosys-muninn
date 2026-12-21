@@ -602,13 +602,16 @@ every team member, so it refuses rather than warns:
   byte. `--status` and `--synk` follow it like `.wiki-reader.json`.
 - **The effort file** (root `.efforts.json`, plan muninn-wiki-rail-tabs,
   «Efforts on the pod»): muninn's work map and earlier list with the prose
-  taken out, which gives the pod its effort rail. The script uploads neither
-  it nor an areas map to a bucket that holds the other. A bucket can still
-  hold both (an older publish, an upload by hand). The pod's listing then
-  carries the areas map: muninn's `effortsListingField`
-  (`src/wiki/work-map/listing.ts`) returns the areas map's marker whenever `.work-map.json` parses as an areas
-  map, as every map this script uploads does, and reads `.efforts.json` only
-  when there is none. Which file to remove depends on which rail the pod
+  taken out, which gives the pod its effort rail. A page run, `--synk` and an
+  upload by name never put it or an areas map into a bucket that holds the
+  other; `--fjern` of a page still rewrites an effort file that is already
+  there. A bucket can still hold both (an older publish, an upload by hand).
+  The pod's listing then carries the areas map when muninn can read it:
+  muninn's `effortsListingField` (`src/wiki/work-map/listing.ts`) returns the
+  areas map's marker whenever `.work-map.json` passes muninn's whole
+  `areasMapSchema`, and reads `.efforts.json` otherwise. This script checks
+  only the map's top level, so a map it uploaded can fail that schema, and the
+  pod then shows the effort rail. Which file to remove depends on which rail the pod
   should show. The refusal names the remedy for the file the run was trying
   to upload: in a page run that names `.work-map.json`, the map is refused with
   «fjern den først med --fjern .efforts.json»; an upload of `.efforts.json` by
