@@ -602,9 +602,34 @@ every team member, so it refuses rather than warns:
   byte. `--status` and `--synk` follow it like `.wiki-reader.json`.
 - **The effort file** (root `.efforts.json`, plan muninn-wiki-rail-tabs,
   «Efforts on the pod»): muninn's work map and earlier list with the prose
-  taken out, which gives the pod its effort rail. A bucket holds either it or
-  an areas map, never both: neither is uploaded to a bucket that holds the
-  other. The uploaded bytes are built from the local file in seven steps, as a
+  taken out, which gives the pod its effort rail. The script uploads neither
+  it nor an areas map to a bucket that holds the other. A bucket can still
+  hold both (an older publish, an upload by hand). The pod's listing then
+  carries the areas map: muninn's `effortsListingField`
+  (`src/wiki/work-map/listing.ts`) returns the areas map's marker whenever `.work-map.json` parses as an areas
+  map, as every map this script uploads does, and reads `.efforts.json` only
+  when there is none. Which file to remove depends on which rail the pod
+  should show. The refusal names the remedy for the file the run was trying
+  to upload: in a page run that names `.work-map.json`, the map is refused with
+  «fjern den først med --fjern .efforts.json»; an upload of `.efforts.json` by
+  name is refused with «fjern områdekartet først med --fjern .work-map.json». Pick by intent,
+  not by which refusal you saw. To keep the effort rail, remove the areas map:
+
+  ```bash
+  bun scripts/publiser-felles-wiki.ts --fjern --bucket <bucket> -- .work-map.json
+  ```
+
+  To keep the areas map, remove the effort file:
+
+  ```bash
+  bun scripts/publiser-felles-wiki.ts --fjern --bucket <bucket> -- .efforts.json
+  ```
+
+  Both ask before deleting (`--ja` answers yes). Until one is removed, a page
+  run and `--synk` refuse the effort file (`Innsatsfila: avvist — bøtta har et
+  områdekart …`), and `--status` reports it as `avvist`; the pages still go.
+
+  The uploaded bytes are built from the local file in seven steps, as a
   CSV's bytes are when its NAVident columns are dropped: (1) parse it against
   version 1, strictly (an unknown key anywhere, a state, role or source
   outside muninn's lists, an id that is no effort id, a day that is no
@@ -618,31 +643,58 @@ every team member, so it refuses rather than warns:
   parent that names nothing in the file and an edges record that is empty
   or names no earlier effort; (6) check
   the result against what steps 2 to 5 promise; (7) scan it as the areas map
-  is scanned. A hit always refuses it: `--tillat-ident` does not apply. The
+  is scanned, and check every effort, earlier-effort, parent and edges-record
+  id for a NAVident in either case (an id is lower case, which the scanner's
+  own NAVident rule, an uppercase letter, never matches). A hit always
+  refuses it: `--tillat-ident` does not apply. The
   steps are tested against a copy of muninn's
   `src/wiki/work-map/efforts-file.cases.json`. A missing or refused effort
-  file never stops a page: the pages go, the file stays as it is in the
-  bucket, and one line says why, with no value from the file.
+  file never stops a page, and nothing is uploaded for it. In a run that
+  uploads a page, and in `--synk`, a line says why, with no value from the
+  file: the root has no `.efforts.json` while the bucket has one; the file
+  was refused, with the step and the reason; the bucket's copy could not be
+  fetched or read, with the upload by name as the next try; the bucket holds
+  an areas map; or the bucket has none, with the upload by name as the first
+  one. No line is printed when
+  neither the root nor the bucket has the file, and a page run that uploads
+  no page prints nothing about it.
 
   **The first upload is by name**, and so is accepting a new effort or a new
-  name: `bun scripts/publiser-felles-wiki.ts --dry-run <wiki-root>
-  .efforts.json` lists the bucket (so it needs `gcloud`), fetches the
-  bucket's copy, and prints every effort and earlier effort as the file would
-  hold them, marking each one the copy lacks (`[ny]`) or has under another
-  name. Without `--dry-run` it prints the same list and asks before it
-  uploads; `--ja` answers yes. The file is named alone, never with a page.
+  name:
 
-  **After that it follows the pages.** A run that uploads pages, and
-  `--synk`, build it for the bucket's pages after the run and upload it last,
-  only when its bytes differ from the bucket's copy; a failed upload is one
-  line and does not change the exit code. Such a run holds back what the copy
-  does not have (D39): the efforts and names a named upload would add are the
-  **names that wait**, and the run prints how many there are and the named
-  command that sends them. A dry run of pages does not contact the bucket and
-  only says that the file follows. `--status` reports the file under its own
+  ```bash
+  bun scripts/publiser-felles-wiki.ts --dry-run --bucket <bucket> -- <wiki-root> .efforts.json
+  ```
+
+  lists the bucket (so it needs `gcloud`), fetches the
+  bucket's copy when there is one, and prints every effort and earlier effort
+  as the file would hold them, marking each one the copy lacks (`[ny]`) or has
+  under another name (`[nytt navn; i bøtta: «…»]`). Without `--dry-run` it
+  prints the same list and asks before it uploads; `--ja` answers yes. A file
+  equal to the copy is not uploaded. The file is named alone, never with a
+  page.
+
+  **After that it follows the pages.** A run that uploads at least one page,
+  and `--synk`, build it for the bucket's pages after the run and upload it
+  last when the bucket already has a copy, only when its bytes differ from
+  it. A failed upload is one line, `Innsatsfila: opplastingen feilet (exit N):
+  … — --status viser om den er endret.`, and does not change the exit code.
+  Such a run holds back what the copy does not have (D39): the efforts and
+  names a named upload would add are the **names that wait**, and the run
+  prints how many there are and the named command that sends them, with the
+  bucket the run used (`Innsatsfila: N navn venter på en opplasting ved
+  navn: …`). A dry run of pages does not contact the bucket; when the
+  root has an `.efforts.json`, it only says that the file follows at the real
+  run if the bucket has one. `--synk --dry-run` lists the bucket and says
+  `vil laste opp gs://<bucket>/.efforts.json (innsatsfila)` when the file
+  differs. `--status` builds the file as `--synk` would, for the pages in the
+  bucket after the uploads the sync would make, and reports it under its own
   JSON key, `innsatsfil` (`tilstand`: `uendret`, `endret`, `avvist`,
   `mangler-lokalt` or `ikke-lest`; `ventendeNavn`; `grunn`), never as a row in
-  `sider`, and `null` when the bucket has no effort file.
+  `sider`, and `null` when the bucket has no effort file. The text form prints
+  an `INNSATSFIL` line, a `Synk de endrede med:` command that names the bucket
+  (`--bucket`) whenever the bucket holds the effort file, wherever the bucket
+  came from, and `Send navnene som venter, med:` when names wait.
 - **Size**: over 2 MB for a page, or 1 MB for a data file, the mirror skips the
   object, so the script refuses it.
 - **Encoding**: a UTF-16 or UTF-32 file (a byte-order mark or NUL bytes) is
@@ -716,16 +768,45 @@ then fix the local copy, then check the URL returns no page.
 When the bucket holds an `.efforts.json`, `--fjern` updates it after its
 deletes: it lists the bucket, fetches the copy, takes out the pages that were
 deleted (compared in NFC), runs steps 4 to 7, and uploads the result when it
-differs, or deletes the file when no effort is left. A bucket with no copy
-(the fag wiki's) gets no line at all; a copy that does not parse is left as it
-is, with one line. These lines start with `Innsatsfila:`, come after the
-`Oppsummering:` line and never change the exit code: when the step fails, the
-line says that the file still names the deleted pages and that `--synk` puts
-it right. A dry run says nothing about the file.
+differs. It deletes the file only when no effort and no earlier effort is
+left; a file with earlier efforts and no effort is uploaded, not deleted. A
+run that deletes nothing, or that deletes `.efforts.json` itself, does not
+touch it. When the listing succeeds, a bucket with no copy (the fag wiki's)
+gets no line at all; a copy that does not parse is left as it is, with one
+line. These lines start with `Innsatsfila:`, come after the `Oppsummering:`
+line and never change the exit code. When the step fails, the line says what
+failed and promises nothing: after a failed listing or fetch, that it was not
+checked whether the file still names the deleted pages; after a refusal in
+step 6 or 7 or a failed upload, that the file «kan fortsatt nevne» (may still
+name) them. Each of these lines ends with two full commands: a sync from the
+wiki root the bucket is published from, and, if that sync refuses the file,
+an upload by name:
 
-**The way back**: `bun scripts/publiser-felles-wiki.ts --fjern .efforts.json`
-deletes the file as any object, and the pod returns to the rail it shows
-without it.
+```text
+bun scripts/publiser-felles-wiki.ts --synk --bucket <bucket> -- /sti/til/wiki-roten
+bun scripts/publiser-felles-wiki.ts --bucket <bucket> -- /sti/til/wiki-roten .efforts.json
+```
+
+The script prints the bucket the run used and `/sti/til/wiki-roten`, a path
+that does not exist, so a pasted line fails before `gcloud` until the path is
+replaced with the root. Run the sync from that wiki's root only: a `--synk`
+from another wiki's root with its own `.efforts.json` builds the file from
+that wiki's efforts, whose pages are not in the bucket, and replaces the
+bucket's effort file with an empty one. When nothing is left but the delete
+of the file fails,
+the line says so and ends `Finnes den fortsatt, slett den med:` and the
+full `--fjern` command for `.efforts.json`, with the bucket the run used.
+A dry run says nothing about the file.
+
+**The way back**:
+
+```bash
+bun scripts/publiser-felles-wiki.ts --fjern --bucket <bucket> -- .efforts.json
+```
+
+deletes the file as any object (it asks first; `--ja` answers yes), and the
+pod's listing then carries no effort-file marker, so the pod shows the rail it
+shows without the file.
 
 ### Operator steps, in order
 
