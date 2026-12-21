@@ -14,6 +14,7 @@ import {
   byggOgSjekk,
   EXIT_AVVIST,
   EXIT_BRUK,
+  EXIT_FEILET,
   EXIT_OK,
   INNSATSFIL,
   kjør,
@@ -1224,6 +1225,287 @@ describe("fiksrunde 1 batch 3", () => {
       f.efforts[1].name = "Beta Z123456";
       const r = skannInnsatsfil(les(f), skrivInnsatsfil(les(f)));
       expect(r).toEqual(["NAVident i efforts[1].name"]);
+    });
+  });
+});
+
+// ── Fiksrunde 1 batch 4 ──────────────────────────────────────────
+
+describe("fiksrunde 1 batch 4", () => {
+  /** Som `kjørMed`, men listen bærer MD5 av innholdet (så --status og --synk ser like sider), og `f.feilPå` gjelder også her. */
+  function medMd5(f: Falsk, args: string[]): number {
+    const md5 = (s: string) => new Bun.CryptoHasher("md5").update(s).digest("base64");
+    return kjør(["--bucket", BØTTE, ...args], {
+      env: {},
+      vars: {},
+      gcloud: (a, stdin) => {
+        f.kall.push(a);
+        if (stdin) f.stdin.set(f.kall.length - 1, new TextDecoder().decode(stdin));
+        if (f.feilPå(a)) return { exitCode: 1, stdout: "", stderr: "ERROR: falsk feil" };
+        const navn = (a.find((x) => x.startsWith("gs://")) ?? "").slice(`gs://${BØTTE}/`.length);
+        if (a[1] === "objects") return { exitCode: 0, stdout: JSON.stringify([...f.bøtte].map(([name, v]) => ({ name, md5_hash: md5(v) }))), stderr: "" };
+        if (a[1] === "cat") return f.bøtte.has(navn) ? { exitCode: 0, stdout: f.bøtte.get(navn)!, stderr: "" } : { exitCode: 1, stdout: "", stderr: "ERROR: no URLs matched" };
+        if (a[1] === "cp") f.bøtte.set(navn, new TextDecoder().decode(stdin));
+        return { exitCode: 0, stdout: "", stderr: "" };
+      },
+      spør: () => null,
+      ut: (l) => f.ut.push(l),
+      feil: (l) => f.feil.push(l),
+    });
+  }
+  const FIL = `gs://${BØTTE}/${INNSATSFIL}`;
+  const CP_FIL = ["storage", "cp", "--content-type=application/json; charset=utf-8", "-", FIL];
+  /** Indeksene til cp-kallene for innsatsfila. */
+  const cpAvFil = (f: Falsk) => f.kall.flatMap((a, i) => (a[1] === "cp" && a.at(-1) === FIL ? [i] : []));
+  const catAvFil = (f: Falsk) => f.kall.filter((a) => a[1] === "cat" && a.at(-1) === FIL).length;
+  /** Det som ble sendt til bøtta i den eneste cp-en av innsatsfila. */
+  const sendtFil = (f: Falsk) => {
+    const i = cpAvFil(f);
+    expect(i.length).toBe(1);
+    return JSON.parse(f.stdin.get(i[0]!)!);
+  };
+  const innsatslinjer = (f: Falsk) => [...f.ut, ...f.feil].filter((l) => l.includes("Innsatsfila"));
+  const cpFeilerFor = (...objekter: string[]) => (a: string[]) => a[1] === "cp" && objekter.some((o) => a.at(-1) === `gs://${BØTTE}/${o}`);
+
+  describe("punkt 1: sidesettet etter kjøringen er sidene som faktisk ble lastet opp", () => {
+    // epsilon har to nye sider, zeta én; bøtta har ingen av dem. Kopien kjenner begge id-ene, ellers holder steg 3 dem tilbake.
+    const lokal = () => {
+      const f = structuredClone(BASE);
+      f.efforts.push(
+        { id: "epsilon", name: "Epsilon work", state: "active", pages: [{ id: "plans/epsilon-b.mdx", role: "report" }, { id: "plans/epsilon.mdx", role: "plan" }] },
+        { id: "zeta", name: "Zeta work", state: "active", pages: [{ id: "plans/zeta.mdx", role: "plan" }] },
+      );
+      return f;
+    };
+    const kopi = () => {
+      const f = structuredClone(BASE);
+      f.efforts.push(
+        { id: "epsilon", name: "Epsilon work", state: "active", pages: [{ id: "plans/alpha.mdx", role: "plan" }] },
+        { id: "zeta", name: "Zeta work", state: "active", pages: [{ id: "plans/alpha.mdx", role: "plan" }] },
+      );
+      return f;
+    };
+    const oppsett = () => {
+      wiki(lokal());
+      for (const s of ["plans/epsilon.mdx", "plans/epsilon-b.mdx", "plans/zeta.mdx"]) skriv(s, `# ${s}\n`);
+      return falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(kopi()) });
+    };
+    const NYE = ["plans/epsilon.mdx", "plans/epsilon-b.mdx", "plans/zeta.mdx"];
+
+    test("en ny side som feiler, er ikke i fila; en ny side som gikk, er; en innsats med bare en feilet side er ute", () => {
+      const f = oppsett();
+      f.feilPå = cpFeilerFor("plans/epsilon-b.mdx", "plans/zeta.mdx");
+      expect(kjørMed(f, [rot, ...NYE])).toBe(EXIT_FEILET);
+      expect(f.feil.filter((l) => l.startsWith("Feil:"))).toEqual([
+        "Feil: opplasting av plans/epsilon-b.mdx feilet (exit 1): ERROR: falsk feil",
+        "Feil: opplasting av plans/zeta.mdx feilet (exit 1): ERROR: falsk feil",
+      ]);
+      expect(f.ut).toContain("\nOppsummering: 1 lastet opp, 0 avvist, 2 feilet.");
+      const forventet = lokal();
+      forventet.efforts[2].pages = [{ id: "plans/epsilon.mdx", role: "plan" }];
+      forventet.efforts.pop();
+      const sendt = sendtFil(f);
+      expect(sendt).toEqual(forventet);
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(forventet));
+      expect(innsatslinjer(f)).toEqual([`\nInnsatsfila: lastet opp ${FIL}`]);
+    });
+
+    test("kontrollen: når alle tre går, er alle i fila", () => {
+      const f = oppsett();
+      expect(kjørMed(f, [rot, ...NYE])).toBe(EXIT_OK);
+      expect(sendtFil(f)).toEqual(lokal());
+    });
+
+    test("speilet: en side bøtta har fra før, og som feiler ved ny opplasting, er fortsatt publisert og står i fila", () => {
+      const l = structuredClone(BASE);
+      l.efforts[0].state = "cooling";
+      wiki(l);
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+      f.feilPå = cpFeilerFor("plans/beta.mdx");
+      expect(kjørMed(f, [rot, "plans/beta.mdx", "plans/alpha.mdx"])).toBe(EXIT_FEILET);
+      expect(f.feil.filter((x) => x.startsWith("Feil:"))).toEqual(["Feil: opplasting av plans/beta.mdx feilet (exit 1): ERROR: falsk feil"]);
+      const sendt = sendtFil(f);
+      expect(sendt).toEqual(l);
+      expect(sendt.efforts[1].pages).toEqual([{ id: "plans/beta.mdx", role: "plan" }]);
+    });
+  });
+
+  describe("punkt 2: bare en kjøring som laster opp sider, følger fila", () => {
+    // Den lokale fila er ulik kopien i hver test her, så en kjøring som følger, ville sendt cat og cp.
+    const ulik = () => {
+      const f = structuredClone(BASE);
+      f.efforts[0].state = "cooling";
+      return f;
+    };
+
+    test("ingen side går opp fordi hver cp feiler: ingen cat, ingen cp av fila, ingen linje; exit 3", () => {
+      wiki(ulik());
+      skriv("plans/ny.mdx", "# ny\n");
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+      f.feilPå = cpFeilerFor("plans/beta.mdx", "plans/ny.mdx");
+      expect(kjørMed(f, [rot, "plans/beta.mdx", "plans/ny.mdx"])).toBe(EXIT_FEILET);
+      expect(verb(f)).toEqual(["list", "cp", "cp"]);
+      expect(catAvFil(f)).toBe(0);
+      expect(cpAvFil(f)).toEqual([]);
+      expect(innsatslinjer(f)).toEqual([]);
+      expect(f.ut.at(-1)).toBe("\nOppsummering: 0 lastet opp, 0 avvist, 2 feilet.");
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(BASE));
+    });
+
+    test("hver side avvises: ingen kall til bøtta, ingen linje; exit 1", () => {
+      wiki(ulik());
+      skriv("plans/notat.mdx", `# Notat ${FNR}\n`);
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+      expect(kjørMed(f, [rot, "plans/notat.mdx"])).toBe(EXIT_AVVIST);
+      expect(f.ut).toContain("AVVIST  plans/notat.mdx");
+      expect(f.kall).toEqual([]);
+      expect(innsatslinjer(f)).toEqual([]);
+      expect(f.ut.at(-1)).toBe("\nOppsummering: 0 lastet opp, 1 avvist, 0 feilet.");
+    });
+
+    test("en side som er lik bøtta, lastes likevel opp i en sidekjøring (bare --synk sammenligner MD5), så fila følger", () => {
+      wiki(ulik());
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+      expect(medMd5(f, [rot, "plans/beta.mdx"])).toBe(EXIT_OK);
+      expect(verb(f)).toEqual(["list", "cp", "cat", "cp"]);
+      expect(f.kall[1]!.at(-1)).toBe(`gs://${BØTTE}/plans/beta.mdx`);
+      expect(sendtFil(f)).toEqual(ulik());
+    });
+
+    test("én side går opp i en bøtte med fila: én cat, og cp av fila bare når byteene er ulik", () => {
+      wiki(ulik());
+      const ulikF = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+      expect(kjørMed(ulikF, [rot, "plans/beta.mdx"])).toBe(EXIT_OK);
+      expect(catAvFil(ulikF)).toBe(1);
+      expect(cpAvFil(ulikF)).toEqual([3]);
+      expect(ulikF.kall[3]).toEqual(CP_FIL);
+      expect(innsatslinjer(ulikF)).toEqual([`\nInnsatsfila: lastet opp ${FIL}`]);
+
+      const likF = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(ulik()) });
+      expect(kjørMed(likF, [rot, "plans/beta.mdx"])).toBe(EXIT_OK);
+      expect(catAvFil(likF)).toBe(1);
+      expect(cpAvFil(likF)).toEqual([]);
+      expect(innsatslinjer(likF)).toEqual(["\nInnsatsfila: lik bøtta, lastes ikke opp."]);
+    });
+
+    test("sider går opp i en bøtte uten fila: ingen cat og ingen cp av fila, og nøyaktig én linje (ingen linje uten lokal fil)", () => {
+      wiki(ulik());
+      const f = falsk(sidesInnhold);
+      expect(kjørMed(f, [rot, "plans/beta.mdx", "plans/alpha.mdx"])).toBe(EXIT_OK);
+      expect(verb(f)).toEqual(["list", "cp", "cp"]);
+      expect(f.bøtte.has(INNSATSFIL)).toBe(false);
+      expect(innsatslinjer(f)).toEqual([
+        `\nInnsatsfila: bøtta har ingen ${INNSATSFIL}, så den følger ikke med. Første opplasting skjer ved navn: bun scripts/publiser-felles-wiki.ts --bucket ${BØTTE} -- ${rot} ${INNSATSFIL}`,
+      ]);
+      rmSync(path.join(rot, INNSATSFIL));
+      const g = falsk(sidesInnhold);
+      expect(kjørMed(g, [rot, "plans/beta.mdx"])).toBe(EXIT_OK);
+      expect(verb(g)).toEqual(["list", "cp"]);
+      expect(innsatslinjer(g)).toEqual([]);
+    });
+
+    test("--synk der hver side feiler: synken følger likevel fila, bygd for sidene bøtta har", () => {
+      wiki(ulik());
+      const f = falsk({ ...sidesInnhold, "plans/beta.mdx": "# gammel\n", [INNSATSFIL]: tekst(BASE) });
+      f.feilPå = cpFeilerFor("plans/beta.mdx");
+      expect(medMd5(f, ["--synk", rot])).toBe(EXIT_FEILET);
+      expect(verb(f)).toEqual(["list", "cat", "list", "cp", "cat", "cp"]);
+      expect(f.kall[3]!.at(-1)).toBe(`gs://${BØTTE}/plans/beta.mdx`);
+      expect(f.kall[5]).toEqual(CP_FIL);
+      expect(sendtFil(f)).toEqual(ulik());
+      expect(f.bøtte.get("plans/beta.mdx")).toBe("# gammel\n");
+      expect(innsatslinjer(f)).toEqual([`\nInnsatsfila: lastet opp ${FIL}`]);
+    });
+  });
+
+  describe("punkt 3: --synk med endrede sider og en endret fil", () => {
+    const VIL = `vil laste opp ${FIL} (innsatsfila)`;
+    const ulik = () => {
+      const f = structuredClone(BASE);
+      f.efforts[0].state = "cooling";
+      return f;
+    };
+    /** Bøtta: beta og alpha er ulik den lokale siden; kopien er `kopi`. Den lokale fila er `lokal`. */
+    const oppsett = (lokal: unknown, kopi: unknown) => {
+      wiki(lokal);
+      return { ...sidesInnhold, "plans/beta.mdx": "# gammel\n", "plans/alpha.mdx": "# gammel\n", [INNSATSFIL]: tekst(kopi) };
+    };
+    const SIDELINJER = [`vil laste opp gs://${BØTTE}/plans/alpha.mdx`, `vil laste opp gs://${BØTTE}/plans/beta.mdx`];
+    const status = (start: Record<string, string>) => {
+      const s = falsk(start);
+      expect(medMd5(s, ["--status", "--json", rot])).toBe(EXIT_OK);
+      return JSON.parse(s.ut.join("\n")).innsatsfil;
+    };
+
+    test("sider og fil endret: hver side én gang, fila nøyaktig én gang og sist, bygd for sidesettet etter synken", () => {
+      // beta-ny finnes lokalt og i den lokale fila, men ikke i bøtta: synken laster den ikke opp, så fila nevner den ikke.
+      const lokal = ulik();
+      lokal.efforts[1].pages.push({ id: "plans/beta-ny.mdx", role: "report" });
+      const start = oppsett(lokal, BASE);
+      skriv("plans/beta-ny.mdx", "# ny\n");
+      const f = falsk(start);
+      expect(medMd5(f, ["--synk", rot])).toBe(EXIT_OK);
+      expect(f.kall.map((a) => (a[1] === "cp" ? `cp ${a.at(-1)}` : a[1] === "objects" ? "list" : `${a[1]} ${a.at(-1)}`))).toEqual([
+        "list",
+        `cat ${FIL}`,
+        "list",
+        `cp gs://${BØTTE}/plans/alpha.mdx`,
+        `cp gs://${BØTTE}/plans/beta.mdx`,
+        `cat ${FIL}`,
+        `cp ${FIL}`,
+      ]);
+      expect(f.kall.at(-1)).toEqual(CP_FIL);
+      expect(sendtFil(f)).toEqual(ulik());
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(ulik()));
+      expect(innsatslinjer(f)).toEqual([`\nInnsatsfila: lastet opp ${FIL}`]);
+      expect(f.ut.filter((l) => l.includes("Oppsummering:"))).toEqual(["\nOppsummering: 6 uendret, 2 endret, 0 avvist, 0 mangler lokalt, 0 foreldreløs(e) datafil(er).", "\nOppsummering: 2 lastet opp, 0 avvist, 0 feilet, 0 mangler lokalt."]);
+    });
+
+    test("samme tilstand, --synk --dry-run: ingen cp, sidelinjene og nøyaktig én linje om fila", () => {
+      const f = falsk(oppsett(ulik(), BASE));
+      expect(medMd5(f, ["--synk", "--dry-run", rot])).toBe(EXIT_OK);
+      expect(verb(f)).toEqual(["list", "cat"]);
+      for (const l of SIDELINJER) expect(f.ut).toContain(l);
+      expect(f.ut.filter((l) => l.includes(INNSATSFIL) && !l.startsWith("\nINNSATSFIL"))).toEqual([`\n${VIL}`]);
+      expect(innsatslinjer(f)).toEqual([]);
+    });
+
+    test("samme tilstand, --status --json: fila er endret", () => {
+      expect(status(oppsett(ulik(), BASE))).toEqual({ tilstand: "endret", ventendeNavn: 0, grunn: null });
+    });
+
+    test("bare sidene endret, og fila bygd for dem er lik kopien: ingen cp av fila, uendret i alle tre", () => {
+      const start = oppsett(BASE, BASE);
+      const f = falsk(start);
+      expect(medMd5(f, ["--synk", rot])).toBe(EXIT_OK);
+      expect(f.kall.filter((a) => a[1] === "cp").map((a) => a.at(-1))).toEqual([`gs://${BØTTE}/plans/alpha.mdx`, `gs://${BØTTE}/plans/beta.mdx`]);
+      expect(innsatslinjer(f)).toEqual(["\nInnsatsfila: lik bøtta, lastes ikke opp."]);
+      const tørr = falsk(start);
+      expect(medMd5(tørr, ["--synk", "--dry-run", rot])).toBe(EXIT_OK);
+      expect(verb(tørr)).toEqual(["list", "cat"]);
+      for (const l of SIDELINJER) expect(tørr.ut).toContain(l);
+      expect(alt(tørr)).not.toContain(VIL);
+      expect(innsatslinjer(tørr)).toEqual(["\nInnsatsfila: lik bøtta, lastes ikke opp."]);
+      expect(status(start)).toEqual({ tilstand: "uendret", ventendeNavn: 0, grunn: null });
+    });
+
+    test("bare fila endret: synken laster opp fila alene, tørrkjøringen sier det i én linje, og --status sier endret", () => {
+      wiki(ulik());
+      const start = { ...sidesInnhold, [INNSATSFIL]: tekst(BASE) };
+      const f = falsk(start);
+      expect(medMd5(f, ["--synk", rot])).toBe(EXIT_OK);
+      expect(verb(f)).toEqual(["list", "cat", "cp"]);
+      expect(f.kall[2]).toEqual(CP_FIL);
+      expect(sendtFil(f)).toEqual(ulik());
+      expect(f.ut).toContain("\nIngen fulgt side har noe å laste opp; innsatsfila er endret.");
+      expect(innsatslinjer(f)).toEqual([`\nInnsatsfila: lastet opp ${FIL}`]);
+      expect(f.ut.at(-1)).toBe("\nOppsummering: 0 lastet opp, 0 avvist, 0 feilet, 0 mangler lokalt.");
+      const tørr = falsk(start);
+      expect(medMd5(tørr, ["--synk", "--dry-run", rot])).toBe(EXIT_OK);
+      expect(verb(tørr)).toEqual(["list", "cat"]);
+      expect(tørr.ut.filter((l) => l.includes(INNSATSFIL) && !l.startsWith("\nINNSATSFIL"))).toEqual([`\n${VIL}`]);
+      expect(tørr.ut.filter((l) => l.startsWith("vil laste opp"))).toEqual([]);
+      expect(status(start)).toEqual({ tilstand: "endret", ventendeNavn: 0, grunn: null });
     });
   });
 });
