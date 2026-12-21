@@ -1763,22 +1763,16 @@ export function nyeNavn(fil: Innsatsfil, kopi: Innsatsfil | null): { id: string;
   return ut;
 }
 
-/** Resultatet av alle sju stegene: byteene som lastes opp, eller hvorfor ingen lastes opp. */
+/** Resultatet av steg 2–7: byteene som lastes opp, eller hvorfor ingen lastes opp. */
 export type Innsatsbygg =
   | { ok: true; fil: Innsatsfil | null; tekst: string | null; tall: Byggetall }
-  | { ok: false; steg: 1 | 6 | 7; grunn: string; regel?: Innsatsregel; sti?: string };
+  | { ok: false; steg: 6 | 7; grunn: string; regel?: Innsatsregel };
 
 /**
- * Steg 1–7 på den lokale teksten. `fil: null`: en kjøring som ikke navngir fila,
- * uten bøttas kopi (ingenting lastes opp), eller `--fjern` som tok ut hver
+ * Steg 2–7 på en fil steg 1 har lest. `fil: null`: en kjøring som ikke navngir
+ * fila, uten bøttas kopi (ingenting lastes opp), eller `--fjern` som tok ut hver
  * innsats (fila slettes).
  */
-export function lagInnsatsbytes(lokalTekst: string, inn: Byggeinndata): Innsatsbygg {
-  const lest = lesInnsatsfil(lokalTekst);
-  if ("avslag" in lest) return { ok: false, steg: 1, grunn: parseavslagTekst(lest.avslag), sti: lest.avslag.sti };
-  return byggOgSjekk(lest.fil, inn);
-}
-
 export function byggOgSjekk(lokal: Innsatsfil, inn: Byggeinndata): Innsatsbygg {
   const tall: Byggetall = { upublisert: 0, medFunn: 0 };
   const fil = byggInnsatsfil(lokal, inn, tall);
@@ -2389,7 +2383,6 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, rotA
       ? `\nOppsummering: ${tilOpplasting.length} klar(e), ${avvist} avvist${mangler}.`
       : `\nOppsummering: ${lastetOpp.length} lastet opp, ${avvist} avvist, ${feilet.length} feilet${mangler}.`,
   );
-  skrivFjernInnsatsfil(vurderinger.some((v) => v.avslag.includes(KART_VED_INNSATSFIL)), bucket, o);
   // Innsatsfila følger sidene og lastes opp sist; den endrer aldri exit-koden.
   if (!valg.dryRun && (lastetOpp.length > 0 || synk !== undefined)) {
     følgInnsatsfil(bucket, rot, rotArg, bøttenavn, lastetOpp.map((v) => v.objekt), o);
@@ -2468,11 +2461,6 @@ const OMRÅDEKART_I_BØTTA = "bøtta har et områdekart (.work-map.json), og pod
 
 const KART_VED_INNSATSFIL = "bøtta har innsatsfila (.efforts.json), og poden leser enten den eller områdekartet — fjern den først med --fjern .efforts.json";
 
-/** Linjen etter oppsummeringen når en rad har avslaget over: hele kommandoen, med bøtta, som avslaget nevner. */
-function skrivFjernInnsatsfil(harAvslaget: boolean, bucket: string, o: Omgivelser): void {
-  if (harAvslaget) o.ut(`Fjern innsatsfila med: ${kommando(["--fjern", "--bucket", bucket, "--", INNSATSFIL])}`);
-}
-
 /** Avviser et områdekart som skal opp i en bøtte som har innsatsfila. */
 function avvisKartVedInnsatsfil(godkjent: Vurdering[], objekter: readonly string[]): void {
   if (!objekter.includes(INNSATSFIL)) return;
@@ -2523,11 +2511,7 @@ function publiserInnsatsfil(valg: Valg, bucket: string, rot: string, o: Omgivels
     return EXIT_BRUK;
   }
   const navn = liste.map((x) => x.navn);
-  if (navn.includes(OMRÅDEKART)) {
-    const kode = avvis(`${OMRÅDEKART_I_BØTTA} — fjern områdekartet først med --fjern .work-map.json`);
-    o.ut(`Fjern områdekartet med: ${kommando(["--fjern", "--bucket", bucket, "--", OMRÅDEKART])}`);
-    return kode;
-  }
+  if (navn.includes(OMRÅDEKART)) return avvis(`${OMRÅDEKART_I_BØTTA} — fjern områdekartet først med --fjern .work-map.json`);
   let kopi: Innsatsfil | null = null;
   let kopiTekst: string | null = null;
   if (navn.includes(INNSATSFIL)) {
@@ -3003,7 +2987,6 @@ function skrivStatus(r: StatusResultat, rotArg: string, hint: Valg | null, o: Om
     `\nOppsummering: ${antall("uendret")} uendret, ${antall("endret")} endret, ${antall("avvist")} avvist, ` +
       `${antall("mangler-lokalt")} mangler lokalt, ${status.foreldreløse.length} foreldreløs(e) datafil(er)${mulige}.`,
   );
-  skrivFjernInnsatsfil(status.sider.some((s) => s.avslag.includes(KART_VED_INNSATSFIL)), status.bøtte, o);
   if (hint && (r.endredeObjekter.length > 0 || status.innsatsfil?.tilstand === "endret")) {
     // Når bøtta har innsatsfila, kan synken laste den opp: kommandoen navngir da bøtta statusen leste, uansett hvor den kom fra.
     const bøtte = status.innsatsfil !== null ? status.bøtte : hint.bucket;

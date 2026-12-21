@@ -1579,7 +1579,6 @@ describe("fiksrunde 1 batch 5", () => {
       expect(filene(f)).toEqual([
         `AVVIST   ${INNSATSFIL}\n    avslag: ${KART_I_BØTTA} — fjern områdekartet først med --fjern .work-map.json`,
         `\n${INNSATSFIL} er avvist — ingenting er lastet opp.`,
-        `Fjern områdekartet med: bun scripts/publiser-felles-wiki.ts --fjern --bucket ${BØTTE} -- ${KART}`,
       ]);
       expect(f.feil).toEqual([]);
       expect(iBøtta(f)).toEqual([INNSATSFIL, KART]);
@@ -1605,7 +1604,6 @@ describe("fiksrunde 1 batch 5", () => {
       expect(filene(f)).toEqual([
         `AVVIST  ${KART}`,
         "    avslag: bøtta har innsatsfila (.efforts.json), og poden leser enten den eller områdekartet — fjern den først med --fjern .efforts.json",
-        `Fjern innsatsfila med: bun scripts/publiser-felles-wiki.ts --fjern --bucket ${BØTTE} -- ${INNSATSFIL}`,
         FØLGER,
       ]);
       expect(f.ut).toContain("\nOppsummering: 1 lastet opp, 1 avvist, 0 feilet.");
@@ -2151,10 +2149,6 @@ describe("klassepasset: hver linje og kommando om innsatsfila", () => {
   // erstatte eller slette fila, er hel, navngir bøtta kjøringen brukte, har ingen skallsyntaks og ingen punktum etter.
   const PREFIKS = "bun scripts/publiser-felles-wiki.ts";
   const PLASS = "/sti/til/wiki-roten";
-  const KART = ".work-map.json";
-  const GYLDIG_KART =
-    '{"kind":"areas","version":1,"aliasert":true,"runAtMs":1765360987654,"windows":{"logDays":45,"jiraDays":60},' +
-    '"workWiki":{"name":"test-kode-wiki","runAtMs":1765274587123},"snapshotAt":null,"areas":[],"wholeWiki":[],"pageJira":{},"warnings":[]}\n';
   const RÅD = (b: string) =>
     "Neste steg er en synk fra wiki-roten denne bøtta er publisert fra, som selv skriver om innsatsfila ble lastet opp eller hvorfor ikke: " +
     `${PREFIKS} --synk --bucket ${b} -- ${PLASS} — avviser den fila, er neste forsøk en opplasting ved navn: ${PREFIKS} --bucket ${b} -- ${PLASS} ${INNSATSFIL}`;
@@ -2226,8 +2220,6 @@ describe("klassepasset: hver linje og kommando om innsatsfila", () => {
     { navn: "sidekjøring, bøtte uten fila", oppsett: () => (wiki(), { bøtte: sidesInnhold, args: [rot, "plans/beta.mdx"] }) },
     { navn: "sidekjøring, kopi som ikke leses", oppsett: () => (wiki(), { bøtte: { ...sidesInnhold, [INNSATSFIL]: "{ ikke json" }, args: [rot, "plans/beta.mdx"] }) },
     { navn: "sidekjøring, navn venter", oppsett: () => ({ bøtte: venter(), args: [rot, "plans/beta.mdx"] }) },
-    { navn: "sidekjøring som navngir kartet", oppsett: () => (wiki(), skriv(KART, GYLDIG_KART), { bøtte: { ...sidesInnhold, [INNSATSFIL]: tekst(BASE) }, args: [rot, "plans/beta.mdx", KART] }) },
-    { navn: "navngitt, bøtte med områdekartet", oppsett: () => (wiki(), { bøtte: { ...sidesInnhold, [KART]: "{}\n", [INNSATSFIL]: tekst(BASE) }, args: [rot, INNSATSFIL] }) },
     { navn: "--synk, navn venter", oppsett: () => ({ bøtte: venter(), args: ["--synk", rot] }) },
     {
       navn: "--synk, kopi som ikke leses, en side endret",
@@ -2240,10 +2232,6 @@ describe("klassepasset: hver linje og kommando om innsatsfila", () => {
     { navn: "--status, navn venter", oppsett: () => ({ bøtte: venter(), args: ["--status", rot] }) },
     { navn: "--status, bare innsatsfila endret", oppsett: () => (wiki(endretLokalt()), { bøtte: { ...sidesInnhold, [INNSATSFIL]: tekst(BASE) }, args: ["--status", rot] }) },
     { navn: "--status, en side endret, bøtte med fila", oppsett: () => (wiki(), skriv("plans/beta.mdx", "# endret\n"), { bøtte: { ...sidesInnhold, [INNSATSFIL]: tekst(BASE) }, args: ["--status", rot] }) },
-    {
-      navn: "--status, bøtte med fila og kartet, kartet lokalt",
-      oppsett: () => (wiki(), skriv(KART, GYLDIG_KART), { bøtte: { ...sidesInnhold, [KART]: "{}\n", [INNSATSFIL]: tekst(BASE) }, args: ["--status", rot] }),
-    },
     {
       navn: "--status, en side endret, bøtte uten fila",
       oppsett: () => (wiki(null), skriv("plans/beta.mdx", "# endret\n"), { bøtte: sidesInnhold, args: ["--status", rot] }),
@@ -2393,24 +2381,6 @@ describe("klassepasset: hver linje og kommando om innsatsfila", () => {
         kjør: () => kjørT({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) }, ["--fjern", "--ja", ...SIDER], (a) => a[1] === "rm" && a.at(-1)!.endsWith(`/${INNSATSFIL}`)),
         strøm: "feil",
         linje: () => `Innsatsfila: ingen innsats er igjen, men fila kunne ikke slettes (exit 1): ${FALSK}. Finnes den fortsatt, slett den med: ${PREFIKS} --fjern --bucket ${BØTTE} -- ${INNSATSFIL}`,
-      },
-      {
-        navn: "en sidekjøring som navngir kartet i en bøtte med fila",
-        kjør: () => (wiki(), skriv(KART, GYLDIG_KART), kjørT({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) }, [rot, "plans/beta.mdx", KART])),
-        strøm: "ut",
-        linje: () => `Fjern innsatsfila med: ${PREFIKS} --fjern --bucket ${BØTTE} -- ${INNSATSFIL}`,
-      },
-      {
-        navn: "--status med kartet lokalt i en bøtte med fila",
-        kjør: () => (wiki(), skriv(KART, GYLDIG_KART), kjørT({ ...sidesInnhold, [KART]: "{}\n", [INNSATSFIL]: tekst(BASE) }, ["--status", rot])),
-        strøm: "ut",
-        linje: () => `Fjern innsatsfila med: ${PREFIKS} --fjern --bucket ${BØTTE} -- ${INNSATSFIL}`,
-      },
-      {
-        navn: "innsatsfila ved navn i en bøtte med kartet",
-        kjør: () => (wiki(), kjørT({ ...sidesInnhold, [KART]: "{}\n", [INNSATSFIL]: tekst(BASE) }, ["--ja", rot, INNSATSFIL])),
-        strøm: "ut",
-        linje: () => `Fjern områdekartet med: ${PREFIKS} --fjern --bucket ${BØTTE} -- ${KART}`,
       },
       {
         navn: "--status med bare innsatsfila endret, bøtta fra flagget",
