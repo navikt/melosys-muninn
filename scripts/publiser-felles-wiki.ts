@@ -2026,7 +2026,7 @@ function fjern(valg: Valg, bucket: string, o: Omgivelser): number {
   }
   o.ut(`\nOppsummering: ${mål.length - feilet} slettet, ${feilet} feilet. Poden fjerner sidene ved neste poll (~2 min).`);
   // Utenfor oppsummeringen, og uten å endre exit-koden: muninn leser en fjerning av den.
-  innsatsfilEtterFjern(bucket, valg, slettet, o);
+  innsatsfilEtterFjern(bucket, slettet, o);
   return feilet > 0 ? EXIT_FEILET : EXIT_OK;
 }
 
@@ -2391,7 +2391,7 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, rotA
   );
   // Innsatsfila følger sidene og lastes opp sist; den endrer aldri exit-koden.
   if (!valg.dryRun && (lastetOpp.length > 0 || synk !== undefined)) {
-    følgInnsatsfil(bucket, rot, rotArg, valg, bøttenavn, lastetOpp.map((v) => v.objekt), o);
+    følgInnsatsfil(bucket, rot, rotArg, bøttenavn, lastetOpp.map((v) => v.objekt), o);
   } else if (valg.dryRun && synk === undefined && finnesLokalt(path.join(rot, INNSATSFIL))) {
     o.ut(`\nInnsatsfila: wiki-roten har ${INNSATSFIL}; den følger med ved den virkelige kjøringen hvis bøtta har en.`);
   }
@@ -2452,9 +2452,12 @@ function hentInnsatskopi(bucket: string, o: Omgivelser): { tekst: string } | { f
   return { tekst: r.stdout };
 }
 
-/** Kommandoen som laster opp innsatsfila ved navn, med samme bøtte. */
-function navngittKommando(rotArg: string, valg: Valg): string {
-  return kommando([...(valg.bucket !== undefined ? ["--bucket", valg.bucket] : []), "--", rotArg, INNSATSFIL]);
+/**
+ * Kommandoen som laster opp innsatsfila ved navn, med bøtta kjøringen brukte, også når den kom fra
+ * FELLES_WIKI_BUCKET eller vars-fila: muninns dialoger gir den i miljøet, og den som limer inn kommandoen, har det ikke.
+ */
+function navngittKommando(rotArg: string, bucket: string): string {
+  return kommando(["--bucket", bucket, "--", rotArg, INNSATSFIL]);
 }
 
 const OMRÅDEKART_I_BØTTA = "bøtta har et områdekart (.work-map.json), og poden leser enten det eller innsatsfila";
@@ -2596,7 +2599,7 @@ function vurderFulgtInnsatsfil(bucket: string, rot: string, objekter: readonly s
  * bøtta. Endrer aldri exit-koden. `objekter`: listen fra kjøringen, eller null
  * når bøtta ikke er listet ennå.
  */
-function følgInnsatsfil(bucket: string, rot: string, rotArg: string, valg: Valg, objekter: string[] | null, opplastet: readonly string[], o: Omgivelser): void {
+function følgInnsatsfil(bucket: string, rot: string, rotArg: string, objekter: string[] | null, opplastet: readonly string[], o: Omgivelser): void {
   const lokalFinnes = finnesLokalt(path.join(rot, INNSATSFIL));
   let navn = objekter;
   if (navn === null) {
@@ -2610,22 +2613,22 @@ function følgInnsatsfil(bucket: string, rot: string, rotArg: string, valg: Valg
   if (!navn.includes(INNSATSFIL)) {
     if (!lokalFinnes) return;
     if (navn.includes(OMRÅDEKART)) o.ut(`\nInnsatsfila: ${OMRÅDEKART_I_BØTTA}, så ${INNSATSFIL} lastes ikke opp.`);
-    else o.ut(`\nInnsatsfila: bøtta har ingen ${INNSATSFIL}, så den følger ikke med. Første opplasting skjer ved navn: ${navngittKommando(rotArg, valg)}`);
+    else o.ut(`\nInnsatsfila: bøtta har ingen ${INNSATSFIL}, så den følger ikke med. Første opplasting skjer ved navn: ${navngittKommando(rotArg, bucket)}`);
     return;
   }
   const u = vurderFulgtInnsatsfil(bucket, rot, navn, sidesettEtter(navn, opplastet), o);
-  skrivInnsatsutfall(u, bucket, rotArg, valg, o, true);
+  skrivInnsatsutfall(u, bucket, rotArg, o, true);
 }
 
 /** Linjene for innsatsfila i en kjøring som ikke navngir den. `last`: last opp når den er endret. */
-function skrivInnsatsutfall(u: Innsatsutfall, bucket: string, rotArg: string, valg: Valg, o: Omgivelser, last: boolean): void {
+function skrivInnsatsutfall(u: Innsatsutfall, bucket: string, rotArg: string, o: Omgivelser, last: boolean): void {
   if (u.tilstand === "ingen") return;
   if (u.tilstand === "mangler-lokalt") {
     o.ut(`\nInnsatsfila: bøtta har ${INNSATSFIL}, men wiki-roten har ingen — fila i bøtta er uendret.`);
     return;
   }
   if (u.tilstand === "ikke-lest") {
-    o.ut(`\nInnsatsfila: ${u.grunn}, så ingen innsatsfil er lastet opp. En opplasting ved navn erstatter kopien: ${navngittKommando(rotArg, valg)}`);
+    o.ut(`\nInnsatsfila: ${u.grunn}, så ingen innsatsfil er lastet opp. En opplasting ved navn erstatter kopien: ${navngittKommando(rotArg, bucket)}`);
     return;
   }
   if (u.tilstand === "avvist") {
@@ -2639,12 +2642,12 @@ function skrivInnsatsutfall(u: Innsatsutfall, bucket: string, rotArg: string, va
     if (r.exitCode === 0) o.ut(`\nInnsatsfila: lastet opp gs://${bucket}/${INNSATSFIL}`);
     else o.feil(`Innsatsfila: opplastingen feilet (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])} — --status viser den som endret.`);
   }
-  skrivVentendeNavn(u.ventende, rotArg, valg, o);
+  skrivVentendeNavn(u.ventende, rotArg, bucket, o);
 }
 
 /** Linjen med navnene som venter og kommandoen som sender dem; ingen linje ved 0. */
-function skrivVentendeNavn(ventende: number, rotArg: string, valg: Valg, o: Omgivelser): void {
-  if (ventende > 0) o.ut(`Innsatsfila: ${ventende} navn venter på en opplasting ved navn: ${navngittKommando(rotArg, valg)}`);
+function skrivVentendeNavn(ventende: number, rotArg: string, bucket: string, o: Omgivelser): void {
+  if (ventende > 0) o.ut(`Innsatsfila: ${ventende} navn venter på en opplasting ved navn: ${navngittKommando(rotArg, bucket)}`);
 }
 
 /**
@@ -2660,12 +2663,12 @@ function skrivVentendeNavn(ventende: number, rotArg: string, valg: Valg, o: Omgi
  * og den skriver selv hva som ble av fila. En opplasting ved navn tar navnene
  * fra den lokale fila, så den kan erstatte en kopi som --synk avviser.
  */
-function innsatsfilEtterFjern(bucket: string, valg: Valg, slettet: readonly string[], o: Omgivelser): void {
+function innsatsfilEtterFjern(bucket: string, slettet: readonly string[], o: Omgivelser): void {
   if (slettet.length === 0 || slettet.some((s) => nfc(s) === INNSATSFIL)) return;
-  const bøtteArg = valg.bucket !== undefined ? ["--bucket", valg.bucket] : [];
+  // Kommandoene navngir bøtta kjøringen brukte, også når den kom fra miljøet eller vars-fila (se navngittKommando).
   const RÅD =
     "Kjør --synk fra wiki-roten; den skriver selv om innsatsfila ble lastet opp eller hvorfor ikke. " +
-    `Avviser den fila, er neste forsøk en opplasting ved navn: ${kommando([...bøtteArg, "--"])} <wiki-rot> ${INNSATSFIL}`;
+    `Avviser den fila, er neste forsøk en opplasting ved navn: ${kommando(["--bucket", bucket, "--"])} <wiki-rot> ${INNSATSFIL}`;
   const UENDRET = "så fila i bøtta er uendret og kan fortsatt nevne de slettede sidene.";
   const liste = listObjekter(bucket, o);
   if (typeof liste === "string") {
@@ -2692,7 +2695,7 @@ function innsatsfilEtterFjern(bucket: string, valg: Valg, slettet: readonly stri
   if (bygg.fil === null) {
     const r = o.gcloud!(["storage", "rm", `gs://${bucket}/${INNSATSFIL}`]);
     if (r.exitCode === 0) o.ut(`Innsatsfila: ingen innsats er igjen, så gs://${bucket}/${INNSATSFIL} er slettet.`);
-    else o.feil(`Innsatsfila: ingen innsats er igjen, men fila kunne ikke slettes (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])}, så fila i bøtta er uendret. Slett den med: ${kommando(["--fjern", ...bøtteArg, "--", INNSATSFIL])}`);
+    else o.feil(`Innsatsfila: ingen innsats er igjen, men fila kunne ikke slettes (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])}, så fila i bøtta er uendret. Slett den med: ${kommando(["--fjern", "--bucket", bucket, "--", INNSATSFIL])}`);
     return;
   }
   if (bygg.tekst === hentet.tekst) {
@@ -2987,7 +2990,7 @@ function skrivStatus(r: StatusResultat, rotArg: string, hint: Valg | null, o: Om
     const flagg = [...(hint.tillatIdent ? ["--tillat-ident"] : []), ...(hint.bucket !== undefined ? ["--bucket", hint.bucket] : [])];
     o.ut(`Synk de endrede med: ${kommando(["--synk", ...flagg, "--", rotArg])}`);
   }
-  if (hint && (status.innsatsfil?.ventendeNavn ?? 0) > 0) o.ut(`Send navnene som venter, med: ${navngittKommando(rotArg, hint)}`);
+  if (hint && (status.innsatsfil?.ventendeNavn ?? 0) > 0) o.ut(`Send navnene som venter, med: ${navngittKommando(rotArg, status.bøtte)}`);
 }
 
 function synk(valg: Valg, bucket: string, rot: string, rotArg: string, o: Omgivelser): number {
@@ -3008,11 +3011,11 @@ function synk(valg: Valg, bucket: string, rot: string, rotArg: string, o: Omgive
     if (r.innsats.tilstand === "endret") {
       // Bare innsatsfila er ulik bøtta: den lastes opp alene.
       o.ut("\nIngen fulgt side har noe å laste opp; innsatsfila er endret.");
-      skrivInnsatsutfall(r.innsats, bucket, rotArg, valg, o, !valg.dryRun);
+      skrivInnsatsutfall(r.innsats, bucket, rotArg, o, !valg.dryRun);
     } else {
       o.ut(r.bareSlettet.length > 0 ? "\nIngenting å synke: ingen endret side har noe å laste opp." : "\nIngenting å synke: ingen fulgt side er endret.");
       // Fila er lik bøtta, men navn venter: kommandoen som sender dem, som i en kjøring som laster opp sider.
-      if (r.innsats.tilstand === "uendret") skrivVentendeNavn(r.innsats.ventende, rotArg, valg, o);
+      if (r.innsats.tilstand === "uendret") skrivVentendeNavn(r.innsats.ventende, rotArg, bucket, o);
     }
     o.ut(
       valg.dryRun
@@ -3024,7 +3027,7 @@ function synk(valg: Valg, bucket: string, rot: string, rotArg: string, o: Omgive
   o.ut(`\nSynker ${r.endredeObjekter.length} endret(e) side(r):\n`);
   const kode = publiser(valg, bucket, rot, rot, rotArg, r.endredeObjekter, o, info);
   // Tørrkjøringen lister innsatsfila som en endret side; den virkelige kjøringen bygger den i publiser, etter sidene.
-  if (valg.dryRun) skrivInnsatsutfall(r.innsats, bucket, rotArg, valg, o, false);
+  if (valg.dryRun) skrivInnsatsutfall(r.innsats, bucket, rotArg, o, false);
   return kode;
 }
 

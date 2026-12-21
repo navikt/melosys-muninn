@@ -1967,3 +1967,176 @@ describe("fiksrunde 2 batch 1: linjene etter --fjern sier bare det kjøringen ve
     });
   });
 });
+
+// ── Fiksrunde 2 batch 2 ──────────────────────────────────────────
+
+describe("fiksrunde 2 batch 2: kommandoene om innsatsfila navngir bøtta kjøringen brukte, også når den ikke kom fra --bucket", () => {
+  // muninns Fjern- og Publiser-dialoger gir bøtta i FELLES_WIKI_BUCKET og aldri som flagg. En kommando uten bøtta
+  // feiler i et skall uten variabelen, eller går til vars-fila sin bøtte, som kan være en annen.
+  type Kilde = "miljø" | "vars";
+  const BØTTE_FRA: Record<Kilde, string> = { miljø: "miljo-botte", vars: "vars-botte" };
+  const PREFIKS = "bun scripts/publiser-felles-wiki.ts ";
+
+  /**
+   * Kjører skriptet uten --bucket, med bøtta fra miljøet, fra vars-fila eller ingen steder (`null`), mot en falsk
+   * gcloud som godtar hvilken bøtte som helst og skriver ned bøtta hvert kall traff. MD5 i listen, som `medMd5`.
+   */
+  function kjørFra(f: Falsk, args: string[], kilde: Kilde | null, bøtter: string[]): number {
+    const md5 = (s: string) => new Bun.CryptoHasher("md5").update(s).digest("base64");
+    return kjør(args, {
+      env: kilde === "miljø" ? { FELLES_WIKI_BUCKET: BØTTE_FRA.miljø } : {},
+      vars: kilde === "vars" ? { felles_wiki_bucket: BØTTE_FRA.vars } : {},
+      gcloud: (a, stdin) => {
+        f.kall.push(a);
+        const m = /^gs:\/\/([^/]+)\/(.*)$/.exec(a.find((x) => x.startsWith("gs://")) ?? "");
+        if (m) bøtter.push(m[1]!);
+        const navn = m?.[2] ?? "";
+        if (f.feilPå(a)) return { exitCode: 1, stdout: "", stderr: "ERROR: falsk feil" };
+        if (a[1] === "objects") return { exitCode: 0, stdout: JSON.stringify([...f.bøtte].map(([name, v]) => ({ name, md5_hash: md5(v) }))), stderr: "" };
+        if (a[1] === "cat") return f.bøtte.has(navn) ? { exitCode: 0, stdout: f.bøtte.get(navn)!, stderr: "" } : { exitCode: 1, stdout: "", stderr: "ERROR: no URLs matched" };
+        if (a[1] === "cp") {
+          f.bøtte.set(navn, new TextDecoder().decode(stdin));
+          return { exitCode: 0, stdout: "", stderr: "" };
+        }
+        if (a[1] === "rm") return f.bøtte.delete(navn) ? { exitCode: 0, stdout: "", stderr: "" } : { exitCode: 1, stdout: "", stderr: "ERROR: no URLs matched" };
+        return { exitCode: 2, stdout: "", stderr: "ukjent kall" };
+      },
+      spør: (s) => {
+        f.spurt.push(s);
+        return f.svar;
+      },
+      ut: (l) => f.ut.push(l),
+      feil: (l) => f.feil.push(l),
+    });
+  }
+
+  /** Argumentene i kommandoen linjen slutter med, lest av et ekte skall; `<wiki-rot>` byttes med roten først. */
+  function argvFraLinje(linje: string): string[] {
+    const i = linje.indexOf(PREFIKS);
+    expect(i).toBeGreaterThanOrEqual(0);
+    const rest = linje.slice(i + PREFIKS.length).replace("<wiki-rot>", skript.skallsitat(rot));
+    const r = Bun.spawnSync(["sh", "-c", `printf '%s\\0' ${rest}`]);
+    expect(r.exitCode).toBe(0);
+    return new TextDecoder().decode(r.stdout).split("\0").slice(0, -1);
+  }
+
+  /** Kjører kommandoen fra linjen mot bøtta etter første kjøring, uten bøtte i miljøet eller vars-fila, og svarer ja. */
+  function kjørRådet(linje: string, f: Falsk): { g: Falsk; bøtter: string[]; exit: number } {
+    const g = falsk(Object.fromEntries(f.bøtte));
+    g.svar = "j";
+    const bøtter: string[] = [];
+    const exit = kjørFra(g, argvFraLinje(linje), null, bøtter);
+    return { g, bøtter, exit };
+  }
+
+  const linjeMed = (f: Falsk, start: string) => {
+    const l = [...f.ut, ...f.feil].flatMap((x) => x.split("\n")).filter((x) => x.includes(start) && x.includes(PREFIKS));
+    expect(l).toHaveLength(1);
+    return l[0]!;
+  };
+
+  /** Hvert sted som skriver en kommando om innsatsfila, med oppsettet som får det til å skrive den. */
+  const STEDER: {
+    navn: string;
+    start: string;
+    oppsett: () => { bøtte: Record<string, string>; args: string[]; feilPå?: (a: string[]) => boolean };
+    forventet: (b: string) => string;
+    etterpå: (g: Falsk) => void;
+  }[] = [
+    {
+      navn: "en sidekjøring mot en bøtte uten fila: «Første opplasting skjer ved navn»",
+      start: "Første opplasting skjer ved navn: ",
+      oppsett: () => (wiki(), { bøtte: sidesInnhold, args: [rot, "plans/beta.mdx"] }),
+      forventet: (b) => `Første opplasting skjer ved navn: ${PREFIKS}--bucket ${b} -- ${rot} ${INNSATSFIL}`,
+      etterpå: (g) => expect(g.bøtte.get(INNSATSFIL)).toBe(tekst(BASE)),
+    },
+    {
+      navn: "en sidekjøring mot en kopi som ikke leses: «En opplasting ved navn erstatter kopien»",
+      start: "En opplasting ved navn erstatter kopien: ",
+      oppsett: () => (wiki(), { bøtte: { ...sidesInnhold, [INNSATSFIL]: "{ ikke json" }, args: [rot, "plans/beta.mdx"] }),
+      forventet: (b) => `En opplasting ved navn erstatter kopien: ${PREFIKS}--bucket ${b} -- ${rot} ${INNSATSFIL}`,
+      etterpå: (g) => expect(g.bøtte.get(INNSATSFIL)).toBe(tekst(BASE)),
+    },
+    {
+      navn: "--synk der bare navn venter: «navn venter på en opplasting ved navn»",
+      start: "navn venter på en opplasting ved navn: ",
+      oppsett: () => {
+        wiki(medNy());
+        skriv("plans/epsilon.mdx", "# E\n");
+        return { bøtte: { ...sidesInnhold, "plans/epsilon.mdx": "# E\n", [INNSATSFIL]: tekst(BASE) }, args: ["--synk", rot] };
+      },
+      forventet: (b) => `Innsatsfila: 1 navn venter på en opplasting ved navn: ${PREFIKS}--bucket ${b} -- ${rot} ${INNSATSFIL}`,
+      etterpå: (g) => expect(g.bøtte.get(INNSATSFIL)).toContain("epsilon"),
+    },
+    {
+      navn: "--status der navn venter: «Send navnene som venter»",
+      start: "Send navnene som venter, med: ",
+      oppsett: () => {
+        wiki(medNy());
+        skriv("plans/epsilon.mdx", "# E\n");
+        return { bøtte: { ...sidesInnhold, "plans/epsilon.mdx": "# E\n", [INNSATSFIL]: tekst(BASE) }, args: ["--status", rot] };
+      },
+      forventet: (b) => `Send navnene som venter, med: ${PREFIKS}--bucket ${b} -- ${rot} ${INNSATSFIL}`,
+      etterpå: (g) => expect(g.bøtte.get(INNSATSFIL)).toContain("epsilon"),
+    },
+    {
+      navn: "--fjern der kopien ikke kan hentes: rådet «er neste forsøk en opplasting ved navn»",
+      start: "er neste forsøk en opplasting ved navn: ",
+      oppsett: () => (wiki(), { bøtte: { ...sidesInnhold, [INNSATSFIL]: tekst(BASE) }, args: ["--fjern", "--ja", "plans/alpha-c.mdx"], feilPå: (a) => a[1] === "cat" }),
+      forventet: (b) => `er neste forsøk en opplasting ved navn: ${PREFIKS}--bucket ${b} -- <wiki-rot> ${INNSATSFIL}`,
+      etterpå: (g) => expect(g.bøtte.get(INNSATSFIL)).not.toContain("plans/alpha-c.mdx"),
+    },
+    {
+      navn: "--fjern der fila ikke kunne slettes: «Slett den med»",
+      start: "Slett den med: ",
+      oppsett: () => ({
+        bøtte: { ...sidesInnhold, [INNSATSFIL]: tekst(BASE) },
+        args: ["--fjern", "--ja", ...SIDER],
+        feilPå: (a) => a[1] === "rm" && a.at(-1)!.endsWith(`/${INNSATSFIL}`),
+      }),
+      forventet: (b) => `Slett den med: ${PREFIKS}--fjern --bucket ${b} -- ${INNSATSFIL}`,
+      etterpå: (g) => expect(g.bøtte.has(INNSATSFIL)).toBe(false),
+    },
+  ];
+
+  for (const sted of STEDER) {
+    for (const kilde of ["miljø", "vars"] as const) {
+      test(`${sted.navn}, bøtta fra ${kilde === "miljø" ? "FELLES_WIKI_BUCKET" : "vars-fila"}: kommandoen navngir den, og kjørt uten bøtte i miljøet treffer den samme bøtte`, () => {
+        const { bøtte, args, feilPå } = sted.oppsett();
+        const f = falsk(bøtte);
+        if (feilPå) f.feilPå = feilPå;
+        const bøtter: string[] = [];
+        expect(kjørFra(f, args, kilde, bøtter)).toBe(EXIT_OK);
+        expect(new Set(bøtter)).toEqual(new Set([BØTTE_FRA[kilde]]));
+        const linje = linjeMed(f, sted.start);
+        const forventet = sted.forventet(BØTTE_FRA[kilde]);
+        expect(linje.slice(-forventet.length)).toBe(forventet);
+
+        const r = kjørRådet(linje, f);
+        expect(alt(r.g)).not.toContain("ingen gyldig bøtte");
+        expect(r.exit).toBe(EXIT_OK);
+        expect(r.bøtter.length).toBeGreaterThan(0);
+        expect(new Set(r.bøtter)).toEqual(new Set([BØTTE_FRA[kilde]]));
+        expect(r.g.kall.some((a) => a[1] === "cp" || a[1] === "rm")).toBe(true);
+        sted.etterpå(r.g);
+      });
+    }
+  }
+
+  test("--bucket vinner over miljøet: kommandoen navngir bøtta fra flagget, den kjøringen brukte", () => {
+    wiki();
+    const f = falsk(sidesInnhold);
+    const bøtter: string[] = [];
+    expect(kjørFra(f, ["--bucket", BØTTE, rot, "plans/beta.mdx"], "miljø", bøtter)).toBe(EXIT_OK);
+    expect(new Set(bøtter)).toEqual(new Set([BØTTE]));
+    expect(linjeMed(f, "Første opplasting skjer ved navn: ").endsWith(`--bucket ${BØTTE} -- ${rot} ${INNSATSFIL}`)).toBe(true);
+  });
+
+  test("basens egen kommando «Synk de endrede med» er uendret: bøtta bare når kjøringen fikk --bucket", () => {
+    wiki();
+    skriv("plans/beta.mdx", "# endret\n");
+    const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+    expect(kjørFra(f, ["--status", rot], "miljø", [])).toBe(EXIT_OK);
+    expect(f.ut).toContain(`Synk de endrede med: ${PREFIKS}--synk -- ${rot}`);
+  });
+});
