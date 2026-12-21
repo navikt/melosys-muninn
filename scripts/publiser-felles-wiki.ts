@@ -1335,9 +1335,10 @@ export function vurderFil(abs: string, rel: string, tillatIdent: boolean, nr?: n
 // til sidene i bøtta, sjekkes og lastes opp. Byteene som lastes opp, regnes ut
 // fra den lokale fila i sju steg, slik byteene til en CSV regnes ut når
 // kolonnene med NAVident tas ut. Testen publiser-felles-wiki.innsatsfil.test.ts
-// kjører stegene mot publiser-felles-wiki.innsatsfil.cases.json, en kopi av
-// muninns src/wiki/work-map/efforts-file.cases.json; muninn tester skjemaet sitt
-// mot samme fil.
+// kjører stegene mot publiser-felles-wiki.innsatsfil.cases.json. muninn har en
+// kopi i src/wiki/work-map/efforts-file.cases.json og tester skjemaet sitt mot
+// den; testen «innsatsfasiten er lik muninns kopi (MUNINN_KILDE)» sammenligner
+// de to byte for byte.
 
 /** Innsatsfila på rotnivå. Bare den lastes opp; poden leser den som arbeidskartet uten prosa. */
 export const INNSATSFIL = ".efforts.json";

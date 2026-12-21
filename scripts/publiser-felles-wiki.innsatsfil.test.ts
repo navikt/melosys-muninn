@@ -1,5 +1,6 @@
-// Innsatsfila `.efforts.json`: steg 1–7 mot fasiten (en kopi av muninns
-// src/wiki/work-map/efforts-file.cases.json, utvidet her), og hver måte
+// Innsatsfila `.efforts.json`: steg 1–7 mot fasiten (muninn har en kopi i
+// src/wiki/work-map/efforts-file.cases.json; testen «innsatsfasiten er lik
+// muninns kopi (MUNINN_KILDE)» sammenligner de to), og hver måte
 // skriptet laster den opp, sletter den og rapporterer den på. CLI-testene
 // kjører `kjør` med en falsk gcloud i minnet som skriver ned hvert kall: en
 // test sier nøyaktig hvilke kommandoer en kjøring sender. Ingen test her når
@@ -7,7 +8,7 @@
 //
 // Alle stier, navn og id-er er OPPDIKTET.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -137,6 +138,18 @@ describe("steg 6: sjekk-tilfellene i fasiten", () => {
       expect(sjekkInnsatsfil(les(inn.file), { sidesett: inn.pageSet, kopi: kopiFra(inn), navngitt: inn.named })).toBe(c.refusedBy as any);
     });
   }
+});
+
+describe("fasiten delt med muninn", () => {
+  // muninn har en kopi av fasiten i src/wiki/work-map/efforts-file.cases.json og
+  // tester skjemaet sitt mot den. Med MUNINN_KILDE satt til en muninn-arbeidskopi
+  // sjekkes det at kopien her er lik, byte for byte.
+  const kilde = process.env.MUNINN_KILDE?.trim();
+  test.skipIf(!kilde)("innsatsfasiten er lik muninns kopi (MUNINN_KILDE)", () => {
+    const muninn = path.join(kilde!, "src", "wiki", "work-map", "efforts-file.cases.json");
+    expect(existsSync(muninn)).toBe(true);
+    expect(readFileSync(path.join(import.meta.dir, "publiser-felles-wiki.innsatsfil.cases.json"), "utf8")).toBe(readFileSync(muninn, "utf8"));
+  });
 });
 
 describe("steg 7: skanningen av den bygde fila", () => {
@@ -1506,6 +1519,242 @@ describe("fiksrunde 1 batch 4", () => {
       expect(tørr.ut.filter((l) => l.includes(INNSATSFIL) && !l.startsWith("\nINNSATSFIL"))).toEqual([`\n${VIL}`]);
       expect(tørr.ut.filter((l) => l.startsWith("vil laste opp"))).toEqual([]);
       expect(status(start)).toEqual({ tilstand: "endret", ventendeNavn: 0, grunn: null });
+    });
+  });
+});
+
+describe("fiksrunde 1 batch 5", () => {
+  /** Som `kjørMed`, men listen bærer MD5 av innholdet, så --status og --synk ser like sider. */
+  function medMd5(f: Falsk, args: string[]): number {
+    const md5 = (s: string) => new Bun.CryptoHasher("md5").update(s).digest("base64");
+    return kjør(["--bucket", BØTTE, ...args], {
+      env: {},
+      vars: {},
+      gcloud: (a, stdin) => {
+        f.kall.push(a);
+        if (stdin) f.stdin.set(f.kall.length - 1, new TextDecoder().decode(stdin));
+        const navn = (a.find((x) => x.startsWith("gs://")) ?? "").slice(`gs://${BØTTE}/`.length);
+        if (a[1] === "objects") return { exitCode: 0, stdout: JSON.stringify([...f.bøtte].map(([name, v]) => ({ name, md5_hash: md5(v) }))), stderr: "" };
+        if (a[1] === "cat") return f.bøtte.has(navn) ? { exitCode: 0, stdout: f.bøtte.get(navn)!, stderr: "" } : { exitCode: 1, stdout: "", stderr: "ERROR: no URLs matched" };
+        if (a[1] === "cp") f.bøtte.set(navn, new TextDecoder().decode(stdin));
+        return { exitCode: 0, stdout: "", stderr: "" };
+      },
+      spør: () => null,
+      ut: (l) => f.ut.push(l),
+      feil: (l) => f.feil.push(l),
+    });
+  }
+  const KART = ".work-map.json";
+  const FIL = `gs://${BØTTE}/${INNSATSFIL}`;
+  const LISTE = ["storage", "objects", "list", `gs://${BØTTE}/**`, "--format=json(name,noncurrent_time)"];
+  const LISTE_MD5 = ["storage", "objects", "list", `gs://${BØTTE}/**`, "--format=json(name,md5_hash,noncurrent_time)"];
+  const CAT = ["storage", "cat", FIL];
+  const CP_FIL = ["storage", "cp", "--content-type=application/json; charset=utf-8", "-", FIL];
+  const CP_BETA = ["storage", "cp", "--content-type=text/markdown; charset=utf-8", "-", `gs://${BØTTE}/plans/beta.mdx`];
+  const RM = (navn: string) => ["storage", "rm", `gs://${BØTTE}/${navn}`];
+
+  describe("punkt 2: en bøtte som har både innsatsfila og områdekartet", () => {
+    // En tilstand en eldre publisering eller en opplasting for hånd kan etterlate; poden leser enten den ene eller den andre.
+    // Hver test fester hva modusen gjør der: kommandoene, linjene om de to filene, exit-koden og bøtta etterpå.
+    const GYLDIG_KART =
+      '{"kind":"areas","version":1,"aliasert":true,"runAtMs":1765360987654,"windows":{"logDays":45,"jiraDays":60},' +
+      '"workWiki":{"name":"test-kode-wiki","runAtMs":1765274587123},"snapshotAt":null,"areas":[],"wholeWiki":[],"pageJira":{},"warnings":[]}\n';
+    const begge = (ekstra: Record<string, string> = {}) => falsk({ ...sidesInnhold, ...ekstra, [KART]: "{}\n", [INNSATSFIL]: tekst(BASE) });
+    const filene = (f: Falsk) => [...f.ut, ...f.feil].filter((l) => l.includes(INNSATSFIL) || l.includes(KART) || l.includes("Innsatsfila"));
+    const iBøtta = (f: Falsk) => [...f.bøtte.keys()].filter((n) => n === INNSATSFIL || n === KART).sort();
+    const KART_I_BØTTA = "bøtta har et områdekart (.work-map.json), og poden leser enten det eller innsatsfila";
+    const FØLGER = `\nInnsatsfila: avvist — ${KART_I_BØTTA}. Sidene er ikke berørt.`;
+    const STATUSLINJER = ["MANGLER LOKALT .work-map.json", `\nINNSATSFIL     ${INNSATSFIL}: avvist`, `    avslag: ${KART_I_BØTTA}`];
+
+    test("innsatsfila ved navn: avvist med rådet om å fjerne kartet; bare list; exit 1", () => {
+      wiki();
+      const f = begge();
+      expect(kjørMed(f, ["--ja", rot, INNSATSFIL])).toBe(EXIT_AVVIST);
+      expect(f.kall).toEqual([LISTE]);
+      expect(filene(f)).toEqual([
+        `AVVIST   ${INNSATSFIL}\n    avslag: ${KART_I_BØTTA} — fjern områdekartet først med --fjern .work-map.json`,
+        `\n${INNSATSFIL} er avvist — ingenting er lastet opp.`,
+      ]);
+      expect(f.feil).toEqual([]);
+      expect(iBøtta(f)).toEqual([INNSATSFIL, KART]);
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(BASE));
+    });
+
+    test("en sidekjøring som følger fila: siden går, fila avvises uten cat og cp; exit 0", () => {
+      wiki();
+      const f = begge();
+      expect(kjørMed(f, [rot, "plans/beta.mdx"])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([LISTE, CP_BETA]);
+      expect(filene(f)).toEqual([FØLGER]);
+      expect(iBøtta(f)).toEqual([INNSATSFIL, KART]);
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(BASE));
+    });
+
+    test("en sidekjøring som navngir kartet: kartet avvises med rådet om å fjerne innsatsfila, siden går, fila avvises; exit 1", () => {
+      wiki();
+      skriv(KART, GYLDIG_KART);
+      const f = begge();
+      expect(kjørMed(f, [rot, "plans/beta.mdx", KART])).toBe(EXIT_AVVIST);
+      expect(f.kall).toEqual([LISTE, CP_BETA]);
+      expect(filene(f)).toEqual([
+        `AVVIST  ${KART}`,
+        "    avslag: bøtta har innsatsfila (.efforts.json), og poden leser enten den eller områdekartet — fjern den først med --fjern .efforts.json",
+        FØLGER,
+      ]);
+      expect(f.ut).toContain("\nOppsummering: 1 lastet opp, 1 avvist, 0 feilet.");
+      expect(f.bøtte.get(KART)).toBe("{}\n");
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(BASE));
+    });
+
+    test("--synk: kartet mangler lokalt, fila er avvist i statusen og i halen, den endrede siden går; exit 0", () => {
+      wiki();
+      const f = begge({ "plans/beta.mdx": "# gammel\n" });
+      expect(medMd5(f, ["--synk", rot])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([LISTE_MD5, LISTE, CP_BETA]);
+      expect(filene(f)).toEqual([...STATUSLINJER, FØLGER]);
+      expect(f.ut.at(-2)).toBe("\nOppsummering: 1 lastet opp, 0 avvist, 0 feilet, 1 mangler lokalt.");
+      expect(f.bøtte.get(KART)).toBe("{}\n");
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(BASE));
+    });
+
+    test("--synk --dry-run: bare listen, og de samme linjene om filene; exit 0", () => {
+      wiki();
+      const f = begge({ "plans/beta.mdx": "# gammel\n" });
+      expect(medMd5(f, ["--synk", "--dry-run", rot])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([LISTE_MD5]);
+      expect(filene(f)).toEqual([...STATUSLINJER, FØLGER]);
+      expect(f.ut.at(-2)).toBe("\nOppsummering: 1 klar(e), 0 avvist, 1 mangler lokalt.");
+    });
+
+    test("--status i tekst: kartet mangler lokalt, fila er avvist, og ingen kommando foreslås; exit 0", () => {
+      wiki();
+      const f = begge();
+      expect(medMd5(f, ["--status", rot])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([LISTE_MD5]);
+      expect(filene(f)).toEqual(STATUSLINJER);
+      expect(f.ut.filter((l) => l.startsWith("Synk ") || l.startsWith("Send "))).toEqual([]);
+    });
+
+    test("--status --json: kartet er en rad som mangler lokalt, fila er avvist med grunnen og 0 navn som venter", () => {
+      wiki();
+      const f = begge();
+      expect(medMd5(f, ["--status", "--json", rot])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([LISTE_MD5]);
+      const d = JSON.parse(f.ut.join("\n"));
+      expect(d.sider.find((s: any) => s.relPath === KART)).toEqual({ relPath: KART, tilstand: "mangler-lokalt", endredeFiler: [], avslag: [], advarsler: [] });
+      expect(d.sider.map((s: any) => s.relPath)).not.toContain(INNSATSFIL);
+      expect(d.innsatsfil).toEqual({ tilstand: "avvist", ventendeNavn: 0, grunn: KART_I_BØTTA });
+    });
+
+    test("--fjern av en side: kopien lastes opp uten siden, selv om kartet ligger der; begge blir liggende; exit 0", () => {
+      const f = begge();
+      expect(kjørMed(f, ["--fjern", "--ja", "plans/alpha-c.mdx"])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([RM("plans/alpha-c.mdx"), LISTE, CAT, CP_FIL]);
+      expect(filene(f)).toEqual([`Innsatsfila: ${FIL} er lastet opp uten de slettede sidene.`]);
+      expect(iBøtta(f)).toEqual([INNSATSFIL, KART]);
+      const sendt = JSON.parse(f.bøtte.get(INNSATSFIL)!);
+      expect(sendt.efforts[0].pages.map((p: any) => p.id)).toEqual(["plans/alpha-b.mdx", "plans/alpha-d.mdx", "plans/alpha.mdx"]);
+    });
+
+    test("--fjern .efforts.json: bare rm av fila, ingen linje om kopien; kartet blir alene; exit 0", () => {
+      const f = begge();
+      expect(kjørMed(f, ["--fjern", "--ja", INNSATSFIL])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([RM(INNSATSFIL)]);
+      expect(filene(f)).toEqual([`vil slette ${FIL}`, `sletter ${FIL}`, `slettet ${FIL}`]);
+      expect(iBøtta(f)).toEqual([KART]);
+    });
+
+    test("--fjern .work-map.json: rm av kartet, så list og cat av fila, som er uendret; fila blir alene; exit 0", () => {
+      const f = begge();
+      expect(kjørMed(f, ["--fjern", "--ja", KART])).toBe(EXIT_OK);
+      expect(f.kall).toEqual([RM(KART), LISTE, CAT]);
+      expect(filene(f)).toEqual([
+        `vil slette gs://${BØTTE}/${KART}`,
+        `sletter gs://${BØTTE}/${KART}`,
+        `slettet gs://${BØTTE}/${KART}`,
+        "Innsatsfila: nevner ingen av de slettede sidene, uendret.",
+      ]);
+      expect(iBøtta(f)).toEqual([INNSATSFIL]);
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(BASE));
+    });
+  });
+
+  describe("punkt 3: hvor mange navn som venter, likt i --status --json, --status og --synk", () => {
+    // Tallet er innsatsene og de tidligere innsatsene i fila en opplasting ved navn ville bygd (steg 2, 4 og 5, uten
+    // steg 3) som kopien i bøtta mangler, eller har med et annet navn: hver id én gang, så en ny id telles én gang.
+    // Hver tilstand her har sidene like bøtta, så --synk har ingen side å laste opp.
+    const ny = (f: any) => (f.efforts.push({ id: "epsilon", name: "Epsilon work", state: "active", pages: [{ id: "plans/epsilon.mdx", role: "plan" }] }), f);
+    const nyTidligere = (f: any) => (f.earlier.entries.push({ id: "delta", name: "Delta work", state: "shipped", pages: [{ id: "archive/delta.mdx", role: "plan", source: "map" }] }), f);
+    const nyttNavn = (f: any) => ((f.efforts[1].name = "Beta work, renamed"), f);
+    const VENTER = (n: number) => `Innsatsfila: ${n} navn venter på en opplasting ved navn: bun scripts/publiser-felles-wiki.ts --bucket ${BØTTE} -- ${rot} ${INNSATSFIL}`;
+    const SEND = () => `Send navnene som venter, med: bun scripts/publiser-felles-wiki.ts --bucket ${BØTTE} -- ${rot} ${INNSATSFIL}`;
+
+    /** Kjører de tre mot samme start: `publisert` er sidene i bøtta utover SIDER, `lokaleSider` sidene bare wiki-roten har. */
+    function tre(lokal: unknown, kopi: unknown | null, publisert: string[], lokaleSider: string[] = []) {
+      wiki(lokal);
+      for (const s of [...publisert, ...lokaleSider]) skriv(s, `# ${s}\n`);
+      const start = { ...sidesInnhold, ...Object.fromEntries(publisert.map((s) => [s, `# ${s}\n`])), ...(kopi === null ? {} : { [INNSATSFIL]: tekst(kopi) }) };
+      const json = falsk(start);
+      expect(medMd5(json, ["--status", "--json", rot])).toBe(EXIT_OK);
+      const status = falsk(start);
+      expect(medMd5(status, ["--status", rot])).toBe(EXIT_OK);
+      const synk = falsk(start);
+      expect(medMd5(synk, ["--synk", rot])).toBe(EXIT_OK);
+      return {
+        json: JSON.parse(json.ut.join("\n")).innsatsfil,
+        statuslinjer: status.ut.filter((l) => l.includes("INNSATSFIL") || l.startsWith("Send ")),
+        synklinjer: [...synk.ut, ...synk.feil].filter((l) => l.includes("venter")),
+        synkkall: synk.kall.map((a) => (a[1] === "objects" ? "list" : a[1]!)),
+      };
+    }
+    /** Fila er lik bøtta (`uendret`) og `n` navn venter: de tre sier samme tall, og ingen sier noe ved 0. */
+    const uendret = (r: ReturnType<typeof tre>, n: number) => {
+      expect(r.json).toEqual({ tilstand: "uendret", ventendeNavn: n, grunn: null });
+      expect(r.statuslinjer).toEqual(n > 0 ? [`\nINNSATSFIL     ${INNSATSFIL}: uendret, ${n} navn venter på en opplasting ved navn`, SEND()] : [`\nINNSATSFIL     ${INNSATSFIL}: uendret`]);
+      expect(r.synklinjer).toEqual(n > 0 ? [`\nINNSATSFIL     ${INNSATSFIL}: uendret, ${n} navn venter på en opplasting ved navn`, VENTER(n)] : []);
+      expect(r.synkkall).toEqual(["list", "cat"]);
+    };
+
+    test("(a) ingenting nytt: 0, og ingen linje", () => {
+      uendret(tre(BASE, BASE, []), 0);
+    });
+
+    test("(b) én ny innsats med en publisert side: 1", () => {
+      uendret(tre(ny(structuredClone(BASE)), BASE, ["plans/epsilon.mdx"]), 1);
+    });
+
+    test("(c) én ny tidligere innsats med en publisert side: 1", () => {
+      uendret(tre(nyTidligere(structuredClone(BASE)), BASE, ["archive/delta.mdx"]), 1);
+    });
+
+    test("(d) én innsats med nytt navn: 1", () => {
+      uendret(tre(nyttNavn(structuredClone(BASE)), BASE, []), 1);
+    });
+
+    test("(e) ett nytt navn og én ny innsats: 2 — den nye telles én gang, ikke også som et nytt navn", () => {
+      uendret(tre(ny(nyttNavn(structuredClone(BASE))), BASE, ["plans/epsilon.mdx"]), 2);
+    });
+
+    test("(f) en ny innsats der ingen side er publisert: steg 5 tar den ut, så den venter ikke: 0", () => {
+      uendret(tre(ny(structuredClone(BASE)), BASE, [], ["plans/epsilon.mdx"]), 0);
+    });
+
+    test("(g) bøtta har ingen kopi: innsatsfil er null, ingen rad, ingen linje, og synken henter ingenting", () => {
+      const r = tre(ny(structuredClone(BASE)), null, ["plans/epsilon.mdx"]);
+      expect(r.json).toBeNull();
+      expect(r.statuslinjer).toEqual([]);
+      expect(r.synklinjer).toEqual([]);
+      expect(r.synkkall).toEqual(["list"]);
+    });
+
+    test("(h) fila er også endret: synken laster den opp og sier samme tall som statusen", () => {
+      const lokal = ny(nyttNavn(structuredClone(BASE)));
+      lokal.efforts[0].state = "cooling";
+      const r = tre(lokal, BASE, ["plans/epsilon.mdx"]);
+      expect(r.json).toEqual({ tilstand: "endret", ventendeNavn: 2, grunn: null });
+      expect(r.statuslinjer).toEqual([`\nINNSATSFIL     ${INNSATSFIL}: endret, 2 navn venter på en opplasting ved navn`, SEND()]);
+      expect(r.synklinjer).toEqual([`\nINNSATSFIL     ${INNSATSFIL}: endret, 2 navn venter på en opplasting ved navn`, VENTER(2)]);
+      expect(r.synkkall).toEqual(["list", "cat", "cp"]);
     });
   });
 });
