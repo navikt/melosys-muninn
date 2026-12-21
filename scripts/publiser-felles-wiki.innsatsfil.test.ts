@@ -7,7 +7,7 @@
 //
 // Alle stier, navn og id-er er OPPDIKTET.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -20,6 +20,7 @@ import {
   lesInnsatsfil,
   sjekkInnsatsfil,
   sjekkSti,
+  skannInnsatsfil,
   skannTekst,
   skrivInnsatsfil,
   type GcloudSvar,
@@ -1006,4 +1007,223 @@ describe("fiksrunde 1 batch 2: linjene etter --fjern", () => {
   });
 
   const oppsummeringAv = (f: Falsk) => f.ut.filter((l) => /^\s*Oppsummering:/.test(l));
+});
+
+// ── Fiksrunde 1 batch 3 ──────────────────────────────────────────
+
+describe("fiksrunde 1 batch 3", () => {
+  /** Som `statusMed`: listen bærer MD5 av innholdet, så like sider er uendret. Cat og cp går mot bøtta i minnet. */
+  function medMd5(f: Falsk, args: string[]): number {
+    const md5 = (s: string) => new Bun.CryptoHasher("md5").update(s).digest("base64");
+    return kjør(["--bucket", BØTTE, ...args], {
+      env: {},
+      vars: {},
+      gcloud: (a, stdin) => {
+        f.kall.push(a);
+        const navn = (a.find((x) => x.startsWith("gs://")) ?? "").slice(`gs://${BØTTE}/`.length);
+        if (a[1] === "objects") return { exitCode: 0, stdout: JSON.stringify([...f.bøtte].map(([name, v]) => ({ name, md5_hash: md5(v) }))), stderr: "" };
+        if (a[1] === "cat") return f.bøtte.has(navn) ? { exitCode: 0, stdout: f.bøtte.get(navn)!, stderr: "" } : { exitCode: 1, stdout: "", stderr: "ERROR: no URLs matched" };
+        if (a[1] === "cp") f.bøtte.set(navn, new TextDecoder().decode(stdin));
+        return { exitCode: 0, stdout: "", stderr: "" };
+      },
+      spør: () => null,
+      ut: (l) => f.ut.push(l),
+      feil: (l) => f.feil.push(l),
+    });
+  }
+  const mål = (f: Falsk) => f.kall.filter((a) => a[1] === "cp").map((a) => a.at(-1));
+
+  describe("punkt 1: et områdekart går ikke opp i en bøtte som har innsatsfila", () => {
+    const KART = ".work-map.json";
+    // Et gyldig områdekart (som formKart i omradekart-testen), så det er bøttesjekken som avviser det, ikke kartsjekken.
+    const GYLDIG_KART =
+      '{"kind":"areas","version":1,"aliasert":true,"runAtMs":1765360987654,"windows":{"logDays":45,"jiraDays":60},' +
+      '"workWiki":{"name":"test-kode-wiki","runAtMs":1765274587123},"snapshotAt":null,"areas":[],"wholeWiki":[],"pageJira":{},"warnings":[]}\n';
+    const GRUNN = "bøtta har innsatsfila (.efforts.json), og poden leser enten den eller områdekartet — fjern den først med --fjern .efforts.json";
+    const oppsett = () => {
+      wiki(null);
+      skriv(KART, GYLDIG_KART);
+    };
+
+    test("en sidekjøring som navngir kartet: kartet avvises med grunnen, ingen cp av kartet, sidene går, exit 1", () => {
+      oppsett();
+      const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+      expect(kjørMed(f, [rot, "plans/beta.mdx", KART])).toBe(EXIT_AVVIST);
+      expect(mål(f)).toEqual([`gs://${BØTTE}/plans/beta.mdx`]);
+      expect(f.ut).toContain(`AVVIST  ${KART}`);
+      expect(f.ut).toContain(`    avslag: ${GRUNN}`);
+      expect(f.ut).toContain("\nOppsummering: 1 lastet opp, 1 avvist, 0 feilet.");
+      expect(f.bøtte.has(KART)).toBe(false);
+      expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(BASE));
+    });
+
+    test("kontrollen: samme kjøring i en bøtte uten innsatsfila laster opp kartet, exit 0", () => {
+      oppsett();
+      const f = falsk(sidesInnhold);
+      expect(kjørMed(f, [rot, "plans/beta.mdx", KART])).toBe(EXIT_OK);
+      expect(mål(f)).toEqual([`gs://${BØTTE}/plans/beta.mdx`, `gs://${BØTTE}/${KART}`]);
+      expect(f.bøtte.get(KART)).toBe(GYLDIG_KART);
+      expect(alt(f)).not.toContain(GRUNN);
+    });
+
+    // Bøtta har begge (en tilstand fra før regelen); synken følger kartet fordi det ligger i bøtta.
+    const bådeIBøtta = () => ({ ...sidesInnhold, "plans/beta.mdx": "# gammel\n", [KART]: "{}\n", [INNSATSFIL]: tekst(BASE) });
+
+    test("--status: kartet er avvist med grunnen, ikke endret", () => {
+      oppsett();
+      const f = falsk(bådeIBøtta());
+      expect(medMd5(f, ["--status", "--json", rot])).toBe(EXIT_OK);
+      const kart = JSON.parse(f.ut.join("\n")).sider.find((s: any) => s.relPath === KART);
+      expect(kart).toEqual({ relPath: KART, tilstand: "avvist", endredeFiler: [], avslag: [GRUNN], advarsler: [] });
+    });
+
+    test("--synk og --synk --dry-run: kartet avvises i statusen, ingen cp av kartet, den endrede siden går, exit 1", () => {
+      oppsett();
+      const synk = falsk(bådeIBøtta());
+      expect(medMd5(synk, ["--synk", rot])).toBe(EXIT_AVVIST);
+      expect(mål(synk)).toEqual([`gs://${BØTTE}/plans/beta.mdx`]);
+      expect(synk.ut).toContain(`AVVIST         ${KART}`);
+      expect(synk.ut).toContain(`    avslag: ${GRUNN}`);
+      expect(synk.bøtte.get(KART)).toBe("{}\n");
+      expect(synk.ut).toContain("\nOppsummering: 1 lastet opp, 1 avvist, 0 feilet, 0 mangler lokalt.");
+
+      const tørr = falsk(bådeIBøtta());
+      expect(medMd5(tørr, ["--synk", "--dry-run", rot])).toBe(EXIT_AVVIST);
+      expect(mål(tørr)).toEqual([]);
+      expect(tørr.ut).toContain(`    avslag: ${GRUNN}`);
+      expect(tørr.ut).toContain(`vil laste opp gs://${BØTTE}/plans/beta.mdx`);
+      expect(alt(tørr)).not.toContain(`vil laste opp gs://${BØTTE}/${KART}`);
+      expect(tørr.ut).toContain("\nOppsummering: 1 klar(e), 1 avvist, 0 mangler lokalt.");
+    });
+    // Den andre retningen (innsatsfila ved navn i en bøtte med kart) står i «en bøtte med områdekart får ingen innsatsfil» over.
+  });
+
+  describe("punkt 2: steg 6 slik byggOgSjekk kaller den", () => {
+    // Reglene i sjekkInnsatsfil, og hvorfor steg 2–5 gjør hver av dem uoppnåelig fra byggOgSjekk:
+    //   page-in-set:       steg 2 skriver hver side med navnet fra sidesettet (fjern: ingen sidesett, regelen sjekkes ikke).
+    //   reference-in-file: steg 5 tar ut en forelder som ikke finnes, og en kantpost uten tidligere innsats.
+    //   group-has-page:    steg 5 tar ut en innsats og en tidligere innsats uten side.
+    //   edge-in-group:     steg 4 flytter en kant bare til en side som er igjen i samme innsats (`skrevet`), ellers faller den.
+    //   known-to-bucket:   steg 3 holder tilbake hver id kopien mangler og gir hver annen kopiens navn, med samme oppslag
+    //                      (første treff i efforts, så i earlier.entries); uten kopi gir steg 3 ingen fil.
+    // Reglene er derfor festet bare av de direkte testene («steg 6: sjekk-tilfellene i fasiten»). Her festes at
+    // ingen inndata når steg 6, og hvilke argumenter hver gren sender der det synes.
+    const lokal = () => les(BASE);
+
+    test("fjern-grenen sjekker uten sidesett: en fil med sider igjen godtas", () => {
+      const r = byggOgSjekk(lokal(), { modus: "fjern", slettet: ["plans/alpha-c.mdx"] });
+      expect(r.ok && r.fil?.efforts.map((e) => e.id)).toEqual(["alpha", "beta"]);
+    });
+
+    test("kjøring-grenen, navngitt uten kopi: sjekken får navngitt, så den første opplastingen godtas", () => {
+      const r = byggOgSjekk(lokal(), { modus: "kjøring", sidesett: SIDER, kopi: null, navngitt: true });
+      expect(r.ok && r.fil?.efforts.map((e) => e.name)).toEqual(["Alpha work", "Beta work"]);
+    });
+
+    test("kjøring-grenen, ikke navngitt: sjekken får bøttas kopi, ikke den lokale fila, så kopiens navn godtas", () => {
+      const kopi = structuredClone(BASE);
+      kopi.efforts[1].name = "Beta, name in bucket";
+      const r = byggOgSjekk(lokal(), { modus: "kjøring", sidesett: SIDER, kopi: les(kopi), navngitt: false });
+      expect(r.ok && r.fil?.efforts.map((e) => e.name)).toEqual(["Alpha work", "Beta, name in bucket"]);
+    });
+
+    test("ingen inndata når steg 6: hver bygd fil holder hver regel med argumentene kallet sender", () => {
+      const nfd = "plans/blåbær.mdx".normalize("NFD");
+      const varianter: [string, (f: any) => void][] = [
+        ["kant til en side i en annen innsats", (f) => (f.efforts[0].pages[0].derivedFrom = "plans/beta.mdx")],
+        ["kant til seg selv og en ring", (f) => ((f.efforts[0].pages[3].derivedFrom = "plans/alpha.mdx"), (f.efforts[0].pages[0].derivedFrom = "plans/alpha-d.mdx"))],
+        ["forelder som ikke finnes", (f) => ((f.efforts[1].parent = "ghost"), (f.earlier.entries[0].parent = "ghost"))],
+        ["kantpost uten tidligere innsats", (f) => f.earlier.edges.push({ id: "ghost", from: [["archive/gamma.mdx", "archive/gamma-r.mdx"]] })],
+        ["kantpar med en side utenfor innsatsen", (f) => f.earlier.edges[0].from.push(["archive/gamma.mdx", "plans/beta.mdx"], ["plans/beta.mdx", "archive/gamma.mdx"])],
+        ["to innsatser med samme id", (f) => f.efforts.push({ id: "beta", name: "Beta twin", state: "active", pages: [{ id: "plans/alpha.mdx", role: "plan", derivedFrom: "plans/beta.mdx" }] })],
+        ["en tidligere innsats med en innsats sin id", (f) => f.earlier.entries.push({ id: "beta", name: "Beta earlier", state: "shipped", pages: [{ id: "archive/gamma.mdx", role: "plan", source: "map" }] })],
+        ["en side i NFD", (f) => f.efforts[1].pages.push({ id: nfd, role: "report", derivedFrom: "plans/beta.mdx" })],
+        ["en innsats uten publisert side", (f) => f.efforts.push({ id: "delta", name: "Delta work", state: "active", pages: [{ id: "plans/delta.mdx", role: "plan" }] })],
+        ["en side med funn i navnet", (f) => f.efforts[1].pages.push({ id: "plans/Z123456.mdx", role: "report" })],
+      ];
+      const sidesett = [...SIDER, "plans/blåbær.mdx".normalize("NFC"), "plans/Z123456.mdx"];
+      const kopier: (Innsatsfil | null)[] = [null, les(BASE), les({ ...BASE, efforts: [{ ...BASE.efforts[1], name: "Beta, other" }], earlier: { entries: [], edges: [] } })];
+      let bygd = 0;
+      for (const [navn, endre] of varianter) {
+        const f = structuredClone(BASE);
+        endre(f);
+        const fil = les(f);
+        for (const kopi of kopier) {
+          for (const navngitt of [true, false]) {
+            const r = byggOgSjekk(fil, { modus: "kjøring", sidesett, kopi, navngitt });
+            expect([navn, !r.ok && r.steg === 6]).toEqual([navn, false]);
+            if (r.ok && r.fil) {
+              bygd++;
+              expect([navn, sjekkInnsatsfil(r.fil, { sidesett, kopi, navngitt })]).toEqual([navn, null]);
+            }
+          }
+        }
+        for (const slettet of [["plans/alpha.mdx"], ["archive/gamma.mdx", "plans/beta.mdx"], [nfd.normalize("NFC")]]) {
+          const r = byggOgSjekk(fil, { modus: "fjern", slettet });
+          expect([navn, !r.ok && r.steg === 6]).toEqual([navn, false]);
+          if (r.ok && r.fil) {
+            bygd++;
+            expect([navn, sjekkInnsatsfil(r.fil, { sidesett: null, kopi: fil, navngitt: true })]).toEqual([navn, null]);
+          }
+        }
+      }
+      expect(bygd).toBeGreaterThan(50);
+    });
+  });
+
+  describe("punkt 2b: D40 med en lokal fil som ikke kan leses, i en sidekjøring", () => {
+    // Steg 6 er uoppnåelig fra en kjøring (punkt 2), så dette er det nærmeste avslaget ingen CLI-test dekket:
+    // lesLokalInnsatsfil avviser fila før steg 1.
+    for (const [hva, lag, grunn] of [
+      ["UTF-16", () => writeFileSync(path.join(rot, INNSATSFIL), Buffer.from([0xff, 0xfe, 0x7b, 0x00, 0x7d, 0x00])), "filen er UTF-16 eller UTF-32 — innsatsfila må være UTF-8"],
+      [
+        "en symlenke",
+        () => {
+          writeFileSync(path.join(rot, "ekte.json"), tekst(BASE));
+          symlinkSync(path.join(rot, "ekte.json"), path.join(rot, INNSATSFIL));
+        },
+        "filen er en symlenke — publiser bare vanlige filer",
+      ],
+    ] as const) {
+      test(`${hva}: sidene går, ingen cp av fila, fila i bøtta er uendret, én linje, exit som uten fila`, () => {
+        wiki(null);
+        const uten = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+        const exitUten = kjørMed(uten, [rot, "plans/beta.mdx"]);
+        lag();
+        const f = falsk({ ...sidesInnhold, [INNSATSFIL]: tekst(BASE) });
+        expect(kjørMed(f, [rot, "plans/beta.mdx"])).toBe(exitUten);
+        expect(exitUten).toBe(EXIT_OK);
+        expect(mål(f)).toEqual([`gs://${BØTTE}/plans/beta.mdx`]);
+        expect(f.bøtte.get(INNSATSFIL)).toBe(tekst(BASE));
+        expect([...f.ut, ...f.feil].filter((l) => l.includes("Innsatsfila"))).toEqual([`\nInnsatsfila: avvist — ${grunn}. Sidene er ikke berørt.`]);
+      });
+    }
+  });
+
+  describe("punkt 3: steg 7 skanner også teksten som lastes opp", () => {
+    // Verdivandringen (skannJson(fil)) ser hver nøkkel, streng og hvert tall i fila. byggOgSjekk gir teksten
+    // skrivInnsatsfil(fil): skjemaets faste nøkler og hver verdi på sin egen linje, så der ser det rå passet
+    // ingenting vandringen ikke ser. Det rå passet ser bare det som står i `tekst` og ikke i `fil`; det nås
+    // derfor bare ved å kalle skannInnsatsfil med en tekst som er ulik den serialiserte fila.
+    const fil = () => les(BASE);
+    test("et funn bare i teksten (en nøkkel fila ikke har) gir et funn", () => {
+      const ren = skrivInnsatsfil(fil());
+      expect(skannInnsatsfil(fil(), ren)).toEqual([]);
+      const medNøkkel = ren.replace('"placed":', '"Z123456": 1,\n "placed":');
+      expect(medNøkkel).not.toBe(ren);
+      expect(skannInnsatsfil(fil(), medNøkkel)).toEqual(["NAVident på linje 4"]);
+    });
+    test("et funn skrevet med escapes i teksten dekodes før det rå passet", () => {
+      const ren = skrivInnsatsfil(fil());
+      const escapet = ren.replace('"placed":', '"\\u005a654321": 1,\n "placed":');
+      expect(escapet).not.toBe(ren);
+      expect(skannInnsatsfil(fil(), escapet)).toEqual(["NAVident på linje 4"]);
+    });
+    test("et funn både i fila og i teksten står én gang, med stedet i fila", () => {
+      const f = structuredClone(BASE);
+      f.efforts[1].name = "Beta Z123456";
+      const r = skannInnsatsfil(les(f), skrivInnsatsfil(les(f)));
+      expect(r).toEqual(["NAVident i efforts[1].name"]);
+    });
+  });
 });
