@@ -1,6 +1,6 @@
 /**
  * Leser junit-rapporten fra `bun test --reporter=junit` og feiler når en annen
- * test enn de to tillatte ble hoppet over. De tillatte trenger en
+ * test enn de tre tillatte ble hoppet over. De tillatte trenger en
  * muninn-arbeidskopi (MUNINN_KILDE), som CI ikke har; alle andre skal kjøre,
  * så en hoppet test ikke skjuler at noe mangler på maskinen.
  *
@@ -12,6 +12,7 @@ import path from "node:path";
 export const TILLATT = [
   { fil: "publiser-felles-wiki.datafiler.test.ts", navn: "fasiten er lik muninns kopi (MUNINN_KILDE)" },
   { fil: "publiser-felles-wiki.omradekart.test.ts", navn: "formsjekken er lik muninns areasMapSchema på toppnivå (MUNINN_KILDE)" },
+  { fil: "publiser-felles-wiki.innsatsfil.test.ts", navn: "innsatsfasiten er lik muninns kopi (MUNINN_KILDE)" },
 ];
 
 const xmlTekst = (s: string) =>

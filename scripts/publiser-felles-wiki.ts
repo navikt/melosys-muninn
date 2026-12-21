@@ -6,6 +6,7 @@
  * skriptet skriver ut nevner alltid melosys-felles, også med `--bucket`.
  *
  *   bun scripts/publiser-felles-wiki.ts [--dry-run] [--tillat-ident] [--bucket <navn>] [--] <wiki-rot> <relPath>...
+ *   bun scripts/publiser-felles-wiki.ts [--ja] [--dry-run] [--bucket <navn>] [--] <wiki-rot> .efforts.json
  *   bun scripts/publiser-felles-wiki.ts --fjern [--ja] [--dry-run] [--bucket <navn>] [--] <relPath>...
  *   bun scripts/publiser-felles-wiki.ts --status [--json] [--tillat-ident] [--bucket <navn>] [--] <wiki-rot>
  *   bun scripts/publiser-felles-wiki.ts --synk [--dry-run] [--tillat-ident] [--bucket <navn>] [--] <wiki-rot>
@@ -60,7 +61,11 @@
  *                 "avslag": string[],         // tom unntatt for avvist
  *                 "advarsler": string[] }],
  *     "foreldreløse": string[],          // sikre: ingen fulgt side kan vise dem
- *     "muligensForeldreløse": string[] }  // ingen lest side viser dem, men bøtteversjonen av en side som ikke er uendret, kan
+ *     "muligensForeldreløse": string[],  // ingen lest side viser dem, men bøtteversjonen av en side som ikke er uendret, kan
+ *     "innsatsfil": null | {             // null: bøtta har ingen .efforts.json
+ *       "tilstand": "uendret" | "endret" | "avvist" | "mangler-lokalt" | "ikke-lest",
+ *       "ventendeNavn": number,          // det en opplasting ved navn ville lagt til eller gitt nytt navn
+ *       "grunn": string | null } }       // ved avvist og ikke-lest, uten verdier fra fila
  * `sider` er sortert på objektnavn. Hver sti med funn skrives maskert som
  * ellers (`[skjult sti: …]`), også i JSON. Ved feil (exit 2) er stdout tom og
  * feilen står på stderr.
@@ -80,6 +85,14 @@
  * ikke kan listes, gcloud mangler eller listen har uventet form (ingenting er
  * lastet opp); 3 når en opplasting feilet; ellers 1 når en side er avvist i
  * statusen eller publiseringen; ellers 0 (også når ingenting er endret).
+ *
+ * Innsatsfila `.efforts.json` på rotnivå (se «Innsatsfila» lenger ned) lastes
+ * opp første gang ved navn (`<wiki-rot> .efforts.json`, alene), som lister
+ * bøtta, merker hver innsats kopien mangler og spør (`--ja` svarer). Etterpå
+ * følger den hver sidekjøring og `--synk` (bygget for sidene i bøtta etter
+ * kjøringen, lastet opp sist og bare når byteene er ulik kopien), og `--fjern`
+ * (de slettede sidene tas ut). En innsatsfil som mangler eller avvises, stopper
+ * aldri en side, og endrer exit-koden bare i en kjøring som navngir den.
  *
  * Skanneren er det eneste automatiske vernet mot personopplysninger: poden viser
  * alt i bøtta til hele teamet. Hver fil sjekkes, og en fil som feiler, lastes
@@ -553,7 +566,7 @@ export function sjekkSti(rel: string, navngitt = false): string | null {
   const form = sjekkStiform(rel);
   if (form) return form;
   const nfc = rel.normalize("NFC");
-  if (nfc === LESER_KONFIG || nfc === OMRÅDEKART) return null;
+  if (nfc === LESER_KONFIG || nfc === OMRÅDEKART || nfc === INNSATSFIL) return null;
   const quiz = quizStiAvslag(nfc);
   if (quiz !== undefined) return quiz;
   const deler = nfc.split("/");
@@ -1314,6 +1327,468 @@ export function vurderFil(abs: string, rel: string, tillatIdent: boolean, nr?: n
   return v;
 }
 
+// ── Innsatsfila (.efforts.json) ──────────────────────────────────
+//
+// Innsatsene og de tidligere innsatsene fra muninns arbeidskart, uten prosa
+// (plan muninn-wiki-rail-tabs, «Efforts on the pod»). muninn skriver fila
+// (`writeEffortsFile`, src/wiki/work-map/efforts-file.ts); her filtreres den
+// til sidene i bøtta, sjekkes og lastes opp. Byteene som lastes opp, regnes ut
+// fra den lokale fila i sju steg, slik byteene til en CSV regnes ut når
+// kolonnene med NAVident tas ut. Testen publiser-felles-wiki.innsatsfil.test.ts
+// kjører stegene mot publiser-felles-wiki.innsatsfil.cases.json. muninn har en
+// kopi i src/wiki/work-map/efforts-file.cases.json og tester skjemaet sitt mot
+// den; testen «innsatsfasiten er lik muninns kopi (MUNINN_KILDE)» sammenligner
+// de to byte for byte.
+
+/** Innsatsfila på rotnivå. Bare den lastes opp; poden leser den som arbeidskartet uten prosa. */
+export const INNSATSFIL = ".efforts.json";
+
+/**
+ * Versjonen av innsatsfila: `EFFORTS_FILE_VERSION` i muninns
+ * `src/wiki/work-map/efforts-file.ts`. Endres den der, må den endres her, og
+ * skjemaet under med den.
+ */
+export const INNSATSFIL_VERSJON = 1;
+
+/** `EFFORT_STATES` i muninns src/wiki/work-map/schema.ts. */
+export const INNSATS_TILSTANDER = ["active", "cooling", "quiet", "shipped", "blocked", "proposed"] as const;
+/** `PAGE_ROLES` i muninns src/wiki/work-map/schema.ts. */
+export const SIDE_ROLLER = ["plan", "report", "explainer", "prototype", "reference", "followup", "log", "spin-off"] as const;
+/** `EARLIER_SOURCES` i muninns src/wiki/work-map/earlier.ts. */
+export const TIDLIGERE_KILDER = ["map", "declared", "series", "run"] as const;
+/** `EFFORT_ID_RE` i muninns src/wiki/work-map/ids.ts. */
+export const INNSATS_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+export interface InnsatsSide {
+  id: string;
+  role: string;
+  derivedFrom?: string;
+}
+export interface Innsats {
+  id: string;
+  name: string;
+  state: string;
+  parent?: string;
+  pages: InnsatsSide[];
+}
+export interface TidligereSide {
+  id: string;
+  role: string;
+  source: string;
+}
+export interface Tidligere {
+  id: string;
+  name: string;
+  state: string;
+  parent?: string;
+  lastWork?: string;
+  pages: TidligereSide[];
+}
+export interface Kantpost {
+  id: string;
+  from: [string, string][];
+}
+export interface Innsatsfil {
+  version: number;
+  runAtMs: number;
+  placed: string;
+  efforts: Innsats[];
+  earlier: { entries: Tidligere[]; edges: Kantpost[] };
+}
+
+/** `isCalendarDay` i muninn: `YYYY-MM-DD` og en dag som finnes. */
+export function erKalenderdag(v: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const t = Date.parse(v + "T12:00:00Z");
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v;
+}
+
+/**
+ * Hvor steg 1 avviser fila: `sti` er nøkkelstien med punktum (`efforts.0.state`),
+ * `""` for roten og `"(json)"` når teksten ikke er JSON. Ved en ukjent nøkkel
+ * slutter stien på nøkkelen, og `ukjentNøkkel` er satt: nøkkelen er en verdi
+ * fra fila og skrives aldri ut.
+ */
+export interface Parseavslag {
+  sti: string;
+  ukjentNøkkel: boolean;
+  regel: string;
+}
+
+class Avslag extends Error {
+  constructor(readonly avslag: Parseavslag) {
+    super(avslag.regel);
+  }
+}
+
+type Felt = Record<string, unknown>;
+const ledd = (sti: string, k: string | number) => (sti === "" ? String(k) : `${sti}.${k}`);
+
+function objekt(v: unknown, sti: string, nøkler: readonly string[]): Felt {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) throw new Avslag({ sti, ukjentNøkkel: false, regel: "er ikke et objekt" });
+  for (const k of Object.keys(v)) {
+    if (!nøkler.includes(k)) throw new Avslag({ sti: ledd(sti, k), ukjentNøkkel: true, regel: "ukjent nøkkel" });
+  }
+  return v as Felt;
+}
+function liste(v: unknown, sti: string): unknown[] {
+  if (!Array.isArray(v)) throw new Avslag({ sti, ukjentNøkkel: false, regel: "er ikke en liste" });
+  return v;
+}
+function streng(v: unknown, sti: string): string {
+  if (typeof v !== "string") throw new Avslag({ sti, ukjentNøkkel: false, regel: "er ikke en streng" });
+  return v;
+}
+function innsatsId(v: unknown, sti: string): string {
+  if (typeof v !== "string" || !INNSATS_ID.test(v)) throw new Avslag({ sti, ukjentNøkkel: false, regel: "er ikke en innsats-id" });
+  return v;
+}
+function enAv(v: unknown, sti: string, lov: readonly string[], hva: string): string {
+  if (typeof v !== "string" || !lov.includes(v)) throw new Avslag({ sti, ukjentNøkkel: false, regel: `er ikke en av ${hva} i versjon ${INNSATSFIL_VERSJON}` });
+  return v;
+}
+function dag(v: unknown, sti: string): string {
+  if (typeof v !== "string" || !erKalenderdag(v)) throw new Avslag({ sti, ukjentNøkkel: false, regel: "er ikke en kalenderdag (YYYY-MM-DD)" });
+  return v;
+}
+const har = (o: Felt, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+
+/** Steg 1 på en dekodet verdi: versjon 1, strengt på hvert nivå. Objektene bygges på nytt i skjemaets nøkkelrekkefølge. */
+function lesInnsatsverdi(v: unknown): Innsatsfil {
+  const o = objekt(v, "", ["version", "runAtMs", "placed", "efforts", "earlier"]);
+  if (o.version !== INNSATSFIL_VERSJON) throw new Avslag({ sti: "version", ukjentNøkkel: false, regel: `er ikke ${INNSATSFIL_VERSJON}` });
+  if (typeof o.runAtMs !== "number" || !Number.isFinite(o.runAtMs)) throw new Avslag({ sti: "runAtMs", ukjentNøkkel: false, regel: "er ikke et endelig tall" });
+  const placed = dag(o.placed, "placed");
+  const efforts = liste(o.efforts, "efforts").map((e, i): Innsats => {
+    const s = `efforts.${i}`;
+    const x = objekt(e, s, ["id", "name", "state", "parent", "pages"]);
+    const id = innsatsId(x.id, `${s}.id`);
+    const name = streng(x.name, `${s}.name`);
+    const state = enAv(x.state, `${s}.state`, INNSATS_TILSTANDER, "tilstandene");
+    const parent = har(x, "parent") ? innsatsId(x.parent, `${s}.parent`) : undefined;
+    const pages = liste(x.pages, `${s}.pages`).map((p, j): InnsatsSide => {
+      const ps = `${s}.pages.${j}`;
+      const y = objekt(p, ps, ["id", "role", "derivedFrom"]);
+      const side: InnsatsSide = { id: streng(y.id, `${ps}.id`), role: enAv(y.role, `${ps}.role`, SIDE_ROLLER, "rollene") };
+      if (har(y, "derivedFrom")) side.derivedFrom = streng(y.derivedFrom, `${ps}.derivedFrom`);
+      return side;
+    });
+    return { id, name, state, ...(parent !== undefined ? { parent } : {}), pages };
+  });
+  const tidligere = objekt(o.earlier, "earlier", ["entries", "edges"]);
+  const entries = liste(tidligere.entries, "earlier.entries").map((e, i): Tidligere => {
+    const s = `earlier.entries.${i}`;
+    const x = objekt(e, s, ["id", "name", "state", "parent", "lastWork", "pages"]);
+    const id = innsatsId(x.id, `${s}.id`);
+    const name = streng(x.name, `${s}.name`);
+    const state = enAv(x.state, `${s}.state`, INNSATS_TILSTANDER, "tilstandene");
+    const parent = har(x, "parent") ? innsatsId(x.parent, `${s}.parent`) : undefined;
+    // Mangler for en tidligere innsats der ingen side har en arbeids- eller git-tid.
+    const lastWork = har(x, "lastWork") ? dag(x.lastWork, `${s}.lastWork`) : undefined;
+    const pages = liste(x.pages, `${s}.pages`).map((p, j): TidligereSide => {
+      const ps = `${s}.pages.${j}`;
+      const y = objekt(p, ps, ["id", "role", "source"]);
+      return { id: streng(y.id, `${ps}.id`), role: enAv(y.role, `${ps}.role`, SIDE_ROLLER, "rollene"), source: enAv(y.source, `${ps}.source`, TIDLIGERE_KILDER, "kildene") };
+    });
+    return { id, name, state, ...(parent !== undefined ? { parent } : {}), ...(lastWork !== undefined ? { lastWork } : {}), pages };
+  });
+  const edges = liste(tidligere.edges, "earlier.edges").map((e, i): Kantpost => {
+    const s = `earlier.edges.${i}`;
+    const x = objekt(e, s, ["id", "from"]);
+    const id = innsatsId(x.id, `${s}.id`);
+    const from = liste(x.from, `${s}.from`).map((par, j): [string, string] => {
+      const ps = `${s}.from.${j}`;
+      const p = liste(par, ps);
+      if (p.length !== 2) throw new Avslag({ sti: ps, ukjentNøkkel: false, regel: "er ikke et par (en side og kilden dens)" });
+      return [streng(p[0], `${ps}.0`), streng(p[1], `${ps}.1`)];
+    });
+    return { id, from };
+  });
+  return { version: INNSATSFIL_VERSJON, runAtMs: o.runAtMs, placed, efforts, earlier: { entries, edges } };
+}
+
+/** Steg 1: teksten lest som versjon 1, eller hvor den avvises. */
+export function lesInnsatsfil(tekst: string): { fil: Innsatsfil } | { avslag: Parseavslag } {
+  let v: unknown;
+  try {
+    v = JSON.parse(tekst);
+  } catch {
+    return { avslag: { sti: "(json)", ukjentNøkkel: false, regel: "er ikke gyldig JSON" } };
+  }
+  try {
+    return { fil: lesInnsatsverdi(v) };
+  } catch (e) {
+    if (e instanceof Avslag) return { avslag: e.avslag };
+    throw e;
+  }
+}
+
+/** Avslaget fra steg 1 som én linje uten verdier fra fila: en ukjent nøkkel nevnes ikke ved navn. */
+export function parseavslagTekst(a: Parseavslag): string {
+  if (a.sti === "(json)") return "fila er ikke gyldig JSON";
+  if (a.ukjentNøkkel) {
+    const forelder = a.sti.includes(".") ? a.sti.slice(0, a.sti.lastIndexOf(".")) : "";
+    return `${forelder || "toppnivået"} har en ukjent nøkkel (versjon ${INNSATSFIL_VERSJON} er streng på hvert nivå)`;
+  }
+  return `${a.sti || "fila"} ${a.regel}`;
+}
+
+/** Den lagrede formen, som muninns `serializeEffortsFile`: skjemaets nøkkelrekkefølge, ett mellomroms innrykk. */
+export function skrivInnsatsfil(fil: Innsatsfil): string {
+  return `${JSON.stringify(fil, null, 1)}\n`;
+}
+
+const nfc = (s: string) => s.normalize("NFC");
+
+/**
+ * Det stegene 2–5 trenger. `kjøring`: sidesettet i bøtta etter kjøringen
+ * (objektnavnene), bøttas kopi, og om fila er navngitt på kommandolinjen.
+ * `fjern`: sidene `--fjern` slettet; kopien er da fila stegene leser.
+ */
+export type Byggeinndata =
+  | { modus: "kjøring"; sidesett: readonly string[]; kopi: Innsatsfil | null; navngitt: boolean }
+  | { modus: "fjern"; slettet: readonly string[] };
+
+/** Hvor mange sider fra fila steg 2 tok ut (forskjellige stier, NFC): ikke i bøtta, eller navnet har et funn. */
+export interface Byggetall {
+  upublisert: number;
+  medFunn: number;
+}
+
+/**
+ * Steg 2–5. Null når en kjøring som ikke navngir fila, ikke har bøttas kopi:
+ * da lastes ingen innsatsfil opp. Rekkefølgen i fila beholdes; stegene tar ut
+ * og skriver om, de sorterer aldri.
+ */
+export function byggInnsatsfil(lokal: Innsatsfil, inn: Byggeinndata, tall?: Byggetall): Innsatsfil | null {
+  // Steg 2: sidene som er i bøtta etter kjøringen, skrevet slik bøtta navngir objektet.
+  let behold: (id: string) => string | undefined;
+  if (inn.modus === "kjøring") {
+    const navn = new Map<string, string>();
+    for (const n of [...inn.sidesett].sort()) {
+      // En side med funn i sitt eget objektnavn kan ligge i bøtta (--tillat-ident),
+      // men stien ville fått steg 7 til å avvise fila ved hver kjøring.
+      if (skannTekst(n).length > 0) continue;
+      const k = nfc(n);
+      if (!navn.has(k) || n === k) navn.set(k, n);
+    }
+    behold = (id) => navn.get(nfc(id));
+    if (tall) {
+      const alle = new Set([...lokal.efforts.flatMap((e) => e.pages), ...lokal.earlier.entries.flatMap((e) => e.pages)].map((p) => nfc(p.id)));
+      const iBøtta = new Set(inn.sidesett.map(nfc));
+      tall.upublisert = [...alle].filter((k) => !iBøtta.has(k)).length;
+      tall.medFunn = [...alle].filter((k) => iBøtta.has(k) && navn.get(k) === undefined).length;
+    }
+  } else {
+    const slettet = new Set(inn.slettet.map(nfc));
+    behold = (id) => (slettet.has(nfc(id)) ? undefined : id);
+  }
+  let efforts = lokal.efforts.map((e) => ({ e, sider: e.pages.flatMap((p) => (behold(p.id) === undefined ? [] : [{ p, id: behold(p.id)! }])) }));
+  let entries = lokal.earlier.entries.map((e) => ({ e, sider: e.pages.flatMap((p) => (behold(p.id) === undefined ? [] : [{ p, id: behold(p.id)! }])) }));
+
+  // Steg 3 (D39): det bøtta ikke har hatt, holdes tilbake, og et navn som er
+  // ulikt, får navnet kopien har. Hoppes over når fila er navngitt.
+  let nyttNavn: (id: string) => string | undefined = () => undefined;
+  if (inn.modus === "kjøring" && !inn.navngitt) {
+    if (inn.kopi === null) return null;
+    const kopiInnsats = new Map<string, string>();
+    for (const e of inn.kopi.efforts) if (!kopiInnsats.has(e.id)) kopiInnsats.set(e.id, e.name);
+    const kopiTidligere = new Map<string, string>();
+    for (const e of inn.kopi.earlier.entries) if (!kopiTidligere.has(e.id)) kopiTidligere.set(e.id, e.name);
+    nyttNavn = (id) => kopiInnsats.get(id) ?? kopiTidligere.get(id);
+    efforts = efforts.filter(({ e }) => nyttNavn(e.id) !== undefined);
+    entries = entries.filter(({ e }) => nyttNavn(e.id) !== undefined);
+  }
+
+  // Steg 4: en kant som går ut av innsatsen, flyttes oppover til første side
+  // som fortsatt er i den, langs kantene slik steg 1 leste dem. Kantens egen
+  // side regnes som møtt fra start, så en side blir aldri sin egen kilde.
+  const flytt = (egen: string, kilde: string, skrevet: Map<string, string>, opp: (k: string) => string | undefined): string | undefined => {
+    const møtt = new Set([egen]);
+    let cur = nfc(kilde);
+    for (;;) {
+      if (møtt.has(cur)) return undefined;
+      const s = skrevet.get(cur);
+      if (s !== undefined) return s;
+      møtt.add(cur);
+      const neste = opp(cur);
+      if (neste === undefined) return undefined;
+      cur = neste;
+    }
+  };
+  const nyeInnsatser: Innsats[] = efforts.map(({ e, sider }) => {
+    const skrevet = new Map<string, string>();
+    for (const s of sider) if (!skrevet.has(nfc(s.p.id))) skrevet.set(nfc(s.p.id), s.id);
+    const opp = (k: string) => {
+      const d = e.pages.find((p) => nfc(p.id) === k)?.derivedFrom;
+      return d === undefined ? undefined : nfc(d);
+    };
+    const pages = sider.map(({ p, id }): InnsatsSide => {
+      const derivedFrom = p.derivedFrom === undefined ? undefined : flytt(nfc(p.id), p.derivedFrom, skrevet, opp);
+      return { id, role: p.role, ...(derivedFrom !== undefined ? { derivedFrom } : {}) };
+    });
+    const name = nyttNavn(e.id) ?? e.name;
+    return { id: e.id, name, state: e.state, ...(e.parent !== undefined ? { parent: e.parent } : {}), pages };
+  });
+  const nyeTidligere: Tidligere[] = entries.map(({ e, sider }) => ({
+    id: e.id,
+    name: nyttNavn(e.id) ?? e.name,
+    state: e.state,
+    ...(e.parent !== undefined ? { parent: e.parent } : {}),
+    ...(e.lastWork !== undefined ? { lastWork: e.lastWork } : {}),
+    pages: sider.map(({ p, id }) => ({ id, role: p.role, source: p.source })),
+  }));
+  const sideneTil = new Map<string, Map<string, string>>();
+  for (const t of nyeTidligere) {
+    if (sideneTil.has(t.id)) continue;
+    const skrevet = new Map<string, string>();
+    for (const p of t.pages) if (!skrevet.has(nfc(p.id))) skrevet.set(nfc(p.id), p.id);
+    sideneTil.set(t.id, skrevet);
+  }
+  const nyeKanter: Kantpost[] = lokal.earlier.edges.map((r) => {
+    const skrevet = sideneTil.get(r.id) ?? new Map<string, string>();
+    const opp = (k: string) => {
+      const par = r.from.find(([side]) => nfc(side) === k);
+      return par === undefined ? undefined : nfc(par[1]);
+    };
+    const from = r.from.flatMap(([side, kilde]): [string, string][] => {
+      const s = skrevet.get(nfc(side));
+      if (s === undefined) return [];
+      const k = flytt(nfc(side), kilde, skrevet, opp);
+      return k === undefined ? [] : [[s, k]];
+    });
+    return { id: r.id, from };
+  });
+
+  // Steg 5: en innsats eller tidligere innsats uten side, en forelder som ikke
+  // finnes i fila, og en kantpost uten par eller uten tidligere innsats.
+  const innsatser = nyeInnsatser.filter((e) => e.pages.length > 0);
+  const tidligere = nyeTidligere.filter((e) => e.pages.length > 0);
+  const ider = new Set([...innsatser, ...tidligere].map((e) => e.id));
+  const utenForelder = <T extends { parent?: string }>(e: T): T => {
+    if (e.parent === undefined || ider.has(e.parent)) return e;
+    const { parent: _, ...resten } = e;
+    return resten as T;
+  };
+  const tidligereIder = new Set(tidligere.map((e) => e.id));
+  return {
+    version: lokal.version,
+    runAtMs: lokal.runAtMs,
+    placed: lokal.placed,
+    efforts: innsatser.map(utenForelder),
+    earlier: { entries: tidligere.map(utenForelder), edges: nyeKanter.filter((r) => r.from.length > 0 && tidligereIder.has(r.id)) },
+  };
+}
+
+/** Reglene steg 6 sjekker, i rekkefølgen den første som brytes, rapporteres. Navnene er de i fasiten. */
+export type Innsatsregel = "page-in-set" | "reference-in-file" | "group-has-page" | "edge-in-group" | "known-to-bucket";
+
+export const INNSATSREGEL_TEKST: Record<Innsatsregel, string> = {
+  "page-in-set": "en side i fila er ikke i bøtta",
+  "reference-in-file": "en forelder eller en kantpost nevner ingen innsats i fila",
+  "group-has-page": "en innsats i fila har ingen side",
+  "edge-in-group": "en kant nevner en side utenfor sin egen innsats",
+  "known-to-bucket": "en innsats har en id eller et navn kopien i bøtta ikke har",
+};
+
+/**
+ * Steg 6: den bygde fila mot det steg 2–5 lover, som et eget pass over fila,
+ * uavhengig av stegene. `sidesett` null: `--fjern`, som ikke har noe sidesett
+ * og sjekker fila mot seg selv. Gir den første regelen som brytes, eller null.
+ */
+export function sjekkInnsatsfil(fil: Innsatsfil, mot: { sidesett: readonly string[] | null; kopi: Innsatsfil | null; navngitt: boolean }): Innsatsregel | null {
+  const grupper: { id: string; name: string; parent?: string; sider: string[] }[] = [
+    ...fil.efforts.map((e) => ({ id: e.id, name: e.name, parent: e.parent, sider: e.pages.map((p) => p.id) })),
+    ...fil.earlier.entries.map((e) => ({ id: e.id, name: e.name, parent: e.parent, sider: e.pages.map((p) => p.id) })),
+  ];
+  if (mot.sidesett !== null) {
+    const sett = new Set(mot.sidesett);
+    if (grupper.some((g) => g.sider.some((s) => !sett.has(s)))) return "page-in-set";
+  }
+  const ider = new Set(grupper.map((g) => g.id));
+  if (grupper.some((g) => g.parent !== undefined && !ider.has(g.parent))) return "reference-in-file";
+  if (fil.earlier.edges.some((r) => !ider.has(r.id))) return "reference-in-file";
+  if (grupper.some((g) => g.sider.length === 0)) return "group-has-page";
+  for (const e of fil.efforts) {
+    const sider = new Set(e.pages.map((p) => p.id));
+    if (e.pages.some((p) => p.derivedFrom !== undefined && !sider.has(p.derivedFrom))) return "edge-in-group";
+  }
+  for (const r of fil.earlier.edges) {
+    const sider = new Set(fil.earlier.entries.filter((e) => e.id === r.id).flatMap((e) => e.pages.map((p) => p.id)));
+    if (r.from.some(([side, kilde]) => !sider.has(side) || !sider.has(kilde))) return "edge-in-group";
+  }
+  if (mot.sidesett !== null && !mot.navngitt) {
+    if (mot.kopi === null) return "known-to-bucket";
+    for (const g of grupper) {
+      const navn = mot.kopi.efforts.find((e) => e.id === g.id)?.name ?? mot.kopi.earlier.entries.find((e) => e.id === g.id)?.name;
+      if (navn === undefined || navn !== g.name) return "known-to-bucket";
+    }
+  }
+  return null;
+}
+
+/**
+ * Steg 7: hele den bygde fila skannet som et områdekart, dekodet (`skannJson`)
+ * og rått (`skannTekst` over teksten som lastes opp). Hvert funn avviser fila,
+ * også NAVident og e-post: `--tillat-ident` gjelder ikke innsatsfila. Gir
+ * funnene som tekst uten verdien (type og JSON-sti eller linje).
+ */
+export function skannInnsatsfil(fil: Innsatsfil, tekst: string): string[] {
+  const verdifunn = skannJson(fil);
+  const sett = new Set(verdifunn.map((f) => `${f.type}\u0000${f.maskert}`));
+  const råfunn = skannTekst(dekodEscapes(tekst)).filter((f) => !sett.has(`${f.type}\u0000${f.maskert}`));
+  // En id er en slug med små bokstaver, så RE_NAVIDENT (stor bokstav) ser aldri en NAVident der.
+  const idfunn: string[] = [];
+  const id = (verdi: string | undefined, sted: string) => {
+    if (verdi !== undefined && idHarIdent(verdi)) idfunn.push(`NAVident i ${sted}`);
+  };
+  fil.efforts.forEach((e, i) => (id(e.id, `efforts[${i}].id`), id(e.parent, `efforts[${i}].parent`)));
+  fil.earlier.entries.forEach((e, i) => (id(e.id, `earlier.entries[${i}].id`), id(e.parent, `earlier.entries[${i}].parent`)));
+  fil.earlier.edges.forEach((r, i) => id(r.id, `earlier.edges[${i}].id`));
+  return [...verdifunn.map((f) => `${f.type} i ${f.sted}`), ...idfunn, ...råfunn.map((f) => `${f.type} på linje ${f.linje}`)];
+}
+
+/** En NAVident i en id, med stor eller liten bokstav: én bokstav og seks sifre, ikke inntil en annen bokstav eller et siffer. */
+export function idHarIdent(id: string): boolean {
+  return /(?<![A-Za-z0-9])[A-Za-z]\d{6}(?![A-Za-z0-9])/.test(id);
+}
+
+/** Hvor mange innsatser og tidligere innsatser i `fil` kopien mangler, eller har med et annet navn enn steg 3 gir dem. */
+export function nyeNavn(fil: Innsatsfil, kopi: Innsatsfil | null): { id: string; navn: string; iKopien: string | undefined }[] {
+  const ut: { id: string; navn: string; iKopien: string | undefined }[] = [];
+  for (const g of [...fil.efforts, ...fil.earlier.entries]) {
+    const iKopien = kopi?.efforts.find((e) => e.id === g.id)?.name ?? kopi?.earlier.entries.find((e) => e.id === g.id)?.name;
+    if (iKopien !== g.name) ut.push({ id: g.id, navn: g.name, iKopien });
+  }
+  return ut;
+}
+
+/** Resultatet av steg 2–7: byteene som lastes opp, eller hvorfor ingen lastes opp. */
+export type Innsatsbygg =
+  | { ok: true; fil: Innsatsfil | null; tekst: string | null; tall: Byggetall }
+  | { ok: false; steg: 6 | 7; grunn: string; regel?: Innsatsregel };
+
+/**
+ * Steg 2–7 på en fil steg 1 har lest. `fil: null`: en kjøring som ikke navngir
+ * fila, uten bøttas kopi (ingenting lastes opp), eller `--fjern` som tok ut hver
+ * innsats (fila slettes).
+ */
+export function byggOgSjekk(lokal: Innsatsfil, inn: Byggeinndata): Innsatsbygg {
+  const tall: Byggetall = { upublisert: 0, medFunn: 0 };
+  const fil = byggInnsatsfil(lokal, inn, tall);
+  if (fil === null) return { ok: true, fil: null, tekst: null, tall };
+  if (inn.modus === "fjern" && fil.efforts.length === 0 && fil.earlier.entries.length === 0) return { ok: true, fil: null, tekst: null, tall };
+  const regel =
+    inn.modus === "kjøring"
+      ? sjekkInnsatsfil(fil, { sidesett: inn.sidesett, kopi: inn.kopi, navngitt: inn.navngitt })
+      : sjekkInnsatsfil(fil, { sidesett: null, kopi: lokal, navngitt: true });
+  if (regel !== null) return { ok: false, steg: 6, grunn: `den bygde fila brøt sjekken: ${INNSATSREGEL_TEKST[regel]}`, regel };
+  const tekst = skrivInnsatsfil(fil);
+  const funn = skannInnsatsfil(fil, tekst);
+  if (funn.length > 0) return { ok: false, steg: 7, grunn: `skanneren fant ${funn.join(", ")} — et funn avviser alltid innsatsfila, også med --tillat-ident` };
+  return { ok: true, fil, tekst, tall };
+}
+
 // ── Kommandolinje ────────────────────────────────────────────────
 
 interface Valg {
@@ -1357,7 +1832,7 @@ function lesArgs(argv: string[]): Valg | string {
     if (v.posisjonelle.length === 0) return "--fjern mangler relPath";
     if (v.tillatIdent) return "--tillat-ident gjelder ikke --fjern";
   } else {
-    if (v.ja) return "--ja gjelder bare --fjern";
+    if (v.ja && (v.status || v.synk)) return "--ja gjelder bare --fjern og en kjøring som navngir .efforts.json";
     if (v.status || v.synk) {
       const flagg = v.status ? "--status" : "--synk";
       if (v.posisjonelle.length !== 1) return `${flagg} tar nøyaktig én sti: wiki-roten`;
@@ -1369,6 +1844,7 @@ function lesArgs(argv: string[]): Valg | string {
 
 const BRUK = [
   "Bruk: bun scripts/publiser-felles-wiki.ts [--dry-run] [--tillat-ident] [--bucket <navn>] [--] <wiki-rot> <relPath>...",
+  "      bun scripts/publiser-felles-wiki.ts [--ja] [--dry-run] [--bucket <navn>] [--] <wiki-rot> .efforts.json",
   "      bun scripts/publiser-felles-wiki.ts --fjern [--ja] [--dry-run] [--bucket <navn>] [--] <relPath>...",
   "      bun scripts/publiser-felles-wiki.ts --status [--json] [--tillat-ident] [--bucket <navn>] [--] <wiki-rot>",
   "      bun scripts/publiser-felles-wiki.ts --synk [--dry-run] [--tillat-ident] [--bucket <navn>] [--] <wiki-rot>",
@@ -1530,16 +2006,21 @@ function fjern(valg: Valg, bucket: string, o: Omgivelser): number {
     }
   }
   let feilet = 0;
+  const slettet: string[] = [];
   for (const m of mål) {
     o.ut(`sletter gs://${bucket}/${m.visning}`);
     const r = o.gcloud(["storage", "rm", `gs://${bucket}/${m.objekt}`]);
-    if (r.exitCode === 0) o.ut(`slettet gs://${bucket}/${m.visning}`);
-    else {
+    if (r.exitCode === 0) {
+      o.ut(`slettet gs://${bucket}/${m.visning}`);
+      slettet.push(m.objekt);
+    } else {
       feilet++;
       o.feil(`Feil: sletting av gs://${bucket}/${m.visning} feilet (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [m])}`);
     }
   }
   o.ut(`\nOppsummering: ${mål.length - feilet} slettet, ${feilet} feilet. Poden fjerner sidene ved neste poll (~2 min).`);
+  // Utenfor oppsummeringen, og uten å endre exit-koden: muninn leser en fjerning av den.
+  innsatsfilEtterFjern(bucket, slettet, o);
   return feilet > 0 ? EXIT_FEILET : EXIT_OK;
 }
 
@@ -1769,10 +2250,54 @@ interface SynkInfo {
   manglerLokalt: number;
 }
 
-function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, stier: string[], o: Omgivelser, synk?: SynkInfo): number {
+/**
+ * Det en kjøring laster opp av vurderingene i `k`. `bøttenavn`: objektene i
+ * bøtta, så kollisjoner og et områdekart ved innsatsfila avvises; null når
+ * bøtta ikke er listet (en tørrkjøring). `md5`: under synk lastes en datafil
+ * som er lik bøtta, ikke opp på nytt.
+ */
+function velgOpplasting(k: Kjøring, bøttenavn: string[] | null, md5: Map<string, string | null> | undefined) {
+  if (bøttenavn !== null) {
+    const før = k.vurderinger.filter((v) => v.avslag.length === 0);
+    avvisKollisjonerMotBøtta(før, bøttenavn);
+    avvisKartVedInnsatsfil(før, bøttenavn);
+    k.avvisDatafilerUtenSide();
+  }
+  const godkjent = k.vurderinger.filter((v) => v.avslag.length === 0);
+  const likBøtta = (v: Vurdering) => md5 !== undefined && k.sideneTil.has(v) && v.bytes !== undefined && md5.get(v.objekt) === md5Base64(v.bytes);
+  return { godkjent, likBøtta, tilOpplasting: godkjent.filter((v) => !likBøtta(v)) };
+}
+
+/**
+ * Hvorfor `v` ikke lastes opp nå, eller null: en datafil bare når minst én side
+ * som viser den, er lastet opp i kjøringen, og HTML-fila til et diagram bare
+ * når en diagramfil den hører til, er lastet opp eller lik bøtta.
+ */
+function opplastingshinder(k: Kjøring, v: Vurdering, opplastet: Set<Vurdering>): string | null {
+  const sider = k.sideneTil.get(v);
+  if (sider && !sider.some((side) => opplastet.has(side))) return "ingen side som viser den, ble lastet opp";
+  const diagramfiler = k.diagramfilerTil.get(v);
+  if (diagramfiler && !diagramfiler.some((d) => opplastet.has(d))) return "ingen diagramfil den hører til, ble lastet opp";
+  return null;
+}
+
+/** Objektene en virkelig kjøring laster opp av `valgt` når hver opplasting lykkes, i samme rekkefølge og med samme hindre. */
+function opplastesVedSuksess(k: Kjøring, valgt: ReturnType<typeof velgOpplasting>): string[] {
+  const opplastet = new Set<Vurdering>(valgt.godkjent.filter(valgt.likBøtta));
+  const ut: string[] = [];
+  for (const v of valgt.tilOpplasting) {
+    if (opplastingshinder(k, v, opplastet) !== null) continue;
+    opplastet.add(v);
+    ut.push(v.objekt);
+  }
+  return ut;
+}
+
+function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, rotArg: string, stier: string[], o: Omgivelser, synk?: SynkInfo): number {
   const ingress = typeof o.vars.ingress === "string" ? o.vars.ingress : "https://melosys-muninn.ansatt.nav.no";
   // Synk sender stiene fra statusen, ikke fra kommandolinjen, så de får ikke løpenummer.
-  const { vurderinger, sideneTil, manglerTil, diagramfilerTil, avvisDatafilerUtenSide } = vurderKjøring(rot, oppgitt, stier, valg.tillatIdent, synk === undefined);
+  const k = vurderKjøring(rot, oppgitt, stier, valg.tillatIdent, synk === undefined);
+  const { vurderinger, sideneTil, manglerTil } = k;
   // Under synk: en datafil slettet lokalt, men fortsatt i bøtta, viser den gamle filen, ikke «File not available».
   const advarsler = (v: Vurdering) =>
     synk === undefined ? v.advarsler : utenFalskManglerAdvarsel(v.advarsler, (manglerTil.get(v) ?? []).filter((rel) => synk.md5.has(rel.normalize("NFC"))));
@@ -1784,11 +2309,11 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, stie
     for (const a of advarsler(v)) o.ut(`    advarsel: ${a}`);
   };
 
-  let godkjent = vurderinger.filter((v) => v.avslag.length === 0);
   const lastetOpp: Vurdering[] = [];
   const feilet: Vurdering[] = [];
+  let bøttenavn: string[] | null = null;
 
-  if (godkjent.length > 0 && !valg.dryRun) {
+  if (vurderinger.some((v) => v.avslag.length === 0) && !valg.dryRun) {
     if (!o.gcloud) {
       vurderinger.forEach(utskriv);
       o.feil("Feil: finner ikke gcloud på PATH — ingenting er lastet opp");
@@ -1800,17 +2325,15 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, stie
       o.feil(`Feil: ${eksisterende} — uten objektlisten kan kollisjoner ikke sjekkes, så ingenting er lastet opp`);
       return EXIT_BRUK;
     }
-    avvisKollisjonerMotBøtta(godkjent, eksisterende.map((e) => e.navn));
-    avvisDatafilerUtenSide();
-    godkjent = godkjent.filter((v) => v.avslag.length === 0);
+    bøttenavn = eksisterende.map((e) => e.navn);
   }
+  const valgt = velgOpplasting(k, bøttenavn, synk?.md5);
+  const { godkjent, likBøtta, tilOpplasting } = valgt;
 
   vurderinger.forEach(utskriv);
 
   // Synk: en datafil som er lik bøtta, lastes ikke opp på nytt.
-  const likBøtta = (v: Vurdering) => synk !== undefined && sideneTil.has(v) && v.bytes !== undefined && synk.md5.get(v.objekt) === md5Base64(v.bytes);
   for (const v of godkjent) if (likBøtta(v)) o.ut(`uendret i bøtta, lastes ikke opp: ${v.visning}`);
-  const tilOpplasting = godkjent.filter((v) => !likBøtta(v));
 
   if (valg.dryRun) {
     for (const v of tilOpplasting) o.ut(`vil laste opp gs://${bucket}/${v.visning}`);
@@ -1826,16 +2349,10 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, stie
     // og HTML-fila til et diagram bare når en diagramfil den hører til, ble lastet opp eller er lik bøtta.
     const opplastet = new Set<Vurdering>(godkjent.filter(likBøtta));
     for (const v of tilOpplasting) {
-      const sider = sideneTil.get(v);
-      if (sider && !sider.some((side) => opplastet.has(side))) {
+      const hinder = opplastingshinder(k, v, opplastet);
+      if (hinder !== null) {
         feilet.push(v);
-        o.feil(`Feil: ${v.visning} er ikke lastet opp: ingen side som viser den, ble lastet opp`);
-        continue;
-      }
-      const diagramfiler = diagramfilerTil.get(v);
-      if (diagramfiler && !diagramfiler.some((d) => opplastet.has(d))) {
-        feilet.push(v);
-        o.feil(`Feil: ${v.visning} er ikke lastet opp: ingen diagramfil den hører til, ble lastet opp`);
+        o.feil(`Feil: ${v.visning} er ikke lastet opp: ${hinder}`);
         continue;
       }
       const mål = `gs://${bucket}/${v.objekt}`;
@@ -1866,9 +2383,329 @@ function publiser(valg: Valg, bucket: string, rot: string, oppgitt: string, stie
       ? `\nOppsummering: ${tilOpplasting.length} klar(e), ${avvist} avvist${mangler}.`
       : `\nOppsummering: ${lastetOpp.length} lastet opp, ${avvist} avvist, ${feilet.length} feilet${mangler}.`,
   );
+  // Innsatsfila følger sidene og lastes opp sist; den endrer aldri exit-koden.
+  if (!valg.dryRun && (lastetOpp.length > 0 || synk !== undefined)) {
+    følgInnsatsfil(bucket, rot, rotArg, bøttenavn, lastetOpp.map((v) => v.objekt), o);
+  } else if (valg.dryRun && synk === undefined && finnesLokalt(path.join(rot, INNSATSFIL))) {
+    o.ut(`\nInnsatsfila: wiki-roten har ${INNSATSFIL}; den følger med ved den virkelige kjøringen hvis bøtta har en.`);
+  }
   if (feilet.length > 0) return EXIT_FEILET;
   if (avvist > 0) return EXIT_AVVIST;
   return EXIT_OK;
+}
+
+// ── Innsatsfila i bøtta ──────────────────────────────────────────
+
+/** Sidene i bøtta, slik steg 2 ser dem: hver side (.md .mdx .html) som ikke er en bankfil. */
+function sidesett(objekter: readonly string[]): string[] {
+  return objekter.filter((n) => SIDE_ENDELSER.has(endelse(n)) && !erBankfil(n));
+}
+
+/** Sidesettet etter en kjøring: sidene i bøtta og sidene kjøringen lastet opp. */
+function sidesettEtter(objekter: readonly string[], opplastet: readonly string[]): string[] {
+  return [...new Set([...sidesett(objekter), ...sidesett(opplastet)])];
+}
+
+/**
+ * Den lokale innsatsfila på rotnivå: teksten, `mangler` når den ikke finnes,
+ * eller et avslag (symlenke, ikke en vanlig fil, for stor, ikke UTF-8).
+ */
+function lesLokalInnsatsfil(rot: string): { tekst: string } | { mangler: true } | { avslag: string } {
+  const abs = path.join(rot, INNSATSFIL);
+  if (!finnesLokalt(abs)) return { mangler: true };
+  let fd: number;
+  try {
+    fd = openSync(abs, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  } catch (e) {
+    const kode = (e as NodeJS.ErrnoException).code;
+    return { avslag: kode === "ELOOP" ? "filen er en symlenke — publiser bare vanlige filer" : `filen kan ikke leses (${kode ?? "ukjent feil"})` };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return { avslag: "ikke en vanlig fil" };
+    if (st.size > MAKS_BYTES) return { avslag: `filen er større enn ${MAKS_BYTES} byte og ville blitt hoppet over av speilet` };
+    const buf = Buffer.alloc(MAKS_BYTES + 1);
+    let lest = 0;
+    for (let n; lest < buf.length && (n = readSync(fd, buf, lest, buf.length - lest, lest)) > 0; ) lest += n;
+    if (lest > MAKS_BYTES) return { avslag: `filen er større enn ${MAKS_BYTES} byte og ville blitt hoppet over av speilet` };
+    const bytes = buf.subarray(0, lest);
+    const koding = ikkeUtf8(bytes);
+    if (koding) return { avslag: `${koding} — innsatsfila må være UTF-8` };
+    return { tekst: new TextDecoder("utf-8").decode(bytes) };
+  } catch (e) {
+    return { avslag: `filen kan ikke leses (${(e as NodeJS.ErrnoException).code ?? "ukjent feil"})` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Bøttas kopi av innsatsfila (`gcloud storage cat`): teksten, eller feilen. Kall den bare når listen har fila. */
+function hentInnsatskopi(bucket: string, o: Omgivelser): { tekst: string } | { feil: string } {
+  const r = o.gcloud!(["storage", "cat", `gs://${bucket}/${INNSATSFIL}`]);
+  if (r.exitCode !== 0) return { feil: `gcloud storage cat feilet (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])}` };
+  return { tekst: r.stdout };
+}
+
+/**
+ * Kommandoen som laster opp innsatsfila ved navn, med bøtta kjøringen brukte, også når den kom fra
+ * FELLES_WIKI_BUCKET eller vars-fila: muninns dialoger gir den i miljøet, og den som limer inn kommandoen, har det ikke.
+ */
+function navngittKommando(rotArg: string, bucket: string): string {
+  return kommando(["--bucket", bucket, "--", rotArg, INNSATSFIL]);
+}
+
+/** Roten i en kommando kjøringen ikke kjenner roten til: ren tekst for skallet, og en sti som ikke finnes. */
+const ROT_PLASSHOLDER = "/sti/til/wiki-roten";
+
+const OMRÅDEKART_I_BØTTA = "bøtta har et områdekart (.work-map.json), og poden leser enten det eller innsatsfila";
+
+const KART_VED_INNSATSFIL = "bøtta har innsatsfila (.efforts.json), og poden leser enten den eller områdekartet — fjern den først med --fjern .efforts.json";
+
+/** Avviser et områdekart som skal opp i en bøtte som har innsatsfila. */
+function avvisKartVedInnsatsfil(godkjent: Vurdering[], objekter: readonly string[]): void {
+  if (!objekter.includes(INNSATSFIL)) return;
+  for (const v of godkjent) {
+    if (v.objekt === OMRÅDEKART) v.avslag.push(KART_VED_INNSATSFIL);
+  }
+}
+
+/** Én linje per innsats og tidligere innsats, med et merke på hver som kopien mangler eller har med et annet navn. */
+function skrivInnsatsliste(fil: Innsatsfil, kopi: Innsatsfil | null, o: Omgivelser): number {
+  const nye = new Map(nyeNavn(fil, kopi).map((n) => [n.id, n]));
+  let merket = 0;
+  const rad = (hva: string, id: string, navn: string) => {
+    const n = nye.get(id);
+    const merke = n === undefined ? "" : n.iKopien === undefined ? "  [ny]" : `  [nytt navn; i bøtta: «${synligeTegn(n.iKopien)}»]`;
+    if (n !== undefined) merket++;
+    o.ut(`  ${hva} ${synligeTegn(id)}  «${synligeTegn(navn)}»${merke}`);
+  };
+  for (const e of fil.efforts) rad("INNSATS  ", e.id, e.name);
+  for (const e of fil.earlier.entries) rad("TIDLIGERE", e.id, e.name);
+  return merket;
+}
+
+/**
+ * `<wiki-rot> .efforts.json`: den første opplastingen, og måten et nytt navn
+ * godtas på. Steg 3 hoppes over. Bøtta listes, også ved en tørrkjøring, og
+ * kopien hentes når den finnes, så hver innsats som er ny eller har nytt navn,
+ * kan merkes. Den virkelige kjøringen spør før den laster opp, som `--fjern`.
+ */
+function publiserInnsatsfil(valg: Valg, bucket: string, rot: string, o: Omgivelser): number {
+  const avvis = (grunn: string) => {
+    o.ut(`AVVIST   ${INNSATSFIL}\n    avslag: ${grunn}`);
+    o.ut(`\n${INNSATSFIL} er avvist — ingenting er lastet opp.`);
+    return EXIT_AVVIST;
+  };
+  const lokal = lesLokalInnsatsfil(rot);
+  if ("mangler" in lokal) return avvis("filen finnes ikke");
+  if ("avslag" in lokal) return avvis(lokal.avslag);
+  const lest = lesInnsatsfil(lokal.tekst);
+  if ("avslag" in lest) return avvis(`steg 1: ${parseavslagTekst(lest.avslag)}`);
+  if (!o.gcloud) {
+    o.feil("Feil: finner ikke gcloud på PATH — innsatsfila trenger bøttas sideliste, også ved en tørrkjøring");
+    return EXIT_BRUK;
+  }
+  const liste = listObjekter(bucket, o);
+  if (typeof liste === "string") {
+    o.feil(`Feil: ${liste} — uten sidelisten kan innsatsfila ikke bygges, så ingenting er lastet opp`);
+    return EXIT_BRUK;
+  }
+  const navn = liste.map((x) => x.navn);
+  if (navn.includes(OMRÅDEKART)) return avvis(`${OMRÅDEKART_I_BØTTA} — fjern områdekartet først med --fjern .work-map.json`);
+  let kopi: Innsatsfil | null = null;
+  let kopiTekst: string | null = null;
+  if (navn.includes(INNSATSFIL)) {
+    const hentet = hentInnsatskopi(bucket, o);
+    const lestKopi = "tekst" in hentet ? lesInnsatsfil(hentet.tekst) : null;
+    if (lestKopi !== null && "fil" in lestKopi) {
+      kopi = lestKopi.fil;
+      kopiTekst = (hentet as { tekst: string }).tekst;
+    } else {
+      o.ut(`Innsatsfila: kopien i bøtta ${"feil" in hentet ? `kunne ikke hentes (${hentet.feil})` : "kan ikke leses som versjon 1"} — hver innsats merkes som ny, og opplastingen erstatter kopien.`);
+    }
+  }
+  const bygg = byggOgSjekk(lest.fil, { modus: "kjøring", sidesett: sidesett(navn), kopi, navngitt: true });
+  if (!bygg.ok) return avvis(`steg ${bygg.steg}: ${bygg.grunn}`);
+  const fil = bygg.fil!;
+  o.ut(`Innsatsfila ${INNSATSFIL} for gs://${bucket}, slik den blir lastet opp (navngitt, så nye innsatser og nye navn går opp):`);
+  const merket = skrivInnsatsliste(fil, kopi, o);
+  o.ut(
+    `\n${fil.efforts.length} innsats(er) og ${fil.earlier.entries.length} tidligere innsats(er); ` +
+      `${merket} er ny(e) eller har nytt navn i forhold til bøtta${kopi === null && !navn.includes(INNSATSFIL) ? " (bøtta har ingen innsatsfil ennå)" : ""}.`,
+  );
+  o.ut(`Steg 2 tok ut ${bygg.tall.upublisert} side(r) som ikke er publisert og ${bygg.tall.medFunn} med funn i objektnavnet. Sjekken (steg 6) og skanningen (steg 7) gikk gjennom.`);
+  if (kopiTekst !== null && kopiTekst === bygg.tekst) {
+    o.ut(`\nInnsatsfila er lik den i bøtta — ingenting å laste opp.`);
+    return EXIT_OK;
+  }
+  if (valg.dryRun) {
+    o.ut(`vil laste opp gs://${bucket}/${INNSATSFIL}\n\nTørrkjøring — ingenting er lastet opp.`);
+    return EXIT_OK;
+  }
+  if (!valg.ja) {
+    const svar = o.spør(`Laste opp ${INNSATSFIL} til gs://${bucket}? [j/N]`);
+    if (!svar || !/^\s*(j|ja|y|yes)\s*$/i.test(svar)) {
+      o.ut("Ikke bekreftet — ingenting er lastet opp.");
+      return EXIT_AVVIST;
+    }
+  }
+  const r = o.gcloud(["storage", "cp", `--content-type=${innholdstype(INNSATSFIL)}`, "-", `gs://${bucket}/${INNSATSFIL}`], Buffer.from(bygg.tekst!, "utf8"));
+  if (r.exitCode !== 0) {
+    o.feil(`Feil: opplasting av ${INNSATSFIL} feilet (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])}`);
+    return EXIT_FEILET;
+  }
+  o.ut(`lastet opp gs://${bucket}/${INNSATSFIL}\nPoden henter den ved neste poll (~2 min).`);
+  return EXIT_OK;
+}
+
+/** Hva en kjøring som ikke navngir fila, ville lastet opp, og hvorfor ikke. */
+type Innsatsutfall =
+  | { tilstand: "ingen" }
+  | { tilstand: "mangler-lokalt" }
+  | { tilstand: "ikke-lest"; grunn: string }
+  | { tilstand: "avvist"; grunn: string }
+  | { tilstand: "uendret"; tekst: string; ventende: number }
+  | { tilstand: "endret"; tekst: string; ventende: number };
+
+/**
+ * Innsatsfila slik en kjøring som ikke navngir den, bygger den for `sider`
+ * (sidesettet etter kjøringen). `ingen`: bøtta har ikke fila, så den følges
+ * ikke. Henter kopien med `gcloud storage cat`.
+ */
+function vurderFulgtInnsatsfil(bucket: string, rot: string, objekter: readonly string[], sider: readonly string[], o: Omgivelser): Innsatsutfall {
+  if (!objekter.includes(INNSATSFIL)) return { tilstand: "ingen" };
+  const lokal = lesLokalInnsatsfil(rot);
+  if ("mangler" in lokal) return { tilstand: "mangler-lokalt" };
+  if (objekter.includes(OMRÅDEKART)) return { tilstand: "avvist", grunn: OMRÅDEKART_I_BØTTA };
+  if ("avslag" in lokal) return { tilstand: "avvist", grunn: lokal.avslag };
+  const lest = lesInnsatsfil(lokal.tekst);
+  if ("avslag" in lest) return { tilstand: "avvist", grunn: `steg 1: ${parseavslagTekst(lest.avslag)}` };
+  const hentet = hentInnsatskopi(bucket, o);
+  if ("feil" in hentet) return { tilstand: "ikke-lest", grunn: `kopien i bøtta kunne ikke hentes (${hentet.feil})` };
+  const kopi = lesInnsatsfil(hentet.tekst);
+  if ("avslag" in kopi) return { tilstand: "ikke-lest", grunn: "kopien i bøtta kan ikke leses som versjon 1" };
+  const bygg = byggOgSjekk(lest.fil, { modus: "kjøring", sidesett: sider, kopi: kopi.fil, navngitt: false });
+  if (!bygg.ok) return { tilstand: "avvist", grunn: `steg ${bygg.steg}: ${bygg.grunn}` };
+  // Navnene som venter: det en navngitt kjøring ville lastet opp, men denne holder tilbake eller gir kopiens navn.
+  const navngitt = byggOgSjekk(lest.fil, { modus: "kjøring", sidesett: sider, kopi: kopi.fil, navngitt: true });
+  const ventende = navngitt.ok && navngitt.fil ? nyeNavn(navngitt.fil, kopi.fil).length : 0;
+  return { tilstand: bygg.tekst === hentet.tekst ? "uendret" : "endret", tekst: bygg.tekst!, ventende };
+}
+
+/**
+ * Halen av en kjøring som laster opp sider, og av `--synk`: innsatsfila bygges
+ * for sidesettet etter kjøringen og lastes opp sist, bare når byteene er ulik
+ * bøtta. Endrer aldri exit-koden. `objekter`: listen fra kjøringen, eller null
+ * når bøtta ikke er listet ennå.
+ */
+function følgInnsatsfil(bucket: string, rot: string, rotArg: string, objekter: string[] | null, opplastet: readonly string[], o: Omgivelser): void {
+  const lokalFinnes = finnesLokalt(path.join(rot, INNSATSFIL));
+  let navn = objekter;
+  if (navn === null) {
+    const liste = listObjekter(bucket, o);
+    if (typeof liste === "string") {
+      if (lokalFinnes) o.feil(`Innsatsfila: bøtta kunne ikke listes (${liste}), så ingen innsatsfil er lastet opp.`);
+      return;
+    }
+    navn = liste.map((x) => x.navn);
+  }
+  if (!navn.includes(INNSATSFIL)) {
+    if (!lokalFinnes) return;
+    if (navn.includes(OMRÅDEKART)) o.ut(`\nInnsatsfila: ${OMRÅDEKART_I_BØTTA}, så ${INNSATSFIL} lastes ikke opp.`);
+    else o.ut(`\nInnsatsfila: bøtta har ingen ${INNSATSFIL}, så den følger ikke med. Første opplasting skjer ved navn: ${navngittKommando(rotArg, bucket)}`);
+    return;
+  }
+  const u = vurderFulgtInnsatsfil(bucket, rot, navn, sidesettEtter(navn, opplastet), o);
+  skrivInnsatsutfall(u, bucket, rotArg, o, true);
+}
+
+/** Linjene for innsatsfila i en kjøring som ikke navngir den. `last`: last opp når den er endret. */
+function skrivInnsatsutfall(u: Innsatsutfall, bucket: string, rotArg: string, o: Omgivelser, last: boolean): void {
+  if (u.tilstand === "ingen") return;
+  if (u.tilstand === "mangler-lokalt") {
+    o.ut(`\nInnsatsfila: bøtta har ${INNSATSFIL}, men wiki-roten har ingen, så ingen innsatsfil er lastet opp.`);
+    return;
+  }
+  if (u.tilstand === "ikke-lest") {
+    o.ut(`\nInnsatsfila: ${u.grunn}, så ingen innsatsfil er lastet opp. Neste forsøk er en opplasting ved navn: ${navngittKommando(rotArg, bucket)}`);
+    return;
+  }
+  if (u.tilstand === "avvist") {
+    o.ut(`\nInnsatsfila: avvist — ${u.grunn}. Sidene er ikke berørt.`);
+    return;
+  }
+  if (u.tilstand === "uendret") o.ut(`\nInnsatsfila: lik bøtta, lastes ikke opp.`);
+  else if (!last) o.ut(`\nvil laste opp gs://${bucket}/${INNSATSFIL} (innsatsfila)`);
+  else {
+    const r = o.gcloud!(["storage", "cp", `--content-type=${innholdstype(INNSATSFIL)}`, "-", `gs://${bucket}/${INNSATSFIL}`], Buffer.from(u.tekst, "utf8"));
+    if (r.exitCode === 0) o.ut(`\nInnsatsfila: lastet opp gs://${bucket}/${INNSATSFIL}`);
+    else o.feil(`Innsatsfila: opplastingen feilet (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])} — --status viser om den er endret.`);
+  }
+  skrivVentendeNavn(u.ventende, rotArg, bucket, o);
+}
+
+/** Linjen med navnene som venter og kommandoen som sender dem; ingen linje ved 0. */
+function skrivVentendeNavn(ventende: number, rotArg: string, bucket: string, o: Omgivelser): void {
+  if (ventende > 0) o.ut(`Innsatsfila: ${ventende} navn venter på en opplasting ved navn: ${navngittKommando(rotArg, bucket)}`);
+}
+
+/**
+ * Etter slettingene i `--fjern`: bøttas kopi uten de slettede sidene (NFC),
+ * steg 4–7, og opplasting når byteene er ulik kopien, eller sletting når ingen
+ * innsats er igjen. Skriver på egne linjer, aldri «Feil: sletting av …», og
+ * endrer aldri exit-koden. Når listen lykkes, gir en bøtte uten kopi ingen
+ * linje: fagwikiens bøtte har aldri fila. Når listen feiler, gir også en bøtte
+ * som aldri har hatt fila, den ene linjen om at ingenting er sjekket.
+ *
+ * Linjene sier bare det kjøringen vet: etter et kall som feilet, at kallet
+ * feilet, aldri hva fila i bøtta nå er; etter et avslag, at ingenting er lastet
+ * opp. Rådet lover ingenting: en --synk fra en annen wikis rot erstatter fila
+ * med en tom, og en opplasting ved navn tar navnene fra den lokale fila, så den
+ * kan erstatte en kopi som --synk avviser. Kommandoene er hele, navngir bøtta
+ * og har en rot som ikke finnes (`/sti/til/wiki-roten`), så en innliming uten
+ * å bytte den feiler før gcloud.
+ */
+function innsatsfilEtterFjern(bucket: string, slettet: readonly string[], o: Omgivelser): void {
+  if (slettet.length === 0 || slettet.some((s) => nfc(s) === INNSATSFIL)) return;
+  const RÅD =
+    `Neste steg er en synk fra wiki-roten denne bøtta er publisert fra, som selv skriver om innsatsfila ble lastet opp eller hvorfor ikke: ${kommando(["--synk", "--bucket", bucket, "--", ROT_PLASSHOLDER])}` +
+    ` — avviser den fila, er neste forsøk en opplasting ved navn: ${navngittKommando(ROT_PLASSHOLDER, bucket)}`;
+  const KAN_NEVNE = "så fila i bøtta kan fortsatt nevne de slettede sidene.";
+  const liste = listObjekter(bucket, o);
+  if (typeof liste === "string") {
+    // Uten listen vet kjøringen ikke om bøtta har fila; fagwikiens bøtte har den aldri.
+    o.feil(`Innsatsfila: bøtta kunne ikke listes (${liste}), så det er ikke sjekket om en ${INNSATSFIL} der fortsatt nevner de slettede sidene. Har bøtta en: ${RÅD}`);
+    return;
+  }
+  if (!liste.some((x) => x.navn === INNSATSFIL)) return;
+  const hentet = hentInnsatskopi(bucket, o);
+  if ("feil" in hentet) {
+    o.feil(`Innsatsfila: kopien kunne ikke hentes (${hentet.feil}), så det er ikke sjekket om den fortsatt nevner de slettede sidene. ${RÅD}`);
+    return;
+  }
+  const kopi = lesInnsatsfil(hentet.tekst);
+  if ("avslag" in kopi) {
+    o.ut(`Innsatsfila: kopien i bøtta kan ikke leses som versjon 1 og er latt være som den er.`);
+    return;
+  }
+  const bygg = byggOgSjekk(kopi.fil, { modus: "fjern", slettet });
+  if (!bygg.ok) {
+    o.feil(`Innsatsfila: avvist (steg ${bygg.steg}: ${bygg.grunn}), så ingenting er lastet opp, og fila i bøtta kan fortsatt nevne de slettede sidene. ${RÅD}`);
+    return;
+  }
+  if (bygg.fil === null) {
+    const r = o.gcloud!(["storage", "rm", `gs://${bucket}/${INNSATSFIL}`]);
+    if (r.exitCode === 0) o.ut(`Innsatsfila: ingen innsats er igjen, så gs://${bucket}/${INNSATSFIL} er slettet.`);
+    else o.feil(`Innsatsfila: ingen innsats er igjen, men fila kunne ikke slettes (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])}. Finnes den fortsatt, slett den med: ${kommando(["--fjern", "--bucket", bucket, "--", INNSATSFIL])}`);
+    return;
+  }
+  if (bygg.tekst === hentet.tekst) {
+    o.ut(`Innsatsfila: nevner ingen av de slettede sidene, uendret.`);
+    return;
+  }
+  const r = o.gcloud!(["storage", "cp", `--content-type=${innholdstype(INNSATSFIL)}`, "-", `gs://${bucket}/${INNSATSFIL}`], Buffer.from(bygg.tekst!, "utf8"));
+  if (r.exitCode === 0) o.ut(`Innsatsfila: gs://${bucket}/${INNSATSFIL} er lastet opp uten de slettede sidene.`);
+  else o.feil(`Innsatsfila: opplastingen feilet (exit ${r.exitCode}): ${maskerGcloud(r.stderr, [])}, ${KAN_NEVNE} ${RÅD}`);
 }
 
 // ── Status og synk ───────────────────────────────────────────────
@@ -1885,6 +2722,17 @@ export interface SideStatus {
   advarsler: string[];
 }
 
+/** Innsatsfila i `--status`: ingen rad i `sider`, som muninn leser som sider. */
+export type InnsatsTilstand = "uendret" | "endret" | "avvist" | "mangler-lokalt" | "ikke-lest";
+
+export interface InnsatsfilStatus {
+  tilstand: InnsatsTilstand;
+  /** Innsatser og tidligere innsatser en opplasting ved navn ville lagt til eller gitt nytt navn. 0 når fila ikke er bygget. */
+  ventendeNavn: number;
+  /** Grunnen ved `avvist` og `ikke-lest`, uten verdier fra fila; ellers null. */
+  grunn: string | null;
+}
+
 export interface Status {
   bøtte: string;
   sider: SideStatus[];
@@ -1892,10 +2740,13 @@ export interface Status {
   foreldreløse: string[];
   /** Datafiler i bøtta som ingen lest side viser, når en fulgt .md- eller .mdx-side ikke er `uendret`, maskert. */
   muligensForeldreløse: string[];
+  /** Innsatsfila, eller null når bøtta ikke har den (da følges den ikke). */
+  innsatsfil: InnsatsfilStatus | null;
 }
 
 interface StatusResultat {
   status: Status;
+  innsats: Innsatsutfall;
   /** De lokale stiene (umaskert) til sidene som er endret og har noe å laste opp, til `--synk`. */
   endredeObjekter: string[];
   /**
@@ -1988,6 +2839,10 @@ function lagStatus(bucket: string, rot: string, tillatIdent: boolean, o: Omgivel
     k.vurderinger.filter((v) => v.avslag.length === 0),
     objekter.map((x) => x.navn),
   );
+  avvisKartVedInnsatsfil(
+    k.vurderinger.filter((v) => v.avslag.length === 0),
+    objekter.map((x) => x.navn),
+  );
   k.avvisDatafilerUtenSide();
 
   /** Legger filen til `endredeFiler` når byteene publiseringen ville lastet opp, er ulik bøtta. Gir true da. */
@@ -2059,13 +2914,30 @@ function lagStatus(bucket: string, rot: string, tillatIdent: boolean, o: Omgivel
   sider.sort((a, b) => (a.objekt < b.objekt ? -1 : a.objekt > b.objekt ? 1 : 0));
 
   const maskert = [...uten, ...foreldreløsHtml].sort().map((n) => visningsnavn(n));
+  const navn = objekter.map((x) => x.navn);
+  // Bygd som `--synk` bygger den: for sidesettet etter opplastingene synken ville gjort, med samme utvalg.
+  let synkLaster: string[] = [];
+  if (navn.includes(INNSATSFIL) && endredeObjekter.length > 0) {
+    const sk = vurderKjøring(rot, rot, endredeObjekter, tillatIdent, false);
+    synkLaster = opplastesVedSuksess(sk, velgOpplasting(sk, navn, md5));
+  }
+  const innsats = vurderFulgtInnsatsfil(bucket, rot, navn, sidesettEtter(navn, synkLaster), o);
   return {
     status: {
       bøtte: bucket,
       sider: sider.map(({ objekt: _, ...s }) => s),
       foreldreløse: ikkeUendret > 0 ? [] : maskert,
       muligensForeldreløse: ikkeUendret > 0 ? maskert : [],
+      innsatsfil:
+        innsats.tilstand === "ingen"
+          ? null
+          : {
+              tilstand: innsats.tilstand,
+              ventendeNavn: "ventende" in innsats ? innsats.ventende : 0,
+              grunn: "grunn" in innsats ? innsats.grunn : null,
+            },
     },
+    innsats,
     endredeObjekter,
     bareSlettet,
     md5,
@@ -2103,16 +2975,25 @@ function skrivStatus(r: StatusResultat, rotArg: string, hint: Valg | null, o: Om
     for (const f of status.muligensForeldreløse) o.ut(`MULIG FORELDRELØS ${f}`);
     o.ut(`  ${stor(FJERN_RÅD)}.`);
   }
+  if (status.innsatsfil) {
+    const i = status.innsatsfil;
+    const venter = i.ventendeNavn > 0 ? `, ${i.ventendeNavn} navn venter på en opplasting ved navn` : "";
+    o.ut(`\nINNSATSFIL     ${INNSATSFIL}: ${i.tilstand}${venter}`);
+    if (i.grunn) o.ut(`    ${i.tilstand === "avvist" ? "avslag" : "advarsel"}: ${i.grunn}`);
+  }
   const antall = (t: Tilstand) => status.sider.filter((s) => s.tilstand === t).length;
   const mulige = status.muligensForeldreløse.length > 0 ? `, ${status.muligensForeldreløse.length} mulig foreldreløs(e)` : "";
   o.ut(
     `\nOppsummering: ${antall("uendret")} uendret, ${antall("endret")} endret, ${antall("avvist")} avvist, ` +
       `${antall("mangler-lokalt")} mangler lokalt, ${status.foreldreløse.length} foreldreløs(e) datafil(er)${mulige}.`,
   );
-  if (hint && r.endredeObjekter.length > 0) {
-    const flagg = [...(hint.tillatIdent ? ["--tillat-ident"] : []), ...(hint.bucket !== undefined ? ["--bucket", hint.bucket] : [])];
+  if (hint && (r.endredeObjekter.length > 0 || status.innsatsfil?.tilstand === "endret")) {
+    // Når bøtta har innsatsfila, kan synken laste den opp: kommandoen navngir da bøtta statusen leste, uansett hvor den kom fra.
+    const bøtte = status.innsatsfil !== null ? status.bøtte : hint.bucket;
+    const flagg = [...(hint.tillatIdent ? ["--tillat-ident"] : []), ...(bøtte !== undefined ? ["--bucket", bøtte] : [])];
     o.ut(`Synk de endrede med: ${kommando(["--synk", ...flagg, "--", rotArg])}`);
   }
+  if (hint && (status.innsatsfil?.ventendeNavn ?? 0) > 0) o.ut(`Send navnene som venter, med: ${navngittKommando(rotArg, status.bøtte)}`);
 }
 
 function synk(valg: Valg, bucket: string, rot: string, rotArg: string, o: Omgivelser): number {
@@ -2130,7 +3011,15 @@ function synk(valg: Valg, bucket: string, rot: string, rotArg: string, o: Omgive
     o.ut(`  ${stor(FJERN_RÅD)}.`);
   }
   if (r.endredeObjekter.length === 0) {
-    o.ut(r.bareSlettet.length > 0 ? "\nIngenting å synke: ingen endret side har noe å laste opp." : "\nIngenting å synke: ingen fulgt side er endret.");
+    if (r.innsats.tilstand === "endret") {
+      // Bare innsatsfila er ulik bøtta: den lastes opp alene.
+      o.ut("\nIngen fulgt side har noe å laste opp; innsatsfila er endret.");
+      skrivInnsatsutfall(r.innsats, bucket, rotArg, o, !valg.dryRun);
+    } else {
+      o.ut(r.bareSlettet.length > 0 ? "\nIngenting å synke: ingen endret side har noe å laste opp." : "\nIngenting å synke: ingen fulgt side er endret.");
+      // Fila er lik bøtta, men navn venter: kommandoen som sender dem, som i en kjøring som laster opp sider.
+      if (r.innsats.tilstand === "uendret") skrivVentendeNavn(r.innsats.ventende, rotArg, bucket, o);
+    }
     o.ut(
       valg.dryRun
         ? `\nOppsummering: 0 klar(e), ${info.avvistIStatus} avvist, ${info.manglerLokalt} mangler lokalt.`
@@ -2139,7 +3028,10 @@ function synk(valg: Valg, bucket: string, rot: string, rotArg: string, o: Omgive
     return info.avvistIStatus > 0 ? EXIT_AVVIST : EXIT_OK;
   }
   o.ut(`\nSynker ${r.endredeObjekter.length} endret(e) side(r):\n`);
-  return publiser(valg, bucket, rot, rot, r.endredeObjekter, o, info);
+  const kode = publiser(valg, bucket, rot, rot, rotArg, r.endredeObjekter, o, info);
+  // Tørrkjøringen lister innsatsfila som en endret side; den virkelige kjøringen bygger den i publiser, etter sidene.
+  if (valg.dryRun) skrivInnsatsutfall(r.innsats, bucket, rotArg, o, false);
+  return kode;
 }
 
 export function kjør(argv: string[], o: Omgivelser): number {
@@ -2175,7 +3067,23 @@ export function kjør(argv: string[], o: Omgivelser): number {
     return EXIT_OK;
   }
   if (valg.synk) return synk(valg, bucket, rot, rotArg!, o);
-  return publiser(valg, bucket, rot, oppgitt, stier, o);
+  // Innsatsfila navngitt: den første opplastingen, og måten et nytt navn godtas på. Den navngis alene.
+  const navngitt = stier.some((s) => {
+    const r = relUnder(rot, oppgitt, s);
+    return typeof r !== "string" && r.rel.normalize("NFC") === INNSATSFIL;
+  });
+  if (navngitt && stier.length > 1) {
+    o.feil(`Feil: ${INNSATSFIL} navngis alene, uten sider i samme kommando`);
+    o.feil(BRUK);
+    return EXIT_BRUK;
+  }
+  if (navngitt) return publiserInnsatsfil(valg, bucket, rot, o);
+  if (valg.ja) {
+    o.feil(`Feil: --ja gjelder bare --fjern og en kjøring som navngir ${INNSATSFIL}`);
+    o.feil(BRUK);
+    return EXIT_BRUK;
+  }
+  return publiser(valg, bucket, rot, oppgitt, rotArg!, stier, o);
 }
 
 function lesVars(): Record<string, unknown> {
