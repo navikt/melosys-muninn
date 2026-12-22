@@ -58,7 +58,7 @@ jobs:
   step-zero:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # vars-step-zero.json is NOT covered by deploy.yml's guard — that one
       # reads vars.json. Without this check the placeholder reaches the
