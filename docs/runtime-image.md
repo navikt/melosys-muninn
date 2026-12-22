@@ -37,7 +37,9 @@ europe-north1-docker.pkg.dev/nais-management-233d/teammelosys/dhi-bun
 `imagetools create` copies the multi-platform index by digest, so the mirrored
 digest equals the upstream one. To move to a new DHI release:
 
-1. Sign in to Docker Hub on your workstation (`docker login dhi.io`).
+1. Sign in to both registries on your workstation: `docker login dhi.io`, and
+   GAR with an account that can write to it (`gcloud auth login`, then
+   `gcloud auth configure-docker europe-north1-docker.pkg.dev`).
 2. Resolve the new digests:
 
    ```sh
@@ -45,12 +47,13 @@ digest equals the upstream one. To move to a new DHI release:
    docker buildx imagetools inspect dhi.io/bun:1-dev --format '{{.Manifest.Digest}}'
    ```
 
-3. Mirror each digest under a tag that names the Bun and Debian versions:
+3. Mirror each digest under a tag that names the Bun and Debian versions, for
+   example `1.4.2-debian13.7`:
 
    ```sh
    G=europe-north1-docker.pkg.dev/nais-management-233d/teammelosys/dhi-bun
-   docker buildx imagetools create -t "$G:<bun>-debian13"     dhi.io/bun:1@<runtime digest>
-   docker buildx imagetools create -t "$G:<bun>-debian13-dev" dhi.io/bun:1-dev@<build digest>
+   docker buildx imagetools create -t "$G:<bun>-debian<debian>"     dhi.io/bun:1@<runtime digest>
+   docker buildx imagetools create -t "$G:<bun>-debian<debian>-dev" dhi.io/bun:1-dev@<build digest>
    ```
 
 4. Update both `FROM` lines in the Dockerfile of the image you are moving and
@@ -61,6 +64,10 @@ digest equals the upstream one. To move to a new DHI release:
    `build/trivy-unntak-yggdrasil.json`); the other keeps its pins until it is
    moved on purpose. The yggdrasil image is described in
    [yggdrasil.md](yggdrasil.md).
+5. If the new base carries the fix for every listed finding, empty that image's
+   exception list and set `baseHarFiksene: true` for it in
+   `scripts/deploy-trivy-unntak-vakt.test.ts`. If it fixes only some of them,
+   remove only those entries and adjust the test's expected findings.
 
 The mirror does not update itself. Until a digest updater and a daily rescan
 exist (PR 2b in the mimir plan), a new CVE in a base package surfaces only on
@@ -123,8 +130,9 @@ the workflow's. Explain a difference per CVE, not in total.
 
 ## Accepted findings with a fix
 
-A fixable High that cannot be cleared by re-pinning can be accepted for a
-limited time in `build/trivy-unntak.json`. Only a fixable High can be accepted:
+A fixable High that re-pinning cannot clear, or cannot clear yet (one bridge
+renewal, below), can be accepted for a limited time in
+`build/trivy-unntak.json`. Only a fixable High can be accepted:
 a Critical always blocks, even when its CVE and package are listed. Each entry
 names one CVE, the exact packages it covers, an `until` date (UTC, inclusive)
 and a reason. `build/trivy-vurdering.jq` applies the list in the scan step; it
@@ -137,15 +145,25 @@ unexpired entry. Every other finding blocks as before.
 - `until` may be at most 60 days after the day the deploy runs. A longer date, a
   missing field or a file that does not parse stops the deploy.
 - An expired entry exempts nothing, so the next deploy stops again. Renew it
-  with fresh evidence, or re-pin.
+  with fresh evidence, or re-pin. When a DHI image already carries the fix, an
+  entry may be renewed once, as a bridge while the digest is moved; after that,
+  re-pin.
 - Remove the entry when you re-pin to a base that carries the fix.
 
 The run log prints each exempted finding as `accepted until <date>: …`.
 
 | CVE | Packages | Until | Evidence |
 |---|---|---|---|
-| CVE-2026-107494, CVE-2026-124709 | `openssl`, `libssl3t64`, `openssl-provider-legacy` 3.5.7 (fix 3.5.10; `dhi.io/bun:1` ships 3.5.9) | 2027-01-06 | [melosys-muninn#30](https://github.com/navikt/melosys-muninn/pull/30) |
-| CVE-2026-136270 | `libc6` 2.41-12+deb13u4 (fix deb13u6; `dhi.io/bun:1` ships deb13u5, checked 2026-12-09). Needs an AT_SECURE program (for example setuid, setgid, file capabilities or an LSM exec transition); the image has no setuid, setgid or file-capability file and runs as user 65532 | 2027-01-06 | [melosys-muninn#39](https://github.com/navikt/melosys-muninn/pull/39) |
+| CVE-2026-107494, CVE-2026-124709 | `openssl`, `libssl3t64`, `openssl-provider-legacy` 3.5.7 (fix 3.5.10) | 2027-02-17 | [melosys-muninn#30](https://github.com/navikt/melosys-muninn/pull/30), renewed in [#46](https://github.com/navikt/melosys-muninn/pull/46) |
+| CVE-2026-136270 | `libc6` 2.41-12+deb13u4 (fix deb13u6). Needs an AT_SECURE program (for example setuid, setgid, file capabilities or an LSM exec transition); the image has no setuid, setgid or file-capability file and does not run as root | 2027-02-17 | [melosys-muninn#39](https://github.com/navikt/melosys-muninn/pull/39), renewed in [#46](https://github.com/navikt/melosys-muninn/pull/46) |
+
+On 2026-12-19 the newest DHI base carried all three fixes: `dhi.io/bun:1`
+(`sha256:6dcf2789b68265c1405124837b05987f3d7ad1fcdb3dc9ed03356cd3683a9ec9`,
+bun 1.4.5) and `dhi.io/bun:1-dev`
+(`sha256:34d7884b7e82015c92890a47205505debedac232d9dc51f9ce19fbcdada1ad89`)
+have openssl 3.5.10 and libc6 deb13u6. The entries are a bridge until the
+digests are moved ([The mirror in GAR](#the-mirror-in-gar)). From 2027-02-18
+they exempt nothing, and every deploy on the old base stops, rollbacks included.
 
 ## Debugging a pod without a shell
 

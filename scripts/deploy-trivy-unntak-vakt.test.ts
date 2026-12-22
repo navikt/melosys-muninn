@@ -16,9 +16,11 @@ function utdragFra(arbeidsflyt: string) {
   const steg = yml.slice(yml.indexOf("- name: Scan the pushed image; stop on Critical and fixable High"));
   return steg.slice(steg.indexOf("EVAL=$(jq"), steg.indexOf(slutt) + slutt.length);
 }
+// `baseHarFiksene`: true når bildets base er flyttet til en DHI-utgave med
+// fiksene. Da skal lista være tom. Bildene flyttes hver for seg.
 const ARBEIDSFLYTER = [
-  { arbeidsflyt: "deploy.yml", listenavn: "trivy-unntak.json" },
-  { arbeidsflyt: "deploy-yggdrasil.yml", listenavn: "trivy-unntak-yggdrasil.json" },
+  { arbeidsflyt: "deploy.yml", listenavn: "trivy-unntak.json", baseHarFiksene: false },
+  { arbeidsflyt: "deploy-yggdrasil.yml", listenavn: "trivy-unntak-yggdrasil.json", baseHarFiksene: false },
 ].map((a) => {
   const utdrag = utdragFra(a.arbeidsflyt);
   return { ...a, utdrag, skall: utdrag.replace(/^ {10}/gm, "") };
@@ -198,19 +200,23 @@ describe.skipIf(!harVerktøy).each(ARBEIDSFLYTER)("$arbeidsflyt: trivy-unntak", 
     expect(r.ut).toContain('today "" is not a YYYY-MM-DD date');
   });
 
-  test("den innsjekkede lista er gyldig 2026-12-07 og slipper gjennom kjøringens seks funn", () => {
+  test("den innsjekkede lista er tom når basen har fiksene, ellers slipper den gjennom basens sju funn fra 2026-12-19 til og med 2027-02-17", () => {
     const liste = JSON.parse(readFileSync(path.join(rot, "build", a.listenavn), "utf8"));
-    const r = kjør(a, rapport(KJØRINGEN), liste);
-    expect(r.kode).toBe(0);
-    expect(r.godtatt).toHaveLength(6);
-  });
-
-  test("den innsjekkede lista slipper gjennom libc6 CVE-2026-136270 til 2027-01-06", () => {
-    const liste = JSON.parse(readFileSync(path.join(rot, "build", a.listenavn), "utf8"));
+    if (a.baseHarFiksene) {
+      expect(liste).toEqual([]);
+      return;
+    }
     const libc = funn("HIGH", "libc6", "CVE-2026-136270", "2.41-12+deb13u6");
-    const r = kjør(a, rapport([...KJØRINGEN, libc]), liste, "2026-12-09");
-    expect(r.kode).toBe(0);
-    expect(r.godtatt).toContain("accepted until 2027-01-06: HIGH libc6 1.0 CVE-2026-136270 fixed in 2.41-12+deb13u6");
+    const alle = rapport([...KJØRINGEN, libc]);
+    // 2027-01-07 er dagen etter at de første unntakene gikk ut.
+    for (const idag of ["2026-12-19", "2027-01-07", "2027-02-17"]) {
+      const r = kjør(a, alle, liste, idag);
+      expect(r.kode).toBe(0);
+      expect(r.godtatt).toHaveLength(7);
+    }
+    const etter = kjør(a, alle, liste, "2027-02-18");
+    expect(etter.kode).toBe(1);
+    expect(etter.ut).toContain("::error::7 Critical or fixable High finding(s)");
   });
 });
 

@@ -84,7 +84,7 @@ yggdrasil's `scripts/nais-entrypoint.ts`: adopt `DB_URL`, migrate, check the
 migration ledger, serve.
 
 To move the base image, follow `docs/runtime-image.md`, "The mirror in GAR",
-and edit only `build/Dockerfile.yggdrasil`.
+and of the two Dockerfiles edit only `build/Dockerfile.yggdrasil`.
 
 ## What the deploy checks
 
@@ -124,19 +124,21 @@ At the time of writing that is `hono` and `@hono/node-server` (npm) and
 `libc6`.
 
 The two openssl findings with a fix (CVE-2026-107494, CVE-2026-124709) are
-listed in `build/trivy-unntak-yggdrasil.json` until 2027-01-06. Both are in
+listed in `build/trivy-unntak-yggdrasil.json` until 2027-02-17. Both are in
 OpenSSL's QUIC code. Unlike muninn, this image does load the system OpenSSL:
-`git-remote-https` uses libcurl, which uses OpenSSL for TLS. git asks libcurl
-for HTTP/1.1 or HTTP/2 over TCP and never enables HTTP/3 or Alt-Svc, so no QUIC
-connection is opened. Remove the entries when the base moves to a DHI release
-with openssl 3.5.10.
+`git-remote-https` uses libcurl, which uses OpenSSL for TLS and can do HTTP/3.
+git asks libcurl for HTTP/1.1 or HTTP/2 over TCP and never enables HTTP/3 or
+Alt-Svc, so no QUIC connection is opened. Remove the entries when the base
+moves to a DHI release with openssl 3.5.10.
 
 The `libc6` High finding CVE-2026-136270 (fixed in 2.41-12+deb13u6) is listed
-in `build/trivy-unntak-yggdrasil.json` until 2027-01-06, as in muninn's
+in `build/trivy-unntak-yggdrasil.json` until 2027-02-17, as in muninn's
 `build/trivy-unntak.json` (`docs/runtime-image.md`). It needs a program the kernel runs with AT_SECURE,
 for example setuid, setgid, file capabilities or an LSM exec transition. The
-image has no setuid, setgid or file-capability file and runs as user 65532.
-Remove the entry when the base moves to a DHI release with libc6 deb13u6.
+image has no setuid, setgid or file-capability file and does not run as root.
+Remove the entry when the base moves to a DHI release with libc6 deb13u6. The
+newest DHI base carried this fix and the openssl one on 2026-12-19
+(`docs/runtime-image.md`, "Accepted findings with a fix").
 
 ## First deploy
 
