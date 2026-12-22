@@ -339,7 +339,7 @@ jobs:
         env:
           CLUSTER: ${{ inputs.cluster }}
           TIMEOUT: 95m
-          RESOURCE: deploy/nais/yggdrasil/app.yaml
+          RESOURCE: deploy/nais/yggdrasil/app.yaml,deploy/nais/yggdrasil/varsler.yaml
           VARS: deploy/nais/yggdrasil/vars.json
           # The same digest reference every check above pulled and scanned.
           IMAGE: ${{ steps.docker-push.outputs.image }}

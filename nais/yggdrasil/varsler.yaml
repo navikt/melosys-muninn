@@ -1,0 +1,51 @@
+# Alerts for melosys-yggdrasil, applied by deploy-yggdrasil.yml together with
+# app.yaml. The notes in nais/varsler.yaml (the backslash, the restart
+# conditions, what a missing series does) hold here too.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ app_name }}-varsler
+  namespace: {{ namespace }}
+  labels:
+    team: {{ team }}
+spec:
+  groups:
+    - name: {{ app_name }}
+      rules:
+        # The slowest startup loop here: 10 + 30 x 10 = 310 s (app.yaml), up to
+        # 30 s to stop and at most 300 s of back-off, about 5 an hour.
+        - alert: MelosysYggdrasilStarterPaaNytt
+          expr: >-
+            max by (namespace, pod, container) (
+            increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[1h]) > 2.5
+            or (increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[6h]) > 3.5 and increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[2h]) > 0)
+            )
+            and max by (namespace, pod, container) ({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"})
+          keep_firing_for: 2h
+          labels:
+            namespace: {{ namespace }}
+            severity: warning
+          annotations:
+            summary: "Containeren \{{ $labels.container }} i {{ app_name }} starter på nytt igjen og igjen"
+            consequence: "Melosys-boten kan mangle kodeverktøyene. Chat og fagwiki virker."
+            action: "Les loggen fra før siste omstart: `kubectl --context prod-gcp -n {{ namespace }} logs \{{ $labels.pod }} -c \{{ $labels.container }} --previous`. Resten av stegene, også tilbakerulling, står i lenken. Varselet kan stå i opptil fire timer etter siste omstart."
+            runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"
+        # Recreate stops the old pod first, and the new one is not ready until
+        # every repo is indexed. The deploy steps that rolled out a new image
+        # took 14, 16 and 28 minutes (December 2026), so 45m is silent for
+        # those. A full index can take up to 95 (TIMEOUT in
+        # deploy-yggdrasil.yml) and then gives one alert. Nothing here tells a
+        # deploy from an outage, so a redeploy never ends the alert.
+        - alert: MelosysYggdrasilIngenKlarPod
+          expr: >-
+            max by (namespace, deployment) (kube_deployment_status_replicas_available{namespace="{{ namespace }}", deployment="{{ app_name }}"}) == 0
+            or absent(kube_deployment_status_replicas_available{namespace="{{ namespace }}", deployment="{{ app_name }}"})
+          for: 45m
+          labels:
+            namespace: {{ namespace }}
+            severity: warning
+          annotations:
+            summary: "{{ app_name }} har ikke hatt en klar pod på 45 minutter, eller målingen mangler"
+            consequence: "Er poden nede, mangler Melosys-boten kodeverktøyene. Chat og fagwiki virker."
+            action: "Se hva som gjelder: `kubectl --context prod-gcp -n {{ namespace }} get deploy,pod -l app={{ app_name }}`. Har deploymenten READY 1/1, er appen klar, og bare målingen mangler. Etter en deploy som bygger hele indeksen på nytt, er ett varsel ventet, og det slutter når poden er klar. Ellers: følg stegene i lenken."
+            runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"

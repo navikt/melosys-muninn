@@ -498,7 +498,7 @@ jobs:
       # nothing compares: the bot's `baseUrl` (twice — project and region), the
       # manifest's `gcp.permissions`, the manifest's `VERTEX_PROJECT_ID` /
       # `VERTEX_REGION`, and the egress host. nais VARS templating rewrites only
-      # the file passed as RESOURCE, so it never touches `bots/`.
+      # the files passed as RESOURCE, so it never touches `bots/`.
       #
       # A project mismatch means `roles/aiplatform.user` is granted on one
       # project while every turn calls another: Google answers 403, the
@@ -1112,7 +1112,7 @@ jobs:
         uses: nais/deploy/actions/deploy@v2
         env:
           CLUSTER: ${{ inputs.cluster }}
-          RESOURCE: deploy/nais/app.yaml
+          RESOURCE: deploy/nais/app.yaml,deploy/nais/varsler.yaml
           VARS: deploy/nais/vars.json
           # The same digest reference every check above pulled and scanned.
           # Without this line `app.yaml`'s `image: {{ image }}` renders

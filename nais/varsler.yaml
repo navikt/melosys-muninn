@@ -1,0 +1,66 @@
+# Alerts for melosys-muninn, applied by deploy.yml together with app.yaml.
+# What each one means and how to change the channel: README.md, "Alerts".
+#
+# nais/deploy fills this file in before Prometheus sees it. A Prometheus
+# template therefore needs a backslash in front of its braces, as below;
+# without it the value is silently empty in Slack.
+# scripts/varsler-promtool.ts tests the expressions.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ app_name }}-varsler
+  namespace: {{ namespace }}
+  labels:
+    team: {{ team }}
+spec:
+  groups:
+    - name: {{ app_name }}
+      rules:
+        # Three restarts in an hour, or four in six hours with one in the last
+        # two. The slowest crash loop is a container that never passes the
+        # startup probe: 20 + 30 x 5 = 170 s (app.yaml), up to 30 s to stop,
+        # then a back-off of at most 300 s, so about 7 an hour. increase()
+        # extrapolates, so 2 restarts can read as 2.03: hence 2.5 and 3.5.
+        # Both conditions come and go between restarts; keep_firing_for bridges
+        # that up to one restart every two hours. It also bridges a redeploy into
+        # the same fault, but only up to one restart every 30 minutes; at one an
+        # hour the alert is gone for two hours. The last line ends the condition
+        # when the pod is gone.
+        # Every container in the pod counts; texas is an init container that
+        # keeps running, with its own metric. Kubernetes uses no vowels in a
+        # pod's two suffixes, so the Naisjob `-provision-…` does not match.
+        - alert: MelosysMuninnStarterPaaNytt
+          expr: >-
+            max by (namespace, pod, container) (
+            increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[1h]) > 2.5
+            or (increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[6h]) > 3.5 and increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[2h]) > 0)
+            )
+            and max by (namespace, pod, container) ({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"})
+          keep_firing_for: 2h
+          labels:
+            namespace: {{ namespace }}
+            severity: warning
+          annotations:
+            summary: "Containeren \{{ $labels.container }} i {{ app_name }} starter på nytt igjen og igjen"
+            consequence: "Svar som er underveis, går tapt, og innloggingen kan svikte. Rett etter en deploy svarer den gamle poden fortsatt, men den nye versjonen er ikke ute."
+            action: "Les loggen fra før siste omstart: `kubectl --context prod-gcp -n {{ namespace }} logs \{{ $labels.pod }} -c \{{ $labels.container }} --previous`. Resten av stegene, også tilbakerulling, står i lenken. Varselet kan stå i opptil fire timer etter siste omstart."
+            runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"
+        # 0 covers an unready pod and a Deployment scaled to zero; absent()
+        # covers a Deployment that is gone, and a metric that is missing while
+        # the app runs, which the text therefore says. A surge rollout
+        # keeps the old pod available, so it never gets here. 5m leaves room
+        # for a pod moved to another node: 170 s of startup probe (above) plus
+        # a readiness probe interval of 10 s.
+        - alert: MelosysMuninnIngenKlarPod
+          expr: >-
+            max by (namespace, deployment) (kube_deployment_status_replicas_available{namespace="{{ namespace }}", deployment="{{ app_name }}"}) == 0
+            or absent(kube_deployment_status_replicas_available{namespace="{{ namespace }}", deployment="{{ app_name }}"})
+          for: 5m
+          labels:
+            namespace: {{ namespace }}
+            severity: critical
+          annotations:
+            summary: "{{ app_name }} har ikke hatt en klar pod på fem minutter, eller målingen mangler"
+            consequence: "Er poden nede, når ingen chatten eller wikiene."
+            action: "Se hva som gjelder: `kubectl --context prod-gcp -n {{ namespace }} get deploy,pod -l app={{ app_name }}`. Har deploymenten READY 1/1, er appen klar, og bare målingen mangler. Ellers: følg stegene i lenken."
+            runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"
