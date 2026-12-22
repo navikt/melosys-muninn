@@ -1,0 +1,356 @@
+name: trivy-vakt
+
+# Weekly Trivy scan of the two images that are DEPLOYED, with the deploy gate's
+# scanner, rules (build/trivy-vurdering.jq) and exception lists. The deploy
+# scans only when somebody deploys; this finds what was published since.
+#
+# One issue per app when the deploy gate would now stop on its image, when an
+# exception ends within 14 days or has ended, or when another deploy may have
+# changed the running image. An open issue is updated, never duplicated, and
+# closed by a clean scan of an image that is known to be the running one. The
+# issue says that there are findings; which ones stays in this run's log, where
+# deploy.yml also prints them (docs/runtime-image.md, "The weekly scan").
+#
+# A green run means the scan ran. Anything that stops it, an empty report
+# included, makes the job red, and the issue says since when the app has not
+# been scanned. A scan whose issue could not be updated is red too. Tested by scripts/trivy-vakt.test.ts.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+# Two runs at once could both find no open issue and both open one.
+concurrency:
+  group: trivy-vakt
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  # The same pin as deploy.yml.
+  TRIVY_IMAGE: aquasec/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969
+
+defaults:
+  run:
+    # `bash` spelled out is what turns on pipefail.
+    shell: bash
+
+jobs:
+  skann:
+    # The last step finds the app's earlier jobs by this name.
+    name: skann ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read # the deploy runs, their logs, and this workflow's own runs
+      id-token: write # nais/login, to pull from the team's GAR
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: melosys-muninn
+            deploy_workflow: deploy.yml
+            image_name: melosys-muninn
+            vars: deploy/nais/vars.json
+            unntak: build/trivy-unntak.json
+          - app: melosys-yggdrasil
+            deploy_workflow: deploy-yggdrasil.yml
+            image_name: melosys-muninn-yggdrasil
+            vars: deploy/nais/yggdrasil/vars.json
+            unntak: build/trivy-unntak-yggdrasil.json
+    env:
+      APP: ${{ matrix.app }}
+      UNNTAK: ${{ matrix.unntak }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: deploy
+          persist-credentials: false
+
+      # The digest comes from the log of the last deploy that went through: the
+      # line `IMAGE: <ref>@sha256:…` is the env of the nais/deploy step. A tag
+      # would not do, because a later failed run of the same ref re-pushes it.
+      # run_started_at, not created_at: a rollback can be a re-run of an old run.
+      # `gh run view --log`, not `gh api …/logs`: newer gh refuses the escape
+      # sequences in the latter.
+      #
+      # Attempts, not runs: the list has only a run's latest attempt, and an
+      # earlier one may have deployed. The running image is from the attempt
+      # whose "Deploy to nais" went through last: two deploys can overlap. An
+      # attempt that stopped before that step changed nothing. Any other that is
+      # unfinished, or ended after the chosen one started, may have changed the
+      # pod: it goes into usikker.md, which keeps the issue open.
+      - name: Find the deployed image
+        id: bilde
+        env:
+          DEPLOY_WORKFLOW: ${{ matrix.deploy_workflow }}
+          IMAGE_NAME: ${{ matrix.image_name }}
+        run: |
+          FORSOK="$RUNNER_TEMP/forsok.json"
+          USIKKER="$RUNNER_TEMP/usikker.md"
+          gh api "repos/$GH_REPO/actions/workflows/$DEPLOY_WORKFLOW/runs?per_page=100" > "$RUNNER_TEMP/runs.json" || {
+            echo "::error::could not list the runs of $DEPLOY_WORKFLOW"; exit 1
+          }
+          # Only runs that may have ended after the chosen attempt started.
+          # updated_at is not before a run's end, created_at not after any attempt's start.
+          jq -r '.workflow_runs
+                 | ([.[] | select(.conclusion == "success") | .run_started_at] | max // "") as $siste
+                 | ([.[] | select(.updated_at >= $siste) | .created_at] | min // "") as $fra
+                 | .[] | select(.status != "completed" or .updated_at >= $fra) | .id as $id | range(1; .run_attempt + 1) | "\($id) \(.)"' \
+            "$RUNNER_TEMP/runs.json" > "$RUNNER_TEMP/rekke.txt"
+          : > "$FORSOK"
+          while read -r ID N; do
+            URL="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$ID/attempts/$N"
+            gh api "repos/$GH_REPO/actions/runs/$ID/attempts/$N" > "$RUNNER_TEMP/ett.json" || {
+              echo "::error::could not read attempt $N of run $ID"; exit 1
+            }
+            gh api "repos/$GH_REPO/actions/runs/$ID/attempts/$N/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" || {
+              echo "::error::could not read the steps of $URL"; exit 1
+            }
+            jq -c --arg url "$URL" --slurpfile j "$RUNNER_TEMP/jobs.json" '
+              ([$j[0].jobs[].steps[]? | select(.name == "Deploy to nais")][0]) as $steg
+              | {id, n: .run_attempt, url: $url, start: .run_started_at,
+                 slutt: ($steg.completed_at // $j[0].jobs[0].completed_at // .updated_at),
+                 deploy: (if .status != "completed" then "uferdig" else $steg.conclusion // "ukjent" end)}' \
+              "$RUNNER_TEMP/ett.json" >> "$FORSOK"
+          done < "$RUNNER_TEMP/rekke.txt"
+
+          VALGT=$(jq -cs 'map(select(.deploy == "success")) | max_by(.slutt) // empty' "$FORSOK")
+          [ -n "$VALGT" ] || { echo "::error::no successful run among the last 100 of $DEPLOY_WORKFLOW got through «Deploy to nais» — cannot tell what is deployed"; exit 1; }
+          read -r ID N DEPLOY_URL <<< "$(jq -r '"\(.id) \(.n) \(.url)"' <<< "$VALGT")"
+          jq -rs --argjson v "$VALGT" 'sort_by(.start) | reverse[]
+                 | select(.deploy == "uferdig" or (.deploy != "success" and .deploy != "skipped" and .slutt >= $v.start))
+                 | "  - [Denne kjøringen](\(.url)) \({uferdig: "er ikke ferdig", ukjent: "stoppet, og det går ikke å se om «Deploy to nais» kjørte"}[.deploy] // "stoppet i «Deploy to nais» (\(.deploy))")."' \
+            "$FORSOK" > "$USIKKER"
+          while read -r LINJE; do
+            echo "::warning::uncertain which image runs; scanning $DEPLOY_URL: $LINJE"
+          done < "$USIKKER"
+          gh run view "$ID" --attempt "$N" --log > "$RUNNER_TEMP/deploy.log" || {
+            echo logg > "$RUNNER_TEMP/aarsak"
+            echo "::error::could not read the log of $DEPLOY_URL — GitHub keeps logs for 90 days, so an older deploy needs a new one before it can be scanned"; exit 1
+          }
+          IMG=$(sed -nE "s|^.* IMAGE: ([^ ]+/$IMAGE_NAME:[^ @]+@sha256:[0-9a-f]{64})\$|\1|p" "$RUNNER_TEMP/deploy.log" | sort -u)
+          case "$IMG" in
+            "") echo "::error::the log of $DEPLOY_URL names no deployed $IMAGE_NAME digest"; exit 1 ;;
+            *$'\n'*) echo "::error::the log of $DEPLOY_URL names more than one $IMAGE_NAME digest"; printf '%s\n' "$IMG"; exit 1 ;;
+          esac
+          echo "$APP was last deployed as $IMG by $DEPLOY_URL"
+          { echo "image=$IMG"; echo "deploy_url=$DEPLOY_URL"; } >> "$GITHUB_OUTPUT"
+
+      - name: Read the team
+        id: team
+        env:
+          VARS: ${{ matrix.vars }}
+        run: |
+          TEAM=$(jq -er '.team | strings | select(test("^[a-z0-9-]+$"))' "$VARS") || { echo "::error::no usable team in $VARS"; exit 1; }
+          echo "team=$TEAM" >> "$GITHUB_OUTPUT"
+
+      # The commit nais/docker-build-push@v0 logs in with in the deploys.
+      - uses: nais/login@40b72a35a18ddf2ad74b632461139ab838cc2a2f # v0
+        with:
+          team: ${{ steps.team.outputs.team }}
+
+      # The scan and its guards are deploy.yml's; the test compares them.
+      - name: Scan the deployed image
+        timeout-minutes: 30 # below the job's: a cancelled job would skip the last step
+        env:
+          IMG: ${{ steps.bilde.outputs.image }}
+        run: |
+          DIR="$RUNNER_TEMP/trivy"
+          mkdir -p "$DIR/cache" || { echo "::error::could not create $DIR"; exit 1; }
+          docker pull "$IMG" || { echo "::error::could not pull $IMG from GAR"; exit 1; }
+          docker save "$IMG" -o "$DIR/image.tar" || { echo "::error::could not export $IMG for scanning"; exit 1; }
+          docker run --rm -v "$DIR:/work" -v "$DIR/cache:/root/.cache" "$TRIVY_IMAGE" \
+            image --input /work/image.tar --scanners vuln --format json --output /work/report.json --timeout 15m || {
+            echo "::error::trivy failed — $APP was not scanned"; exit 1
+          }
+          docker run --rm -v "$DIR/cache:/root/.cache" "$TRIVY_IMAGE" version --format json > "$DIR/version.json" || {
+            echo "::error::could not read trivy's database metadata"; exit 1
+          }
+          jq -r '"trivy \(.Version), vulnerability DB updated \(.VulnerabilityDB.UpdatedAt)"' "$DIR/version.json"
+
+      - name: Evaluate the report
+        run: |
+          DIR="$RUNNER_TEMP/trivy"
+          jq -e -s 'length == 1 and (.[0].Metadata.OS.Family // "" | length > 0) and (.[0].Results // [] | length > 0)' "$DIR/report.json" > /dev/null || {
+            echo "::error::the trivy report is empty or detected no OS — refusing to treat it as clean"; exit 1
+          }
+          TODAY=$(date -u +%F)
+          jq -c --arg today "$TODAY" --slurpfile unntak "deploy/$UNNTAK" \
+             -f deploy/build/trivy-vurdering.jq "$DIR/report.json" > "$DIR/eval.json" || {
+            echo "::error::could not evaluate the trivy report against $UNNTAK — is the list missing or not valid JSON?"; exit 1
+          }
+          jq -r --arg l "$UNNTAK" '.problems[] | "::error::\($l): \(.)"' "$DIR/eval.json"
+          # `numbers` gives no output for null, which is what a malformed list evaluates to.
+          jq -e '.blocking | numbers | true' "$DIR/eval.json" > /dev/null || { echo "::error::$UNNTAK is malformed, so nothing was evaluated"; exit 1; }
+          jq -r '.accepted[], (.blocked[] | "blocking: \(.)")' "$DIR/eval.json"
+          # A malformed date was refused above, so `until` always parses here.
+          jq -c --arg today "$TODAY" 'def epoch: strptime("%Y-%m-%d") | mktime;
+            [.[] | select((.until | epoch) - ($today | epoch) <= 14 * 86400) | {cve, packages, until, utlopt: (.until < $today)}]' "deploy/$UNNTAK" > "$DIR/utloper.json"
+          jq -r '.[] | "exception \(if .utlopt then "expired after" else "ends" end) \(.until): \(.cve) (\(.packages | join(", ")))"' "$DIR/utloper.json"
+          : > "$RUNNER_TEMP/skannet" # the last step tells by it whether the scan went through
+
+      - name: Open, update or close the issue
+        env:
+          DEPLOY_URL: ${{ steps.bilde.outputs.deploy_url }}
+        run: |
+          DIR="$RUNNER_TEMP/trivy"
+          USIKKER=$(cat "$RUNNER_TEMP/usikker.md")
+          MERKE="<!-- trivy-vakt:$APP -->"
+          DOC="$GITHUB_SERVER_URL/$GH_REPO/blob/main/docs/runtime-image.md#accepted-findings-with-a-fix"
+          # Only an issue the workflow itself opened: anybody can write the
+          # marker in a public repo. Anywhere in the body: a maintainer may have
+          # added a line on top. Listed, not searched: the search index lags.
+          gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" > "$DIR/issues.json" || {
+            echo "::error::could not list the open issues"; exit 1
+          }
+          jq -s --arg m "$MERKE" '[.[][]
+            | select(.pull_request == null and .user.login == "github-actions[bot]" and ((.body // "") | contains($m)))
+          ] | sort_by(.number)' "$DIR/issues.json" > "$DIR/egne.json"
+          # The oldest is the one to update; the others are duplicates of it.
+          NR=$(jq -r '.[0].number // ""' "$DIR/egne.json")
+
+          BLOCKING=$(jq -r .blocking "$DIR/eval.json")
+          UTGAR=$(jq -r '.[] | select(.utlopt | not) | "  - \(.cve) (\(.packages | join(", "))), gjelder til og med \(.until)"' "$DIR/utloper.json")
+          UTLOPT=$(jq -r '.[] | select(.utlopt) | "  - \(.cve) (\(.packages | join(", "))), gikk ut etter \(.until)"' "$DIR/utloper.json")
+          if [ "$BLOCKING" -eq 0 ] && [ -z "$UTGAR$UTLOPT$USIKKER" ]; then
+            echo "$APP: nothing to report"
+            for N in $(jq '.[].number' "$DIR/egne.json"); do
+              gh issue close "$N" --comment "Ingen blokkerende funn, og ingen unntak som har gått ut eller går ut innen 14 dager, i [denne skanningen]($RUN_URL)."
+            done
+            exit 0
+          fi
+
+          # An edit notifies nobody, a comment does: comment only when what the
+          # issue reports has changed. The version is left out, as it changes
+          # with every deploy.
+          FUNN=$({ jq -r '.blocked[] | split(" ") | "\(.[0]) \(.[1]) \(.[3])"' "$DIR/eval.json" && printf '%s\n' "$UTGAR" "$UTLOPT" "$USIKKER"; } \
+                   | sort -u | sha256sum | cut -d' ' -f1)
+          {
+            echo "$MERKE"
+            echo "<!-- funn:$FUNN -->"
+            echo "Den ukentlige Trivy-skanningen av \`$APP\` har noe som må vurderes."
+            echo
+            if [ -n "$USIKKER" ]; then
+              echo "- **Det er usikkert hvilket bilde som kjører.** Skanningen gjelder [siste deploy som sikkert gikk gjennom]($DEPLOY_URL), men forsøkene under kan ha byttet bildet. Et forsøk som ikke er ferdig, avgjøres når det er ferdig. Et som stoppet, gjør bildet usikkert til en ny deploy har gått gjennom."
+              printf '%s\n' "$USIKKER"
+            else
+              echo "- **Skannet bilde:** det fra [denne deployen]($DEPLOY_URL)."
+            fi
+            if [ "$BLOCKING" -ne 0 ]; then
+              echo "- **Blokkerende funn.** Deploy-porten avviser nå det skannede bildet. Hvilke det er, står på linjene «blocking:» i [loggen]($RUN_URL). Issuen er åpen for alle, så her navngis bare unntak, som alt står åpent i repoet."
+            fi
+            if [ -n "$UTLOPT" ]; then
+              echo "- **Unntak i \`$UNNTAK\` som har gått ut.** Deploy-porten avviser nå bilder med disse funnene."
+              printf '%s\n' "$UTLOPT"
+            fi
+            if [ -n "$UTGAR" ]; then
+              echo "- **Unntak i \`$UNNTAK\` som går ut innen 14 dager.** Etter datoen avviser deploy-porten bilder med disse funnene."
+              printf '%s\n' "$UTGAR"
+            fi
+            echo
+            echo "Hva som kan gjøres, står i [docs/runtime-image.md]($DOC). Issuen oppdateres ved hver skanning og lukkes når en skanning ikke finner noe å vurdere og det er sikkert hvilket bilde som kjører. Skriv i en kommentar, ikke her: teksten blir erstattet."
+          } > "$DIR/issue.md"
+
+          if [ -z "$NR" ]; then
+            gh issue create --title "TEK Trivy-vakt: $APP har noe å vurdere" --body-file "$DIR/issue.md"
+          else
+            # The comment first: the new `funn:` in the body says it was posted.
+            if ! jq -e --arg f "<!-- funn:$FUNN -->" '.[0].body | contains($f)' "$DIR/egne.json" > /dev/null; then
+              gh issue comment "$NR" --body "Det issuen melder om, er endret siden forrige skanning. Se issuen og [loggen]($RUN_URL)."
+            fi
+            gh issue edit "$NR" --body-file "$DIR/issue.md"
+            for N in $(jq '.[1:][].number' "$DIR/egne.json"); do
+              gh issue close "$N" --comment "Duplikat av #$NR."
+            done
+          fi
+          echo "::warning::$APP has something to assess; see the issue"
+
+      # GitHub mails a red scheduled run only to the person who created the
+      # workflow or last changed its cron line, so the issue says it too. The
+      # text goes on top and the rest of the issue stays. The job is still red.
+      # docs/runtime-image.md says when the red job is all there is.
+      - name: Say in the issue that the run failed
+        if: failure()
+        run: |
+          DIR="$RUNNER_TEMP/feilet"
+          mkdir -p "$DIR"
+          MERKE="<!-- trivy-vakt:$APP -->"
+          FEIL=$(cat "$RUNNER_TEMP/aarsak" 2> /dev/null || echo annet)
+          [ ! -e "$RUNNER_TEMP/skannet" ] || FEIL=issue
+          SIST=""
+          if [ "$FEIL" != issue ]; then
+            if gh api "repos/$GH_REPO/actions/workflows/trivy-vakt.yml/runs?per_page=100" > "$DIR/runs.json"; then
+              for ID in $(jq '.workflow_runs[].id' "$DIR/runs.json"); do
+                # filter=all: a later attempt may have failed. The step, not the
+                # job: a job is red too when only the issue failed.
+                gh api "repos/$GH_REPO/actions/runs/$ID/jobs?filter=all&per_page=100" > "$DIR/jobs.json" || { SIST=ukjent; break; }
+                SIST=$(jq -r --arg n "skann $APP" '[.jobs[] | select(.name == $n) | .steps[]?
+                  | select(.name == "Evaluate the report" and .conclusion == "success") | .completed_at[:10]] | max // ""' "$DIR/jobs.json")
+                [ -z "$SIST" ] || break
+              done
+            else
+              SIST=ukjent
+            fi
+            [ "$SIST" != ukjent ] || echo "::warning::could not find when $APP was last scanned"
+          fi
+          gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" > "$DIR/issues.json" || {
+            echo "::error::could not list the open issues"; exit 1
+          }
+          jq -s --arg m "$MERKE" '[.[][]
+            | select(.pull_request == null and .user.login == "github-actions[bot]" and ((.body // "") | contains($m)))
+          ] | sort_by(.number)' "$DIR/issues.json" > "$DIR/egne.json"
+          NR=$(jq -r '.[0].number // ""' "$DIR/egne.json")
+          jq -r '.[0].body // "" | gsub("<!-- vaktfeil:[a-z]+ -->[\\s\\S]*?<!-- /vaktfeil -->\\s*"; "") | sub("\\s+$"; "")' "$DIR/egne.json" > "$DIR/resten.md"
+
+          IGJEN="start trivy-vakt på nytt under Actions"
+          HVA="\`$APP\` ble ikke skannet i [denne kjøringen]($RUN_URL)."
+          UNDER="er fra en tidligere skanning"
+          if [ "$FEIL" = issue ]; then
+            HVA="\`$APP\` ble skannet i [denne kjøringen]($RUN_URL), men issuen ble ikke ferdig oppdatert."
+            UNDER="kan være fra en tidligere skanning" # the edit may have gone through
+          fi
+          {
+            echo "<!-- vaktfeil:$FEIL -->"
+            case "$FEIL:$SIST" in
+              issue:*) echo "**\`$APP\` ble skannet, men issuen ble ikke ferdig oppdatert.** Loggen fra [denne kjøringen]($RUN_URL) viser hva skanningen fant." ;;
+              *:ukjent) echo "**\`$APP\` ble ikke skannet, og datoen for siste skanning er ukjent.** Den ukentlige skanningen stoppet i [denne kjøringen]($RUN_URL)." ;;
+              *:) echo "**Fant ingen fullført skanning av \`$APP\`.** Den ukentlige skanningen stoppet i [denne kjøringen]($RUN_URL)." ;;
+              *) echo "**\`$APP\` er ikke skannet siden $SIST.** Den ukentlige skanningen stoppet i [denne kjøringen]($RUN_URL)." ;;
+            esac
+            echo
+            case "$FEIL" in
+              issue)
+                echo "- **Vanlig årsak:** En midlertidig feil hos GitHub."
+                echo "- **Hva som må gjøres:** Les loggen, og $IGJEN for å få oppdatert issuen." ;;
+              logg)
+                echo "- **Vanlig årsak:** Vakten leser hvilket bilde som kjører, i loggen fra siste deploy. GitHub sletter logger etter 90 dager."
+                echo "- **Hva som må gjøres:** Deploy \`$APP\` på nytt, så kan neste skanning lese den nye loggen. Er siste deploy nyere enn 90 dager, $IGJEN." ;;
+              *)
+                echo "- **Vanlig årsak:** En midlertidig feil hos GitHub, Nais eller Trivy, eller en feil i \`$UNNTAK\`."
+                echo "- **Hva som må gjøres:** Se hvorfor kjøringen stoppet. Rett unntakslista hvis feilen er der, og $IGJEN." ;;
+            esac
+            echo
+            if grep -q '<!-- funn:' "$DIR/resten.md"; then
+              echo "Det som står under, $UNDER."
+              echo
+            fi
+            echo "<!-- /vaktfeil -->"
+            if [ -n "$NR" ]; then cat "$DIR/resten.md"; else echo "$MERKE"; fi
+          } > "$DIR/issue.md"
+
+          if [ -z "$NR" ]; then
+            gh issue create --title "TEK Trivy-vakt: $APP har noe å vurdere" --body-file "$DIR/issue.md"
+          else
+            # One comment per kind of failure, not one per week.
+            if ! jq -e --arg f "<!-- vaktfeil:$FEIL -->" '.[0].body | contains($f)' "$DIR/egne.json" > /dev/null; then
+              gh issue comment "$NR" --body "$HVA Se øverst i issuen."
+            fi
+            gh issue edit "$NR" --body-file "$DIR/issue.md"
+          fi

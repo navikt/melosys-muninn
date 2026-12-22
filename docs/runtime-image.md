@@ -69,9 +69,9 @@ digest equals the upstream one. To move to a new DHI release:
    `scripts/deploy-trivy-unntak-vakt.test.ts`. If it fixes only some of them,
    remove only those entries and adjust the test's expected findings.
 
-The mirror does not update itself. Until a digest updater and a daily rescan
-exist (PR 2b in the mimir plan), a new CVE in a base package surfaces only on
-the next deploy's scan.
+The mirror does not update itself, and nothing proposes a new digest. A new CVE
+in a base package surfaces on the next deploy's scan or in
+[the weekly scan](#the-weekly-scan), whichever comes first.
 
 ## What the deploy checks before it deploys
 
@@ -105,6 +105,59 @@ printf 'sha256 Dockerfile %s\nsha256 scripts/docker-entrypoint.sh %s\nscripts.st
 ```
 
 On macOS, `sha256sum` is `/sbin/sha256sum`. A missing `scripts.start` makes `jq -er` fail, so check the command's exit status before committing.
+
+## The weekly scan
+
+`.github/workflows/trivy-vakt.yml` scans the deployed image of both apps every
+Monday with the gate's scanner, rules and exception lists. It opens one issue
+per app when the gate would now stop on that image, when an exception ends
+within 14 days or has ended, when it is uncertain which image runs, or when the
+scan could not run or its issue could not be updated. The next scans update the
+same issue and comment on it only when what it reports changes. They close it
+when a scan finds nothing to assess and it is certain which image runs. The
+workflow replaces the issue text, so write in a comment. If an app has several
+open issues from the workflow, the oldest is kept and the others are closed as
+duplicates.
+
+- **Which image.** The digest in the log of the deploy attempt whose "Deploy to
+  nais" step went through last. That is not always the one that started last:
+  two deploys can run at the same time. If both went through, the one that
+  finished last counts as deployed. Re-runs count by attempt, so a failed
+  re-run of a good deploy does not hide the good one. The workflow has no
+  cluster access, so it does not see a rollback made outside the deploy
+  workflows. GitHub keeps logs for 90 days; after that the job fails until the
+  app is deployed again.
+- **Uncertain image.** An attempt that is still running may change the pod. So
+  may one that stopped in "Deploy to nais", or whose steps GitHub does not
+  show, unless it ended before the deployed one started. The issue then says so
+  and links to each such attempt, the scan covers the last deploy that went
+  through, and a clean scan does not close the issue. A running attempt is
+  settled when it ends; one that stopped keeps the image uncertain until a new
+  deploy has gone through.
+- **What is public.** The text of the issue says only that there are findings
+  and links to the run log. It leaves out their names, number and severity and
+  the image digest, because `SECURITY.md` keeps security problems out of public
+  issues and an issue is indexed. The findings are not secret: any GitHub login
+  can open the log and read severity, package and CVE there. A hidden SHA-256 in
+  the issue tells the next scan whether the findings changed. With one or two
+  findings, trying the known ones against it takes under a second and gives the
+  same three facts without a login. Exceptions are named: the lists are in this
+  repo.
+- **Green means scanned.** A failed pull, a failed scan, an empty report or a
+  malformed list makes the job red. The app's issue then says since when the app
+  has not been scanned, the usual reason and what to do; what it already said
+  about findings stays below. It gets one comment per kind of failure, not one
+  per week. If the scan went through but its issue could not be updated, the job
+  is red too, and the issue says that instead. The next scan with something to
+  report removes the text; a clean one closes the issue with the text still in it.
+- **When only the red job tells.** Nothing is written to the issue when GitHub's
+  API or the workflow's token fails, when the job is cancelled or reaches its
+  40-minute limit, or when it fails in "Set up job". GitHub mails a failed
+  scheduled run only to
+  [the person who created the workflow or last changed its cron line](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs),
+  or who last turned it on again.
+- **GitHub stops schedules** in a public repo after 60 days without repository
+  activity. Turn it on again under Actions → trivy-vakt.
 
 ## Findings the gate lets through
 
