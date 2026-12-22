@@ -845,7 +845,7 @@ jobs:
       # Dockerfile, so the action's default `pull` cannot move them.
       - name: Build and push the image
         id: docker-push
-        uses: nais/docker-build-push@v0
+        uses: nais/docker-build-push@v1
         with:
           team: ${{ env.TEAM }}
           docker_context: ./muninn

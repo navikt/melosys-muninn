@@ -140,7 +140,7 @@ jobs:
       # this repo is authored on — cannot be produced here at all.
       - name: Build and push the echo image
         id: echo-push
-        uses: nais/docker-build-push@v0
+        uses: nais/docker-build-push@v1
         with:
           team: ${{ env.TEAM }}
           docker_context: ./build/echo
