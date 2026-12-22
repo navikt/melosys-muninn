@@ -41,7 +41,9 @@ VARS=$(raw "$DEPLOY_REPO" nais/vars.json "$DEPLOY_SHA") || fail "klarte ikke å 
 PIN=$(mktemp)
 trap 'rm -f "$PIN"' EXIT
 raw "$DEPLOY_REPO" build/upstream-dockerfile-pin.txt "$DEPLOY_SHA" > "$PIN" || fail "klarte ikke å lese pinnen fra $DEPLOY_REPO main"
-MUNINN_REPO=$(printf '%s\n' "$DEPLOY_YML" | awk '$1 == "MUNINN_REPO:" {print $2; exit}')
+# `<<<`, ikke `printf … | awk`: awk slutter å lese ved første treff, og med en
+# fil større enn rørbufferen stoppet `pipefail` da skriptet på brutt rør.
+MUNINN_REPO=$(awk '$1 == "MUNINN_REPO:" {print $2; exit}' <<< "$DEPLOY_YML")
 [ -n "$MUNINN_REPO" ] || fail "fant ikke MUNINN_REPO i deploy.yml"
 APP=$(printf '%s' "$VARS" | jq -er '.app_name')
 NAMESPACE=$(printf '%s' "$VARS" | jq -er '.namespace')

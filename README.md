@@ -136,6 +136,10 @@ have nothing to catch.
 
 ## Deploying
 
+New to running this, or is something wrong? Start with
+[docs/drift.md](docs/drift.md) (in Norwegian): deploy a SHA, roll back, read a
+red run.
+
 `workflow_dispatch` with a muninn tag or a **40-character commit SHA**. The
 guard is positive rather than a list of names to refuse: it fetches the remote's
 ref list once and compares exact fields, so a branch, a `refs/heads/…` spelling
