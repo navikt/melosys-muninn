@@ -49,7 +49,7 @@ jobs:
     timeout-minutes: 130
     steps:
       - name: Check out this repo (manifest + Dockerfile)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: deploy
 
@@ -81,7 +81,7 @@ jobs:
           echo "::error::'$REF' is neither a tag in $YGGDRASIL_REPO nor a full 40-character commit SHA"; exit 1
 
       - name: Check out public yggdrasil at the dispatched ref
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ env.YGGDRASIL_REPO }}
           ref: ${{ inputs.yggdrasil_ref }}
