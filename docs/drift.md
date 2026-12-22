@@ -1,4 +1,4 @@
-# Drift når eieren er borte
+# Drift og feilsøking
 
 Repoet deployer to apper: `melosys-muninn` (chatten og wikiene) og `melosys-yggdrasil` (kodesøket boten bruker).
 
@@ -6,9 +6,10 @@ Repoet deployer to apper: `melosys-muninn` (chatten og wikiene) og `melosys-yggd
 - **Kjøringen er rød?** Les [om røde kjøringer](#kjøringen-er-rød).
 - **Data er borte?** Ikke deploy. Les [siste avsnitt](#data-er-borte) først.
 
-Alle i GitHub-teamet `teammelosys` kan merge og deploye her. Merge alene deployer ingenting. Bare eieren (`RuneLind`)
-kan merge i repoene til muninn og yggdrasil, så en feil i den koden må vente på eieren. Er du usikker på hva du skal
-gjøre, er det trygt å la være. Appene er interne verktøy, og ingen saksbehandling stopper om de er nede.
+Alle i GitHub-teamet `teammelosys` kan merge og deploye her. Merge alene deployer ingenting. Repoene til muninn og
+yggdrasil ligger utenfor navikt, og der er det bare `RuneLind` som kan merge. En feil i den koden må rettes der. Er du
+usikker på hva du skal gjøre, er det trygt å la være. Appene er interne verktøy, og ingen saksbehandling stopper om de
+er nede.
 
 ## Appen virker ikke
 
@@ -65,7 +66,7 @@ prøver igjen. To deployer samtidig kan ødelegge for hverandre.
 1. Les den røde feillinja. Sier den at SHA-en er feil, for gammel eller ikke en commit, velger du en annen.
 2. Ellers starter du en ny kjøring med samme SHA. Nettet, registeret og nedlastingen av sårbarhetslista svikter av og
    til, så vent gjerne en time først.
-3. Stopper den på det samme, la prod stå som den er til eieren er tilbake. Ikke fjern en sjekk, og ikke endre
+3. Stopper den på det samme, la prod stå som den er til teamet har funnet årsaken. Ikke fjern en sjekk, og ikke endre
    Dockerfile eller pinnen for å komme forbi den.
 
 Er appen nede, og tilbakerullingen også stopper, kan du prøve dette:
@@ -83,7 +84,7 @@ gjør noe mer. Den gamle muninn-poden svarer som regel fortsatt. yggdrasil kan v
 
 1. Ikke deploy, og ikke opprett eller slett noe.
 2. Skriv ned klokkeslettet, og hva som er borte.
-3. Kontakt nais-teamet på Slack med en gang, og eieren.
+3. Kontakt nais-teamet på Slack med en gang, og si fra til resten av teamet.
 
 Det finnes nattlige kopier av databasen, men ingen har prøvd å hente en tilbake her. Er hele instansen slettet, si det
 til nais straks. Da kan kopiene være borte også, og Google må få beskjed innen fire dager.
