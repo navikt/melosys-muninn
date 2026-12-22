@@ -23,9 +23,10 @@ jobs:
   # The repo's own tests, on every pull request. Bun from setup-bun, not the
   # team's dhi-bun image: that registry needs a login this job does not have.
   # Runs as the runner's non-root user with jq and bash, so the tests that
-  # skip without them, or as root, run here. Exactly one test may skip (it
-  # compares against a muninn checkout, which CI does not have); any other
-  # skip fails the job, read from the junit report.
+  # skip without them, or as root, run here. Only the tests in TILLATT
+  # (scripts/hoppede-tester.ts) may skip (they compare against a muninn
+  # checkout, which CI does not have); any other skip fails the job, read
+  # from the junit report.
   #
   # Linux, like the pod, so the deploy-*-vakt tests run the deploy.yml bodies
   # with the same GNU grep and sed the deploy job uses.

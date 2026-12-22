@@ -33,8 +33,9 @@ test("leser hoppede tester med fil og navn, også i en describe-gruppe og som to
   ]);
 });
 
-test("bare de to navngitte testene er tillatt å hoppe over", () => {
-  expect(TILLATT).toHaveLength(2);
+test("bare de tre navngitte testene er tillatt å hoppe over", () => {
+  expect(TILLATT).toHaveLength(3);
+  expect(TILLATT.map((t) => t.fil)).toContain("publiser-felles-wiki.innsatsfil.test.ts");
   expect(ikkeTillatt(hoppedeTester(XML).hoppet).map((h) => h.navn)).toEqual(['inni "gruppe" & <mer>', "todo-test"]);
   expect(ikkeTillatt([{ fil: "annen.test.ts", navn: TILLATT[0]!.navn }])).toHaveLength(1);
 });

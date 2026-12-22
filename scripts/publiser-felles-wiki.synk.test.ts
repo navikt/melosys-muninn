@@ -265,7 +265,7 @@ describe("--status", () => {
     bøtte({ "b.md": "# B\n", "a/Z990123.html": "<p>gammel</p>\n", "data/Z990124.csv": CSV });
     const { kode, data, stdout } = json(["--tillat-ident"]);
     expect(kode).toBe(0);
-    expect(Object.keys(data)).toEqual(["bøtte", "sider", "foreldreløse", "muligensForeldreløse"]);
+    expect(Object.keys(data)).toEqual(["bøtte", "sider", "foreldreløse", "muligensForeldreløse", "innsatsfil"]);
     expect(data.bøtte).toBe("felles-test");
     expect(data.sider.map((s) => s.relPath)).toEqual(["[skjult sti: inneholder NAVident]", "b.md"]);
     expect(data.sider[0]).toMatchObject({ tilstand: "endret", endredeFiler: ["[skjult sti: inneholder NAVident]"] });
