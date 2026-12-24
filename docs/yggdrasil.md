@@ -28,10 +28,14 @@ functions, components and class methods that call a symbol or render it as
 JSX (`<Nav.Alert>` counts), through an import, a namespace chain (`Nav.Alert`,
 `Api.Trygdeavgift.hentBeregnetTrygdeavgift`) or the same file. A TypeScript symbol's qualified name is `<file path without
 extension>.<name>` (`src/hooks/useCallbackState.useAsyncCallbackState`); a
-short name works too, and when it does not single out one name, or the name
-exists in several repos and the call names none, `symbol_context` and `impact`
-answer with a `candidates` list instead. Overloads share one name and are
-answered together, with a list `overloads` that says which is which. The
+short name works too. From yggdrasil `71e8c5e`
+([RuneLind/yggdrasil#22](https://github.com/RuneLind/yggdrasil/pull/22)),
+`symbol_context` and `impact` answer with a `candidates` list instead when
+several names match, when the name exists in several repos and the call names
+none, or when only the last part of a dotted name matches. Overloads share one
+name and are answered together, with a list `overloads` that says which is
+which. Before that commit `symbol_context` listed candidates for a short name,
+`impact` took full names only, and both answered for one overload. The
 graph has no edge for a call on a variable, prop or destructured value, nor
 for code at the top level of a module, which includes calls directly inside
 test-framework callbacks (`describe`, `it`, `test`, `test.describe` and

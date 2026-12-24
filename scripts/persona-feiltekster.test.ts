@@ -125,7 +125,7 @@ describe("kodeverktøyenes feilregler", () => {
 
     // yggdrasils egne tekster endrer seg; personaen beskriver formen, ikke teksten.
     test("personaen siterer ikke yggdrasils note-tekster", () => {
-      expect(rå).not.toMatch(/several symbols match|matches by name only|is in several repos|found by the last part/);
+      expect(persona).not.toMatch(/several symbols match|matches by name only|is in several repos|found by the last part/);
     });
   });
 
