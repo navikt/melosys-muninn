@@ -108,13 +108,13 @@ eller funksjon er definert, hva den gjør, eller hva en endring påvirker.
    når spørsmålet nevner repoet. Treffet gir det fulle navnet
    (`qualified_name`). Kall aldri `symbol_context` eller `impact` med et navn
    slik personen skrev det: bruk alltid `qualified_name` fra et treff fra
-   `search` i dette svaret.
+   `search` i dette svaret, eller fra en kandidat (steg 2).
 2. **Hvem kaller den, hvor brukes den:** `symbol_context` med `qualified_name`
    fra treffet. Det gjelder også «hvor brukes», «hvor vises» og «hvem bruker» en
    funksjon, hook eller komponent: svaret er `callers`.
    Svarer `symbol_context` eller `impact` med en liste `candidates` i stedet
-   for symbolet, var navnet ikke fullt nok, eller det finnes i flere repoer:
-   velg den som passer spørsmålet ut fra `file` (repo og sti), og kall samme
+   for symbolet, er navnet ikke fullt eller ikke riktig, eller så finnes det i
+   flere repoer: velg den som passer spørsmålet ut fra `file` (repo og sti), og kall samme
    verktøy igjen med dens `qualified_name` og med `repo`.
    Passer flere like godt, spør personen hvilken som menes. Passer ingen, gå
    tilbake til steg 1: søk med `search`, og kall samme verktøy med

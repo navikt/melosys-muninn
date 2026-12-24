@@ -108,7 +108,7 @@ describe("kodeverktøyenes feilregler", () => {
     });
 
     test("boten velger én kandidat etter fil eller repo og kaller samme verktøy igjen med dens qualified_name og repo", () => {
-      expect(steg).toMatch(/Svarer `symbol_context` eller `impact` med en liste `candidates`/);
+      expect(steg).toMatch(/Svarer `symbol_context` eller `impact` med en liste `candidates` i stedet for symbolet, er navnet ikke fullt eller ikke riktig, eller så finnes det i flere repoer:/);
       expect(steg).toMatch(/velg den som passer spørsmålet ut fra `file` \(repo og sti\), og kall samme verktøy igjen med dens `qualified_name` og med `repo`\./);
     });
 
@@ -125,7 +125,7 @@ describe("kodeverktøyenes feilregler", () => {
 
     // yggdrasils egne tekster endrer seg; personaen beskriver formen, ikke teksten.
     test("personaen siterer ikke yggdrasils note-tekster", () => {
-      expect(rå).not.toMatch(/several symbols match|matches by name only/);
+      expect(rå).not.toMatch(/several symbols match|matches by name only|is in several repos|found by the last part/);
     });
   });
 
@@ -149,10 +149,10 @@ describe("kodeverktøyenes feilregler", () => {
 
   // I prod kalte boten symbol_context med navnet slik spørsmålet skrev det,
   // fikk «No symbol found matching …» og svarte at symbolet ikke fantes.
-  test("symbol_context og impact kalles bare med qualified_name fra et søk", () => {
+  test("symbol_context og impact kalles bare med qualified_name fra et søk eller en kandidat", () => {
     const steg = rå.slice(rå.indexOf("## Slik bruker du kodeverktøyene"), rå.indexOf("## Når verktøyet ikke virker")).replace(/\s+/g, " ");
     expect(steg).toMatch(
-      /Kall aldri `symbol_context` eller `impact` med et navn slik personen skrev det: bruk alltid `qualified_name` fra et treff fra `search` i dette svaret\./,
+      /Kall aldri `symbol_context` eller `impact` med et navn slik personen skrev det: bruk alltid `qualified_name` fra et treff fra `search` i dette svaret, eller fra en kandidat \(steg 2\)\./,
     );
     expect(steg).toMatch(/\*\*Hvem kaller den, hvor brukes den:\*\* `symbol_context` med `qualified_name` fra treffet\./);
   });
