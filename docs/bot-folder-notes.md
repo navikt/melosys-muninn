@@ -184,10 +184,11 @@ variable, a prop or a destructured value, top-level code, and calls directly
 inside test-framework callbacks such as `describe`, `it` and `test`), so when
 `callers` is empty for a melosys-web symbol the bot searches for the name with
 `search_pattern` and says the answer rests on a text search, and it never
-calls a list of test callers complete. When `symbol_context` answers a short
-name with a list of `candidates`, the bot picks one by its `file` and calls
-again with that `qualified_name`; when none fits, it goes back to `search` and
-uses the `qualified_name` of a hit.
+calls a list of test callers complete. When `symbol_context` or `impact`
+answers a short name, or a name that exists in several repos, with a list of
+`candidates`, the bot picks one by its `file` and calls the same tool again
+with that `qualified_name` and `repo`; when none fits, it goes back to
+`search` and uses the `qualified_name` of a hit.
 
 **Still not here: huginn.** muninn's `research_knowledge` is a proxy to huginn
 at the bot's `knowledgeApiUrl`, and huginn is not on nais. Shipping it would

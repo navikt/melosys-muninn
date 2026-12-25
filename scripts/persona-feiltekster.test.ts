@@ -95,27 +95,27 @@ describe("kodeverktøyenes feilregler", () => {
     expect(generell).not.toMatch(/ikke indeksert/);
   });
 
-  // symbol_context svarer på et kort navn med `{ candidates, total, note }`
-  // når flere symboler passer. Det er et vanlig svar, ikke en feil: leser boten
+  // symbol_context og impact svarer på et kort navn med
+  // `{ candidates, total, note }` når flere symboler passer, og på et fullt navn
+  // som finnes i flere repoer. Det er et vanlig svar, ikke en feil: leser boten
   // det som «en tekst i stedet for treff», sier den at kodeoppslaget ikke virker.
-  describe("kandidatlisten fra symbol_context", () => {
+  describe("kandidatlisten fra symbol_context og impact", () => {
     const steg = rå.slice(rå.indexOf("## Slik bruker du kodeverktøyene"), rå.indexOf("## Når verktøyet ikke virker")).replace(/\s+/g, " ");
 
     test("den generelle regelen sier at kandidatlisten ikke er et feilsvar", () => {
-      expect(generell).toMatch(/En liste `candidates` fra `symbol_context` er heller ikke et feilsvar; se punkt 2 under «Slik bruker du kodeverktøyene»\./);
+      expect(generell).toMatch(/En liste `candidates` fra `symbol_context` eller `impact` er heller ikke et feilsvar; se punkt 2 under «Slik bruker du kodeverktøyene»\./);
       for (const s of setninger(generell).filter((s) => s.includes("candidates"))) expect(s, s).toMatch(/ikke et feilsvar/);
     });
 
-    test("boten velger én kandidat etter fil eller repo og kaller symbol_context igjen med dens qualified_name", () => {
-      expect(steg).toMatch(/Svarer `symbol_context` med en liste `candidates`/);
-      expect(steg).toMatch(/velg den som passer spørsmålet ut fra `file` \(repo og sti\), og kall `symbol_context` igjen med dens `qualified_name`/);
+    test("boten velger én kandidat etter fil eller repo og kaller samme verktøy igjen med dens qualified_name og repo", () => {
+      expect(steg).toMatch(/Svarer `symbol_context` eller `impact` med en liste `candidates` i stedet for symbolet, er navnet ikke fullt eller ikke riktig, eller så finnes det i flere repoer:/);
+      expect(steg).toMatch(/velg den som passer spørsmålet ut fra `file` \(repo og sti\), og kall samme verktøy igjen med dens `qualified_name` og med `repo`\./);
     });
 
-    // En kandidatliste kommer bare etter et kall med et navn som ikke var
-    // fullt, altså når steg 1 ble hoppet over. Å sende samme korte navn
+    // Etter et kort navn ble steg 1 hoppet over. Å sende samme korte navn
     // tilbake (med `repo` satt) bryter steg 1; boten går tilbake dit.
     test("passer ingen kandidat, går boten tilbake til steg 1: search og qualified_name fra et treff", () => {
-      expect(steg).toMatch(/Passer ingen, gå tilbake til steg 1: søk med `search`, og kall `symbol_context` med `qualified_name` fra et treff\./);
+      expect(steg).toMatch(/Passer ingen, gå tilbake til steg 1: søk med `search`, og kall samme verktøy med `qualified_name` fra et treff\./);
       expect(steg).not.toMatch(/kall igjen med `repo` satt/);
     });
 
@@ -125,7 +125,7 @@ describe("kodeverktøyenes feilregler", () => {
 
     // yggdrasils egne tekster endrer seg; personaen beskriver formen, ikke teksten.
     test("personaen siterer ikke yggdrasils note-tekster", () => {
-      expect(rå).not.toMatch(/several symbols match|matches by name only/);
+      expect(persona).not.toMatch(/several symbols match|matches by name only|is in several repos|found by the last part/);
     });
   });
 
@@ -149,10 +149,10 @@ describe("kodeverktøyenes feilregler", () => {
 
   // I prod kalte boten symbol_context med navnet slik spørsmålet skrev det,
   // fikk «No symbol found matching …» og svarte at symbolet ikke fantes.
-  test("symbol_context og impact kalles bare med qualified_name fra et søk", () => {
+  test("symbol_context og impact kalles bare med qualified_name fra et søk eller en kandidat", () => {
     const steg = rå.slice(rå.indexOf("## Slik bruker du kodeverktøyene"), rå.indexOf("## Når verktøyet ikke virker")).replace(/\s+/g, " ");
     expect(steg).toMatch(
-      /Kall aldri `symbol_context` eller `impact` med et navn slik personen skrev det: bruk alltid `qualified_name` fra et treff fra `search` i dette svaret\./,
+      /Kall aldri `symbol_context` eller `impact` med et navn slik personen skrev det: bruk alltid `qualified_name` fra et treff fra `search` i dette svaret, eller fra en kandidat \(steg 2\)\./,
     );
     expect(steg).toMatch(/\*\*Hvem kaller den, hvor brukes den:\*\* `symbol_context` med `qualified_name` fra treffet\./);
   });
