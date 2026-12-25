@@ -16,6 +16,23 @@ const les = (...del: string[]) => readFileSync(path.join(rot, ...del), "utf8");
 const BOT = les("bots", "melosys", "config.json");
 const bot = JSON.parse(BOT);
 
+// openNote: 3 til 100 tegn med minst én bokstav eller ett tall, og ingen
+// markdown, fordi muninn leter i teksten slik leseren ser den. Et tegn som ikke
+// er markdown der det står, er lov: «a_b», «2 * 3», «[utkast] om satser».
+const MARKDOWN = [
+  /^(?:>|\||#{1,6} |[-*+] |\d+[.)] |\[[ x]\] |\[![\w-]+\])/i, // først på linjen: sitat, tabell, overskrift, liste, boks
+  /(?<![`\\])(`+)(?!`).*?(?<!`)\1(?!`)/, // kode
+  /\*\*|~~|(?<!\w)([*_])(?:(?!\1).)+\1(?!\w)/, // fet, overstreket, kursiv
+  /\[\[[^\]|]+(?:\|[^\]]*)?\]\]|\[[^\]]+\]\([^)]+\)|<https?:\/\/[^>]+>/, // lenker
+  /<(Verdict|Pill|Fact|Check)\b[^>]*(?:\/>|>.*<\/\1>)/, // muninns egne merker
+];
+const erRentOrd = (v: unknown) => {
+  if (typeof v !== "string") return false;
+  const ord = v.normalize("NFC").trim().replace(/\s+/g, " ");
+  const lengde = [...ord].length;
+  return lengde >= 3 && lengde <= 100 && /[\p{L}\p{N}]/u.test(ord) && !MARKDOWN.some((m) => m.test(ord));
+};
+
 describe("bots/melosys/config.json", () => {
   // Et navn som ikke stemmer, stopper ingenting: muninn regner da wikien som en
   // annen kilde, lar være å sjekke svaret, og sier det med én linje i loggen.
@@ -44,18 +61,31 @@ describe("bots/melosys/config.json", () => {
       const deler = v.trim().split("/").filter((d) => d && d !== ".");
       return deler.length > 0 && !deler.includes("..");
     };
-    // Uten markdown: muninn leter i teksten slik leseren ser den.
-    const rentOrd = (v: unknown) => tekst(v) && /^(?![-#>+]\s)[^*_`~[\]<]{3,100}$/.test((v as string).trim());
     const godtar = new Map<string, (v: unknown) => boolean>([
       ["wiki", tekst],
       ["folders", (v) => Array.isArray(v) && v.length > 0 && v.every(mappe)],
       ["heading", tekst],
       ["note", (v) => v === undefined || tekst(v)],
       ["examples", (v) => v === undefined || (Array.isArray(v) && v.length <= 4 && v.every((e) => tekst(e) && [...e.trim()].length <= 300))],
-      ["openNote", (v) => v === undefined || rentOrd(v)],
+      ["openNote", (v) => v === undefined || erRentOrd(v)],
     ]);
     const felt = new Set([...godtar.keys(), ...Object.keys(bot.startPage)]);
     expect([...felt].filter((f) => !godtar.get(f)?.(bot.startPage[f]))).toEqual([]);
+  });
+
+  // Alle er prøvd i muninn (d72cbb41): den avviser de første og godtar de andre.
+  test("openNote: regelen her avviser og godtar det samme som muninn", () => {
+    const avvist = [
+      "1. x", "1) x", "| x", "...", "---", "ab", " ab ", "x".repeat(101), null, 123,
+      "- abc", "# abc", "> abc", "[x] abc", "[!note] abc", "`abc`", "**abc", "~~abc~~", "*abc*", "_abc_",
+      "[[abc]]", "[abc](x.md)", "<https://a.no>", "<Fact>abc</Fact>",
+    ];
+    const godtatt = [
+      "ikke avklart med fag", "abc", `a${" ".repeat(100)}b`, "§ 2", "x".repeat(100), `a${"🙂".repeat(99)}`, "e\u0301".repeat(100),
+      "a_b", "a_b_ c", "a*b*c", "2 * 3", "a ` b", "1.a", "#abc", "-abc", "abc|", "[utkast] om satser", "a < b", "<b>abc</b>",
+    ];
+    expect(avvist.filter(erRentOrd)).toEqual([]);
+    expect(godtatt.filter((v) => !erRentOrd(v))).toEqual([]);
   });
 });
 

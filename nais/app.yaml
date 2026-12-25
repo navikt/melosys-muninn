@@ -374,12 +374,12 @@ spec:
     # melosys bot's search server (bots/melosys/.mcp.json) serves its root only
     # when it is in both this list and WIKI_READONLY_ROOTS, both inherited from
     # the pod, so removing this entry switches the tool off, and the check with
-    # it. The check (`answerSources` in bots/melosys/config.json) sends the text
-    # the bot fetched from the pages an answer links to, to the bot's own model
-    # again, with the question, the one before it and the claims of the answer,
-    # in up to two rounds. muninn refuses its other model features on the root
-    # and tells readers of the wiki the bot may search it. Needs a muninn ref
-    # that reads it; deploy.yml checks that.
+    # it. The check (`answerSources` in bots/melosys/config.json) sends the names
+    # of the pages an answer links to, and the text the bot fetched from them, to
+    # the bot's own model again, with the question, the one before it and the
+    # claims of the answer, in up to two rounds. muninn refuses its other model
+    # features on the root and tells readers of the wiki the bot may search it.
+    # Needs a muninn ref that reads it; deploy.yml checks that.
     - name: WIKI_MODEL_ROOTS
       value: "/tmp/wikis/melosys-fagwiki"
     # The project NUMBER that must own each mirrored bucket; both live in
