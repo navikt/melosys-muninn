@@ -190,17 +190,18 @@ jobs:
           fi
 
       # bots/melosys/welcome.md promises that answers from the fag wiki are
-      # checked against it (`answerSources` in the bot's config.json); a muninn
-      # ref from before that setting ignores it with one line in the pod's log. A
+      # checked against it (`answerSources` in the bot's config.json), and the
+      # example questions of an empty chat come from `startPage` there. A muninn
+      # ref from before a setting ignores it with one line in the pod's log. A
       # warning, not a refusal, for the same reason as above. The rule is in the
       # script, which scripts/deploy.sh runs too. Tested by
       # scripts/svarsjekk.test.ts.
-      - name: Warn when the muninn ref does not check answers against the wiki
+      - name: Warn when the muninn ref does not know a setting of the bot
         run: |
           if msg=$(deploy/scripts/svarsjekk-finnes.sh deploy/bots/melosys/config.json muninn/src/bots/config.ts); then
             echo "$msg"
           else
-            echo "::warning::${msg:-fikk ikke sjekket om denne muninn-SHA-en sjekker svar mot wikien}"
+            echo "::warning::${msg:-fikk ikke sjekket om denne muninn-SHA-en kjenner innstillingene til boten}"
           fi
 
       # The fag quiz bank's TryggNok paragraph promises that quiz verdicts are

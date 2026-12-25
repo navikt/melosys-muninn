@@ -33,6 +33,13 @@ describe("bots/melosys/welcome.md", () => {
     const ord = les("bots", "melosys", "welcome.md").split(/\s+/).filter((o) => /[\p{L}\p{N}]/u.test(o));
     expect(ord.length).toBeLessThanOrEqual(120);
   });
+
+  // docs/drift.md: den som slår av sjekken, tar ut det ene avsnittet. Testen ser
+  // ikke på config.json, så en hasteretting kan ta ut bare innstillingen.
+  test("alt om sjekken av svarene står i ett avsnitt", () => {
+    const resten = les("bots", "melosys", "welcome.md").split(/\n\s*\n/).filter((a) => !a.startsWith("**Svar fra fagwikien blir sjekket"));
+    expect(resten.filter((a) => /sjekk|setning|fagwikien/i.test(a))).toEqual([]);
+  });
 });
 
 const STEG = "Warn when the muninn ref does not delete chat text";
@@ -105,7 +112,7 @@ describe("deploy.yml: varselet om at muninn-refen ikke sletter samtaletekst", ()
 
 describe("deploy.sh: det samme varselet før workflowen startes", () => {
   const app = les("nais", "app.yaml");
-  // Boten uten answerSources, så bare varselet om samtaletekst kan slå til.
+  // Boten uten answerSources og startPage, så bare varselet om samtaletekst kan slå til.
   const deploySh = (filer: Record<string, string>, dryRun: string, utenTmpMappe = false) =>
     kjørDeploySh(path.join(tmp, String(++n)), { "bots/melosys/config.json": "{}", "src/bots/config.ts": "\n", ...filer }, dryRun, utenTmpMappe);
 

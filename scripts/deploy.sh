@@ -104,7 +104,7 @@ varsle() {
   fi
 }
 varsle samtaletekst-slettes.sh "sletter samtaletekst" nais/app.yaml src/config.ts
-varsle svarsjekk-finnes.sh "sjekker svar mot wikien" bots/melosys/config.json src/bots/config.ts
+varsle svarsjekk-finnes.sh "kjenner innstillingene til boten" bots/melosys/config.json src/bots/config.ts
 
 # `get --raw` gjør ett kall uten API-oppdagelse, så en utilgjengelig klynge
 # feiler etter tidsavbruddet. `get deploy/…` prøver oppdagelsen på nytt og

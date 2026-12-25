@@ -1,5 +1,6 @@
 // Velkomstteksten lover at svar fra fagwikien blir sjekket. Det holder bare når
 // boten ber om det i config.json, og når muninn-SHA-en kjenner innstillingen.
+// Eksempelspørsmålene i en tom samtale kommer på samme måte fra startPage.
 // Under: innstillingene i config.json, og varselet om en for gammel SHA i
 // deploy.yml og i deploy.sh. Begge bruker svarsjekk-finnes.sh.
 import { afterAll, describe, expect, test } from "bun:test";
@@ -30,17 +31,56 @@ describe("bots/melosys/config.json", () => {
     const ekstra = env.filter((e) => e.name === "WIKI_EXTRA").map((e) => e.value!.split(",")[0]!.split("=")[0]);
     expect(ekstra).toEqual([bot.startPage.wiki]);
   });
+
+  // Reglene og grensene er fra muninns src/bots/start-page.ts. Ett galt felt der
+  // gjør at hele blokken overses, og et ukjent felt overses, begge med bare en
+  // linje i poddens logg.
+  test("hvert felt i startPage er et muninn kjenner og godtar", () => {
+    if (!("startPage" in bot)) return;
+    const tekst = (v: unknown) => typeof v === "string" && v.trim() !== "";
+    const mappe = (v: unknown) => {
+      if (typeof v !== "string" || v.trim().startsWith("/")) return false;
+      const deler = v.trim().split("/").filter((d) => d && d !== ".");
+      return deler.length > 0 && !deler.includes("..");
+    };
+    const godtar = new Map<string, (v: unknown) => boolean>([
+      ["wiki", tekst],
+      ["folders", (v) => Array.isArray(v) && v.length > 0 && v.every(mappe)],
+      ["heading", tekst],
+      ["note", (v) => v === undefined || tekst(v)],
+      ["examples", (v) => v === undefined || (Array.isArray(v) && v.length <= 4 && v.every((e) => tekst(e) && [...e.trim()].length <= 300))],
+      ["openNote", (v) => v === undefined || tekst(v)],
+    ]);
+    const felt = new Set([...godtar.keys(), ...Object.keys(bot.startPage)]);
+    expect([...felt].filter((f) => !godtar.get(f)?.(bot.startPage[f]))).toEqual([]);
+  });
 });
 
-const STEG = "Warn when the muninn ref does not check answers against the wiki";
+const STEG = "Warn when the muninn ref does not know a setting of the bot";
 const DEPLOY_YML = les(".github", "workflows", "deploy.yml");
 const REGEL = path.join(import.meta.dir, "svarsjekk-finnes.sh");
-const MED = "  answerSources?: AnswerSourcesConfig;\n";
+const SVAR = "  answerSources?: AnswerSourcesConfig;\n";
+const START = "  startPage?: StartPageConfig;\n";
+const MED = SVAR + START;
 const UTEN = "  alertDigest?: AlertDigestConfig;\n";
-const PÅ = '{"connector":"openai-compat","answerSources":{"tools":["fagwiki_les"]}}';
+const PÅ = '{"answerSources":{"tools":["fagwiki_les"]},"startPage":{"wiki":"melosys-fagwiki"}}';
+const BARE_SVAR = '{"answerSources":{"tools":["fagwiki_les"]}}';
+const BARE_START = '{"startPage":{"wiki":"melosys-fagwiki"}}';
 const AV = '{"connector":"openai-compat"}';
-const SJEKKER_IKKE = "denne muninn-SHA-en sjekker ikke svar mot wikien";
-const INGENTING = "bots/melosys/config.json setter ikke answerSources, så ingenting å sjekke";
+const KJENNER_IKKE = "denne muninn-SHA-en kjenner ikke alt i bots/melosys/config.json.";
+const UTEN_SVAR = " answerSources: svar blir ikke sjekket mot wikien, selv om velkomstteksten lover det.";
+const UTEN_START = " startPage: fagwikiens førsteside har ingen boks å spørre i, og en tom samtale har ingen eksempelspørsmål.";
+const NYERE = " En nyere SHA kan rette det";
+const KJENNER = "denne muninn-SHA-en kjenner answerSources og startPage";
+const INGENTING = "bots/melosys/config.json setter verken answerSources eller startPage, så ingenting å sjekke";
+// Hver innstilling varsles for seg, og bare når boten har den: [config.json, config.ts, det som mangler].
+const MANGLER = [
+  [PÅ, UTEN, UTEN_SVAR + UTEN_START],
+  [PÅ, SVAR, UTEN_START],
+  [PÅ, START, UTEN_SVAR],
+  [BARE_SVAR, UTEN, UTEN_SVAR],
+  [BARE_START, UTEN, UTEN_START],
+] as const;
 
 const tmp = mkdtempSync(path.join(tmpdir(), "deploy-svarsjekk-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -59,7 +99,7 @@ function vakt(config: string | null, configTs: string | null, medRegel = true) {
   return { kode: r.exitCode, ut: r.stdout.toString() };
 }
 
-describe("deploy.yml: varselet om at muninn-refen ikke sjekker svar", () => {
+describe("deploy.yml: varselet om at muninn-refen ikke kjenner en innstilling", () => {
   test("steget kjører i hver deploy: ingen betingelse, etter begge utsjekkene og før deployen", () => {
     const steg = (Bun.YAML.parse(DEPLOY_YML) as { jobs: Record<string, { steps: Record<string, any>[] }> }).jobs["build-and-deploy"]!.steps;
     const nr = steg.findIndex((s) => s.name === STEG);
@@ -70,18 +110,20 @@ describe("deploy.yml: varselet om at muninn-refen ikke sjekker svar", () => {
     expect(nr).toBeLessThan(steg.findIndex((s) => /^nais\/deploy\//.test(s.uses ?? "")));
   });
 
-  test("en ref som kjenner innstillingen: ingen varsel", () => {
-    expect(vakt(PÅ, MED)).toEqual({ kode: 0, ut: "denne muninn-SHA-en sjekker svar mot wikien\n" });
+  test("en ref som kjenner innstillingene boten har: ingen varsel", () => {
+    expect(vakt(PÅ, MED)).toEqual({ kode: 0, ut: `${KJENNER}\n` });
+    expect(vakt(BARE_SVAR, SVAR)).toEqual({ kode: 0, ut: "denne muninn-SHA-en kjenner answerSources\n" });
   });
 
   // Et varsel og ikke en stopp: en stopp ville nektet tilbakerulling.
   test("en eldre ref: varsler, men stopper ikke", () => {
-    const r = vakt(PÅ, UTEN);
-    expect(r.kode).toBe(0);
-    expect(r.ut).toStartWith(`::warning::${SJEKKER_IKKE}`);
+    // Én linje: Actions tar bare den første med i varselet.
+    for (const [config, configTs, mangler] of MANGLER) {
+      expect(vakt(config, configTs)).toEqual({ kode: 0, ut: `::warning::${KJENNER_IKKE}${mangler}${NYERE}\n` });
+    }
   });
 
-  test("boten uten innstillingen: ingenting å sjekke", () => {
+  test("boten uten innstillingene: ingenting å sjekke", () => {
     expect(vakt(AV, UTEN)).toEqual({ kode: 0, ut: `${INGENTING}\n` });
   });
 
@@ -94,24 +136,26 @@ describe("deploy.yml: varselet om at muninn-refen ikke sjekker svar", () => {
 });
 
 describe("deploy.sh: det samme varselet før workflowen startes", () => {
-  // app.yaml uten CHAT_TEXT_RETENTION_DAYS, så bare varselet om sjekken kan slå til.
+  // app.yaml uten CHAT_TEXT_RETENTION_DAYS, så bare varselet om innstillingene kan slå til.
   const kjør = (filer: Record<string, string>, dryRun: string) =>
     deploySh(path.join(tmp, String(++n)), { "nais/app.yaml": "spec:\n", "src/config.ts": "\n", ...filer }, dryRun);
 
   test("en eldre SHA: tørrkjøringen varsler og fullfører", () => {
-    const r = kjør({ "bots/melosys/config.json": PÅ, "src/bots/config.ts": UTEN }, "1");
-    expect(r.ut).toContain(`\n  ADVARSEL: ${SJEKKER_IKKE}`);
-    expect({ kode: r.kode, feil: r.feil, startet: r.startet, rester: r.rester }).toEqual({ kode: 0, feil: "", startet: "", rester: [] });
+    for (const [config, configTs, mangler] of MANGLER) {
+      const r = kjør({ "bots/melosys/config.json": config, "src/bots/config.ts": configTs }, "1");
+      expect(r.ut).toContain(`\n  ADVARSEL: ${KJENNER_IKKE}${mangler}${NYERE}\n`);
+      expect({ kode: r.kode, feil: r.feil, startet: r.startet, rester: r.rester }).toEqual({ kode: 0, feil: "", startet: "", rester: [] });
+    }
   });
 
   test("en eldre SHA: en ekte deploy varsler og går videre til å starte workflowen", () => {
     const r = kjør({ "bots/melosys/config.json": PÅ, "src/bots/config.ts": UTEN }, "");
-    expect(r.ut).toContain(`\n  ADVARSEL: ${SJEKKER_IKKE}`);
+    expect(r.ut).toContain(`\n  ADVARSEL: ${KJENNER_IKKE}`);
     expect(r.startet).toContain(`-f muninn_ref=${MUNINN_SHA}`);
   });
 
-  test("en SHA som sjekker, og en bot uten innstillingen: ingen advarsel", () => {
-    for (const [config, configTs, linje] of [[PÅ, MED, "denne muninn-SHA-en sjekker svar mot wikien"], [AV, UTEN, INGENTING]] as const) {
+  test("en SHA som kjenner innstillingene, og en bot uten dem: ingen advarsel", () => {
+    for (const [config, configTs, linje] of [[PÅ, MED, KJENNER], [AV, UTEN, INGENTING]] as const) {
       const r = kjør({ "bots/melosys/config.json": config, "src/bots/config.ts": configTs }, "1");
       expect(r.ut).toContain(`\n${linje}\n`);
       expect(r.ut).not.toContain("ADVARSEL");
@@ -122,7 +166,7 @@ describe("deploy.sh: det samme varselet før workflowen startes", () => {
   test("en fil som ikke kan hentes: varsler og fullfører", () => {
     for (const filer of [{ "src/bots/config.ts": MED }, { "bots/melosys/config.json": PÅ }]) {
       const r = kjør(filer, "1");
-      expect(r.ut).toContain("\n  ADVARSEL: fikk ikke sjekket om denne muninn-SHA-en sjekker svar");
+      expect(r.ut).toContain("\n  ADVARSEL: fikk ikke sjekket om denne muninn-SHA-en kjenner innstillingene til boten");
       expect({ kode: r.kode, feil: r.feil }).toEqual({ kode: 0, feil: "" });
     }
   });

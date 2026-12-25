@@ -930,7 +930,8 @@ box its text and its four example questions, which the empty chat shows as
 buttons too. Its `openNote` is the words of a note that waits for fag: the
 answer group `fag` sees the pages that have one. The fag wiki is first in
 `WIKI_EXTRA`, so a plain `/wiki` opens it. An older muninn ref ignores
-`startPage`, and the page looks as before.
+`startPage`: the page looks as before, and the empty chat has no example
+questions. The same two places warn.
 
 **The fag quiz.** `WIKI_QUIZ_BANKS=melosys-fagwiki=/tmp/wikis/melosys-fagwiki/.quiz`
 serves the quiz bank for the fag wiki: the `.quiz/` folder the fag publisher
