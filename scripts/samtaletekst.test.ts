@@ -36,9 +36,13 @@ describe("bots/melosys/welcome.md", () => {
 
   // docs/drift.md: den som slår av sjekken, tar ut det ene avsnittet. Testen ser
   // ikke på config.json, så en hasteretting kan ta ut bare innstillingen.
-  test("alt om sjekken av svarene står i ett avsnitt", () => {
-    const resten = les("bots", "melosys", "welcome.md").split(/\n\s*\n/).filter((a) => !a.startsWith("**Svar fra fagwikien blir sjekket"));
+  // Er avsnittet alt tatt ut, er det ingenting å ta.
+  test("alt om sjekken av svarene står i ett avsnitt, og «Ikke lim inn navn» står i et annet", () => {
+    const avsnitt = les("bots", "melosys", "welcome.md").split(/\n\s*\n/);
+    const resten = avsnitt.filter((a) => !a.startsWith("**Svar fra fagwikien blir sjekket"));
+    expect(avsnitt.length - resten.length).toBeLessThanOrEqual(1);
     expect(resten.filter((a) => /sjekk|setning|fagwikien/i.test(a))).toEqual([]);
+    expect(resten.filter((a) => a.startsWith("**Ikke lim inn navn"))).toHaveLength(1);
   });
 });
 

@@ -24,7 +24,8 @@ describe("bots/melosys/config.json", () => {
     expect(bot.answerSources).toEqual({ tools: VERKTØY.map((v) => v.name) });
   });
 
-  test("startsiden gjelder wikien som står først i WIKI_EXTRA, så /wiki åpner den", () => {
+  test("startsiden, hvis den er satt, gjelder den første wikien i WIKI_EXTRA: den /wiki gir en nettleser som ikke har åpnet en wiki før", () => {
+    if (!("startPage" in bot)) return;
     const env = (Bun.YAML.parse(les("nais", "app.yaml").replace(/\{\{\s*\w+\s*\}\}/g, "x")) as {
       spec: { env: { name: string; value?: string }[] };
     }).spec.env;
@@ -137,8 +138,8 @@ describe("deploy.yml: varselet om at muninn-refen ikke kjenner en innstilling", 
 
 describe("deploy.sh: det samme varselet før workflowen startes", () => {
   // app.yaml uten CHAT_TEXT_RETENTION_DAYS, så bare varselet om innstillingene kan slå til.
-  const kjør = (filer: Record<string, string>, dryRun: string) =>
-    deploySh(path.join(tmp, String(++n)), { "nais/app.yaml": "spec:\n", "src/config.ts": "\n", ...filer }, dryRun);
+  const kjør = (filer: Record<string, string>, dryRun: string, utenTmpMappe = false) =>
+    deploySh(path.join(tmp, String(++n)), { "nais/app.yaml": "spec:\n", "src/config.ts": "\n", ...filer }, dryRun, utenTmpMappe);
 
   test("en eldre SHA: tørrkjøringen varsler og fullfører", () => {
     for (const [config, configTs, mangler] of MANGLER) {
@@ -161,6 +162,13 @@ describe("deploy.sh: det samme varselet før workflowen startes", () => {
       expect(r.ut).not.toContain("ADVARSEL");
       expect({ kode: r.kode, feil: r.feil }).toEqual({ kode: 0, feil: "" });
     }
+  });
+
+  // Regelen kjører ikke da, så teksten er deploy.sh sin egen. Linjeskiftet til slutt skiller den fra regelens.
+  test("kan ikke lage en midlertidig mappe: varsler og går videre til å starte workflowen", () => {
+    const r = kjør({ "bots/melosys/config.json": PÅ, "src/bots/config.ts": MED }, "", true);
+    expect(r.ut).toContain("\n  ADVARSEL: fikk ikke sjekket om denne muninn-SHA-en kjenner innstillingene til boten\n");
+    expect(r.startet).toContain(`-f muninn_ref=${MUNINN_SHA}`);
   });
 
   test("en fil som ikke kan hentes: varsler og fullfører", () => {
