@@ -945,10 +945,11 @@ What is not checked:
   gets no check.
 
 muninn gives up two minutes after the answer came. When the first round is done
-by then, its marks stay, but none of them says that the page supports all of the
-claim. When the first round is not done, the check has failed. It also fails when
-the first round gets no reply it can use, and at once when too many answers wait
-for their check already.
+but the second is not, or gets no reply it can use, the marks from the first stay,
+but none of them says that the page supports all of the claim. When the first
+round is not done, or gets no reply it can use, the check has failed. It also
+fails at once when too many answers wait for their check already. A check that is
+running when the pod stops is lost, and its answer counts as not checked.
 
 A line under the answer says how the check went. A claim that a page supports,
 in full or in part, gets a number. `!` means that the page says something else,
@@ -985,9 +986,10 @@ buttons too.
 
 While a person types, the browser sends the text in the box to muninn, which
 searches the pages in `folders`. The search uses no model, and muninn does not
-log or store the text. A text with a whole fødselsnummer in it stays in the
-browser, and the server refuses one it finds. When somebody types slowly, the
-first digits have been sent before the number is whole.
+log or store the text. A text in which the browser finds a fødselsnummer stays
+there, and the server refuses one it finds. Neither finds every way of writing
+one: a date and five digits with a word between them are sent. When somebody
+types slowly, the first digits have been sent before the number is whole.
 
 The question goes to the bot only when they send it, as a new conversation of
 their own. The name of that conversation is the time, «fra wikien» and a few

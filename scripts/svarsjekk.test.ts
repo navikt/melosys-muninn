@@ -74,7 +74,8 @@ describe("bots/melosys/config.json", () => {
   });
 
   // Alle er prøvd i muninn (d72cbb41): den avviser de første og godtar de andre.
-  test("openNote: regelen her avviser og godtar det samme som muninn", () => {
+  // Noen få sære verdier dømmer de to reglene ulikt, som «<Fact:/>».
+  test("openNote: regelen her avviser og godtar disse verdiene som muninn", () => {
     const avvist = [
       "1. x", "1) x", "| x", "...", "---", "ab", " ab ", "x".repeat(101), null, 123,
       "- abc", "# abc", "> abc", "[x] abc", "[!note] abc", "`abc`", "**abc", "~~abc~~", "*abc*", "_abc_",
