@@ -104,7 +104,8 @@ Both applications deploy to **prod-gcp** (muninn ran in dev-gcp until 2026-10).
 Colleague chat content is personopplysninger and lands in three tables in
 muninn's Cloud SQL database: `messages` and `activity_log`, keyed to a NAVident,
 and `answer_source_checks`, which holds the claims of each checked answer and
-the fag wiki sentences they rest on, and is keyed to the answer's message.
+text from the places in the fag wiki they were checked against, and is keyed to
+the answer's message.
 Each message is deleted there 90 days after it was written, and its row in
 `answer_source_checks` with it, on a muninn SHA new enough to do it. Other
 copies have their own windows, and the backups keep deleted rows longer: see

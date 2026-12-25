@@ -910,17 +910,21 @@ to that:
   and never in `.mcp.json`; a deploy step refuses both a missing value and one
   in `.mcp.json`.
 - `TRACING_CAPTURE_TOOL_OUTPUTS=false`: tool results, which are now wiki text,
-  are not kept on trace spans in the database. The sentences an answer rests on
-  are stored, by the check below.
+  are not kept on trace spans in the database. The check below stores text from
+  the places in the wiki that an answer was checked against.
 
 **Answers are checked against it.** `answerSources` in
 `bots/melosys/config.json` names the two tools that read the wiki. After an
-answer in `/chat` that used no other tool, muninn sends the bot's own model the
-question, the one before it, the claims of the answer and the text the tools
-returned from the pages it links to, in up to two rounds, and marks which claims
-the pages support. A round can be sent again when the model is busy or its reply
-cannot be read. The claims, and the wiki sentences they rest on, are stored
-in `answer_source_checks`; see "Chat-text retention".
+answer in `/chat` that used only these two tools and links to at least one page
+they returned text from, muninn sends the bot's own model the question, the one
+before it, the first 13 claims of the answer and the text the tools returned
+from the pages it links to, in up to two rounds, and marks which claims the
+pages support. A round can be sent again when the model is busy or its reply
+cannot be read. A call to another tool that only gave an error does not count.
+Nothing is sent for an answer that failed, or for one to a prompt muninn wrote
+itself, such as a Jira draft. The claims, and text from the places in the wiki
+they were checked against, are stored in `answer_source_checks`; see "Chat-text
+retention".
 
 `/answer-checks` shows an admin the red marks (the page says something else) of
 the last 7, 14 or 30 days, at most the 300 newest. It quotes each claim, and the
@@ -1077,8 +1081,9 @@ such a SHA and go on, so a rollback still works. The next deploy of a newer SHA
 deletes what fell due meanwhile.
 
 **The check of an answer goes with the answer.** Its row in
-`answer_source_checks` (the claims, and the fag wiki sentences they rest on) is
-deleted by the database when the answer's message is.
+`answer_source_checks` (the claims, and text from the places in the fag wiki they
+were checked against: the sentence or table row, its heading and the text around
+it) is deleted by the database when the answer's message is.
 
 **What stays.** The thread keeps its name and description, and opens empty once
 every message is gone. Error rows in `activity_log` stay too and can quote the

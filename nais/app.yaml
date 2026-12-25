@@ -447,8 +447,9 @@ spec:
     # --- traces ----------------------------------------------------------------
     # Tool results are otherwise kept on trace spans in the database for the
     # trace retention (7 days). With the fag wiki search on, those results are
-    # wiki text. The pages are in the bucket, and the sentences an answer rests
-    # on are stored with it (`answer_source_checks`); the traces need no copy.
+    # wiki text. The pages are in the bucket, and text from the places an answer
+    # was checked against is stored with it (`answer_source_checks`); the traces
+    # need no copy.
     - name: TRACING_CAPTURE_TOOL_OUTPUTS
       value: "false"
 
