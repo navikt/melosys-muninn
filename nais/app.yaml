@@ -358,9 +358,11 @@ spec:
     #
     # The fag wiki (melosys-fagwiki) is a second comma-separated entry in each
     # of the three, under the same rules. It is the FIRST entry in WIKI_EXTRA:
-    # a plain /wiki opens the first one, and the fag wiki's first page has the
-    # box to ask in (`startPage` in bots/melosys/config.json). In the other two
-    # the order means nothing.
+    # a plain /wiki opens the first one, unless that browser has opened a wiki
+    # by name before; then it opens that one. The fag wiki's first page has the
+    # box to ask in (`startPage` in bots/melosys/config.json), and because of
+    # `startPage` the front page (/) sends the role `user` to it by name,
+    # whatever the order here. In the other two the order means nothing.
     - name: WIKI_BUCKET_MIRRORS
       value: "gs://{{ felles_wiki_bucket }}=/tmp/wikis/melosys-felles,gs://{{ fagwiki_bucket }}=/tmp/wikis/melosys-fagwiki"
     - name: WIKI_EXTRA
@@ -373,10 +375,11 @@ spec:
     # when it is in both this list and WIKI_READONLY_ROOTS, both inherited from
     # the pod, so removing this entry switches the tool off, and the check with
     # it. The check (`answerSources` in bots/melosys/config.json) sends the text
-    # that was fetched for an answer to the same model once more, with the
-    # question and the claims of the answer. muninn refuses its other model
-    # features on the root and tells readers of the wiki the bot may search it.
-    # Needs a muninn ref that reads it; deploy.yml checks that.
+    # the bot fetched from the pages an answer links to, to the bot's own model
+    # again, with the question, the one before it and the claims of the answer,
+    # in up to two rounds. muninn refuses its other model features on the root
+    # and tells readers of the wiki the bot may search it. Needs a muninn ref
+    # that reads it; deploy.yml checks that.
     - name: WIKI_MODEL_ROOTS
       value: "/tmp/wikis/melosys-fagwiki"
     # The project NUMBER that must own each mirrored bucket; both live in

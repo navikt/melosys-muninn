@@ -896,8 +896,8 @@ to that:
 - `WIKI_MODEL_ROOTS=/tmp/wikis/melosys-fagwiki`: the roots whose pages a bot's
   own tool may send to the model. The server serves its root only when the
   root is in both this list and `WIKI_READONLY_ROOTS`, so removing the entry
-  switches the search off. The check of an answer (below) sends the text that
-  was fetched for it to the same model once more, and reads this list too.
+  switches the search off. The check of an answer (below) sends text from
+  these pages to the bot's own model again, and reads this list too.
   muninn keeps its other model features off on the root and tells the wiki's
   readers that the bot may search it. The deploy
   step "WIKI_MODEL_ROOTS in app.yaml needs a muninn ref that reads it"
@@ -918,20 +918,35 @@ to that:
 answer in `/chat` that used no other tool, muninn sends the bot's own model the
 question, the one before it, the claims of the answer and the text the tools
 returned from the pages it links to, in up to two rounds, and marks which claims
-the pages support. The claims, and the wiki sentences they rest on, are stored
-in `answer_source_checks`; see "Chat-text retention". An admin sees the red
-marks (the page says something else) at `/answer-checks` and can open the
-question and the answer behind each. muninn's audit trail records who opened
-which answer. It also records who read the list, at most once per five minutes. An older muninn ref ignores the setting: `deploy.yml` and
-`scripts/deploy.sh` warn and go on. `drift.md` says how to switch the check off.
+the pages support. A round can be sent again when the model is busy or its reply
+cannot be read. The claims, and the wiki sentences they rest on, are stored
+in `answer_source_checks`; see "Chat-text retention".
+
+`/answer-checks` shows an admin the red marks (the page says something else) of
+the last 7, 14 or 30 days, at most the 300 newest. It quotes each claim, and the
+admin can open the question, the one before it and the answer behind it. muninn's
+audit trail records who opened which answer and whose it was, but not an admin
+who opens an answer to their own question. For the list it records only who read
+it. Each is recorded at most once per five minutes for the same reader and the
+same answer or list.
+
+An older muninn ref ignores the setting: `deploy.yml` and `scripts/deploy.sh`
+warn and go on. `drift.md` says how to switch the check off.
 
 **Its first page has a box to ask in.** `startPage` in the same file gives that
 box its text and its four example questions, which the empty chat shows as
 buttons too. Its `openNote` is the words of a note that waits for fag: the
-answer group `fag` sees the pages that have one. The fag wiki is first in
-`WIKI_EXTRA`, so a plain `/wiki` opens it. An older muninn ref ignores
-`startPage`: the page looks as before, and the empty chat has no example
-questions. The same two places warn.
+answer group `fag` sees the pages that have one.
+
+`startPage` also decides where the front page (`/`) sends the role `user`: to the
+fag wiki, by name. Without it they are sent to a plain `/wiki`. An admin gets the
+dashboard at `/` either way. A plain `/wiki` opens the wiki that browser last
+opened by name (`?wiki=` in the address), and the first one in `WIKI_EXTRA`, the
+fag wiki, when there is none.
+
+An older muninn ref ignores `startPage`: the page looks as before, `/` leads to a
+plain `/wiki`, and the empty chat has no example questions. The same two places
+warn.
 
 **The fag quiz.** `WIKI_QUIZ_BANKS=melosys-fagwiki=/tmp/wikis/melosys-fagwiki/.quiz`
 serves the quiz bank for the fag wiki: the `.quiz/` folder the fag publisher
