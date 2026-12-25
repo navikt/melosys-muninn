@@ -265,13 +265,14 @@ spec:
     - name: MUNINN_AUTH
       value: "entra"
     # No file sink. muninn's logger otherwise writes a daily-rotating JSONL
-    # under ./logs with 7-day retention — a THIRD copy of colleague chat
-    # content beside `messages` and `activity_log`, on a container filesystem
-    # with no volume, and one the `nais` profile's info->debug demotion does not
-    # fully cover (it demotes src/core/message-processor.ts; the Slack, voice
-    # and response handlers log previews of their own). Nothing is lost: the
-    # console sink still reaches the platform aggregator, and /api/logs* is not
-    # even registered on this profile.
+    # under ./logs with 7-day retention — one more copy of colleague chat
+    # content beside `messages`, `activity_log` and `answer_source_checks` (the
+    # claims of a checked answer), on a container filesystem with no volume, and
+    # one the `nais` profile's info->debug demotion does not fully cover (it
+    # demotes src/core/message-processor.ts; the Slack, voice and response
+    # handlers log previews of their own). Nothing is lost: the console sink
+    # still reaches the platform aggregator, and /api/logs* is not even
+    # registered on this profile.
     - name: LOG_DIR
       value: "none"
     - name: MUNINN_TENANT
@@ -356,20 +357,29 @@ spec:
     # same route Vertex uses — no key.
     #
     # The fag wiki (melosys-fagwiki) is a second comma-separated entry in each
-    # of the three, under the same rules.
+    # of the three, under the same rules. It is the FIRST entry in WIKI_EXTRA:
+    # a plain /wiki opens the first one, unless that browser has opened a wiki
+    # by name before; then it opens that one. The fag wiki's first page has the
+    # box to ask in (`startPage` in bots/melosys/config.json), and because of
+    # `startPage` the front page (/) sends the role `user` to it by name,
+    # whatever the order here. In the other two the order means nothing.
     - name: WIKI_BUCKET_MIRRORS
       value: "gs://{{ felles_wiki_bucket }}=/tmp/wikis/melosys-felles,gs://{{ fagwiki_bucket }}=/tmp/wikis/melosys-fagwiki"
     - name: WIKI_EXTRA
-      value: "melosys-felles=/tmp/wikis/melosys-felles,melosys-fagwiki=/tmp/wikis/melosys-fagwiki"
+      value: "melosys-fagwiki=/tmp/wikis/melosys-fagwiki,melosys-felles=/tmp/wikis/melosys-felles"
     - name: WIKI_READONLY_ROOTS
       value: "/tmp/wikis/melosys-felles,/tmp/wikis/melosys-fagwiki"
-    # The roots whose pages a bot's own search tool may send to the model. The
-    # fag wiki only: the melosys bot's search server (bots/melosys/.mcp.json)
-    # serves its root only when it is in both this list and
-    # WIKI_READONLY_ROOTS, both inherited from the pod, so removing this entry
-    # switches the tool off. muninn still refuses its own model features on
-    # the root and tells readers of the wiki the bot may search it. Needs a
-    # muninn ref that reads it; deploy.yml checks that.
+    # The roots whose pages may go to the model: through a bot's own search
+    # tool, and through the check of its answers. The fag wiki only: the
+    # melosys bot's search server (bots/melosys/.mcp.json) serves its root only
+    # when it is in both this list and WIKI_READONLY_ROOTS, both inherited from
+    # the pod, so removing this entry switches the tool off, and the check with
+    # it. The check (`answerSources` in bots/melosys/config.json) sends the names
+    # of the pages an answer links to, and the text the bot fetched from them, to
+    # the bot's own model again, with the question, the one before it and the
+    # claims of the answer, in up to two rounds. muninn refuses its other model
+    # features on the root and tells readers of the wiki the bot may search it.
+    # Needs a muninn ref that reads it; deploy.yml checks that.
     - name: WIKI_MODEL_ROOTS
       value: "/tmp/wikis/melosys-fagwiki"
     # The project NUMBER that must own each mirrored bucket; both live in
@@ -437,7 +447,9 @@ spec:
     # --- traces ----------------------------------------------------------------
     # Tool results are otherwise kept on trace spans in the database for the
     # trace retention (7 days). With the fag wiki search on, those results are
-    # wiki text; the pages are already in the bucket and need no third copy.
+    # wiki text. The pages are in the bucket, and text from the places an answer
+    # was checked against is stored with it (`answer_source_checks`); the traces
+    # need no copy.
     - name: TRACING_CAPTURE_TOOL_OUTPUTS
       value: "false"
 
