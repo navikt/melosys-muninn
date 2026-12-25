@@ -22,6 +22,9 @@ tilbakerulling. Velg først hva som passer:
   eller plattformen er årsaken.
 - **Wikiene virker, men chatten svarer med feilen HTTP 400 på alt etter en deploy:** kodeverktøyene kan være årsaken.
   Følg punkt 8 under [Connecting the melosys bot](yggdrasil.md#connecting-the-melosys-bot). Bruk SHA-en som er i prod.
+- **Sjekken av svarene mot fagwikien svikter eller villeder:** ta linjen med `answerSources` ut av
+  `bots/melosys/config.json`, merge, og deploy SHA-en som er i prod på nytt. Ta gjerne avsnittet om sjekken ut av
+  `bots/melosys/welcome.md` i samme PR. Chatten svarer som før.
 - **Bare yggdrasil er nede:** la den være nede. Chatten og wikiene virker uten, og boten har beskjed om å si at den
   ikke kan slå opp kode. Etter en deploy kan den bygge indeksen på nytt. Det kan ta halvannen time.
 

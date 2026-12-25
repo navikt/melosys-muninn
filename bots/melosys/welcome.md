@@ -5,12 +5,8 @@ Jeg kan slå opp i:
 - teamets fagwiki
 - koden i melosys-api, melosys-web og melosys-eessi
 
-Jeg kan ta feil. Svar fra wikien og koden lenker til kildene, så sjekk dem før du bruker svaret.
+Jeg kan ta feil, så les kildene før du bruker svaret.
 
-**Tre spørsmål du kan prøve:**
+**Svar fra fagwikien blir sjekket mot sidene rett etter at de kommer.** Da ser du hvilke setninger sidene støtter. Sjekken kan også ta feil. Svar som bruker koden, blir ikke sjekket.
 
-- Hvilke vilkår må en utsendt arbeidstaker oppfylle etter artikkel 12?
-- Hva er årsavregning av trygdeavgift?
-- Hvem kaller `SaksrelasjonService.finnVedRinaSaksnummer` i melosys-eessi?
-
-**Ikke lim inn navn, fødselsnummer eller opplysninger fra en sak.** Samtalene lagres på brukeren din, ikke anonymt. Hver melding slettes 90 dager etter at den ble skrevet. Navnet på samtalen blir stående.
+**Ikke lim inn navn, fødselsnummer eller opplysninger fra en sak.** Samtalene lagres på brukeren din, ikke anonymt. Setningene fra fagwikien som svaret bygger på, lagres sammen med det. Hver melding slettes 90 dager etter at den ble skrevet, og setningene slettes med den. Navnet på samtalen blir stående.

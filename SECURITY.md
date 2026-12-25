@@ -101,10 +101,12 @@ convenience.
 ## Scope of the deployment itself
 
 Both applications deploy to **prod-gcp** (muninn ran in dev-gcp until 2026-10).
-Colleague chat content is personopplysninger and lands in two tables in
-muninn's Cloud SQL database (`messages`, `activity_log`) keyed to a NAVident.
-Each message is deleted there 90 days after it was written, on a muninn SHA new
-enough to do it. Other copies have their own windows, and the backups keep
-deleted rows longer: see
+Colleague chat content is personopplysninger and lands in three tables in
+muninn's Cloud SQL database: `messages` and `activity_log`, keyed to a NAVident,
+and `answer_source_checks`, which holds the claims of each checked answer and
+the fag wiki sentences they rest on, and is keyed to the answer's message.
+Each message is deleted there 90 days after it was written, and its row in
+`answer_source_checks` with it, on a muninn SHA new enough to do it. Other
+copies have their own windows, and the backups keep deleted rows longer: see
 [Chat-text retention](docs/PREREQUISITES.md#chat-text-retention). yggdrasil's
 own Cloud SQL instance holds only its index of public repositories.

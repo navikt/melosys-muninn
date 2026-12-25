@@ -212,7 +212,9 @@ until 2026-12; see `docs/PREREQUISITES.md` §7).
   (`search`, `symbol_context`, `read_source` and the rest), and nothing else;
   its persona says so.
   The root is in `WIKI_MODEL_ROOTS` as well as `WIKI_READONLY_ROOTS`, which is
-  what lets the bot's own tool send those pages to the model, while muninn's own
+  what lets the bot's own tool send those pages to the model, and lets muninn
+  send the text fetched for an answer once more, to the same model, to check
+  that answer (`answerSources` in `bots/melosys/config.json`). muninn's other
   model features stay off on the root. Tool results are not kept on traces
   (`TRACING_CAPTURE_TOOL_OUTPUTS=false`). huginn is not on nais, so there is no
   knowledge search beyond that — see `docs/bot-folder-notes.md` §4.

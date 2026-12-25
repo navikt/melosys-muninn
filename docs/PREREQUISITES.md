@@ -896,8 +896,10 @@ to that:
 - `WIKI_MODEL_ROOTS=/tmp/wikis/melosys-fagwiki`: the roots whose pages a bot's
   own tool may send to the model. The server serves its root only when the
   root is in both this list and `WIKI_READONLY_ROOTS`, so removing the entry
-  switches the search off. muninn keeps its own model features off on the
-  root and tells the wiki's readers that the bot may search it. The deploy
+  switches the search off. The check of an answer (below) sends the text that
+  was fetched for it to the same model once more, and reads this list too.
+  muninn keeps its other model features off on the root and tells the wiki's
+  readers that the bot may search it. The deploy
   step "WIKI_MODEL_ROOTS in app.yaml needs a muninn ref that reads it"
   refuses a ref whose `src/config.ts` does not name it (before muninn #938,
   `27d96a1a`). A bot running wiki-sok also needs muninn #939 (`829da60d` or
@@ -908,7 +910,27 @@ to that:
   and never in `.mcp.json`; a deploy step refuses both a missing value and one
   in `.mcp.json`.
 - `TRACING_CAPTURE_TOOL_OUTPUTS=false`: tool results, which are now wiki text,
-  are not kept on trace spans in the database.
+  are not kept on trace spans in the database. The sentences an answer rests on
+  are stored, by the check below.
+
+**Answers are checked against it.** `answerSources` in
+`bots/melosys/config.json` names the two tools that read the wiki. After an
+answer in `/chat` that used no other tool, muninn sends the bot's own model the
+question, the one before it, the claims of the answer and the text the tools
+returned from the pages it links to, in up to two rounds, and marks which claims
+the pages support. The claims, and the wiki sentences they rest on, are stored
+in `answer_source_checks`; see "Chat-text retention". An admin sees the red
+marks (the page says something else) at `/answer-checks` and can open the
+question and the answer behind each. muninn's audit trail records who opened
+which answer. It also records who read the list, at most once per five minutes. An older muninn ref ignores the setting: `deploy.yml` and
+`scripts/deploy.sh` warn and go on. `drift.md` says how to switch the check off.
+
+**Its first page has a box to ask in.** `startPage` in the same file gives that
+box its text and its four example questions, which the empty chat shows as
+buttons too. Its `openNote` is the words of a note that waits for fag: the
+answer group `fag` sees the pages that have one. The fag wiki is first in
+`WIKI_EXTRA`, so a plain `/wiki` opens it. An older muninn ref ignores
+`startPage`, and the page looks as before.
 
 **The fag quiz.** `WIKI_QUIZ_BANKS=melosys-fagwiki=/tmp/wikis/melosys-fagwiki/.quiz`
 serves the quiz bank for the fag wiki: the `.quiz/` folder the fag publisher
@@ -1004,16 +1026,18 @@ first. Only the write proof in step 5 below calls the script directly.
   it also gates the hourly cleanup of traces (7 days), prompt snapshots (3 days
   chat), chat citations and chat text, which runs on the pod, and `false` turns
   it off.
-- **Colleague chat content is personopplysninger, and lands in two stores** —
-  `messages` and `activity_log`, both in Cloud SQL, keyed to a NAVident. The
+- **Colleague chat content is personopplysninger, and lands in three stores**,
+  all in Cloud SQL: `messages` and `activity_log`, keyed to a NAVident, and
+  `answer_source_checks`, which holds the claims of each checked answer word for
+  word, keyed to the answer's message. The
   `nais` profile drops the log line that used to preview message text at `info`;
   the `activity_log` copy is admin-zone by design.
 
   How long they live: "Chat-text retention" below.
 
-  **Two stores, and the manifest is what makes that true.** muninn's file sink
+  **None on disk, and the manifest is what makes that true.** muninn's file sink
   defaults to a daily-rotating JSONL under `./logs`, so without `LOG_DIR=none`
-  there would be a THIRD copy on the container filesystem — bounded only by its
+  there would be one more copy on the container filesystem — bounded only by its
   own 7-day rotation, on a pod with no volume, and carrying message previews
   from the handlers the `nais` profile's `info`→`debug` demotion does not cover
   (it demotes `src/core/message-processor.ts` only; the Slack, voice and
@@ -1035,6 +1059,10 @@ older one ignores the variable and deletes no messages; that includes `ea6647ce`
 the SHA deployed on 2026-12-18. `deploy.yml` and `scripts/deploy.sh` both warn about
 such a SHA and go on, so a rollback still works. The next deploy of a newer SHA
 deletes what fell due meanwhile.
+
+**The check of an answer goes with the answer.** Its row in
+`answer_source_checks` (the claims, and the fag wiki sentences they rest on) is
+deleted by the database when the answer's message is.
 
 **What stays.** The thread keeps its name and description, and opens empty once
 every message is gone. Error rows in `activity_log` stay too and can quote the
