@@ -215,10 +215,11 @@ until 2026-12; see `docs/PREREQUISITES.md` §7).
   what lets the bot's own tool send those pages to the model. It also lets
   muninn check an answer (`answerSources` in `bots/melosys/config.json`): the
   text the bot fetched from the pages the answer links to goes to the bot's own
-  model again, in up to two rounds. muninn's other model features stay off on
-  the root. Tool results are not kept on traces
-  (`TRACING_CAPTURE_TOOL_OUTPUTS=false`). huginn is not on nais, so there is no
-  knowledge search beyond that — see `docs/bot-folder-notes.md` §4.
+  model again, with the question, the one before it and the answer's claims, in
+  up to two rounds. muninn's other model features stay off on the root. Tool
+  results are not kept on traces (`TRACING_CAPTURE_TOOL_OUTPUTS=false`). huginn
+  is not on nais, so there is no knowledge search beyond that — see
+  `docs/bot-folder-notes.md` §4.
 
 ## Alerts
 

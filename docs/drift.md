@@ -24,7 +24,9 @@ tilbakerulling. Velg først hva som passer:
   Følg punkt 8 under [Connecting the melosys bot](yggdrasil.md#connecting-the-melosys-bot). Bruk SHA-en som er i prod.
 - **Sjekken av svarene mot fagwikien svikter eller villeder:** ta linjen med `answerSources` ut av
   `bots/melosys/config.json`, merge, og deploy SHA-en som er i prod på nytt. Ta gjerne avsnittet om sjekken ut av
-  `bots/melosys/welcome.md` i samme PR. Chatten svarer som før.
+  `bots/melosys/welcome.md` i samme PR. Chatten svarer som før, men uten sjekk, og merkene på eldre svar vises ikke
+  lenger. Det sjekken alt har lagret, slettes først sammen med svaret, og administratorer ser fortsatt røde merker fra de
+  siste 30 dagene på `/answer-checks`.
 - **Bare yggdrasil er nede:** la den være nede. Chatten og wikiene virker uten, og boten har beskjed om å si at den
   ikke kan slå opp kode. Etter en deploy kan den bygge indeksen på nytt. Det kan ta halvannen time.
 

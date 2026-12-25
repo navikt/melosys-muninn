@@ -41,8 +41,13 @@ describe("bots/melosys/welcome.md", () => {
     const avsnitt = les("bots", "melosys", "welcome.md").split(/\n\s*\n/);
     const resten = avsnitt.filter((a) => !a.startsWith("**Svar fra fagwikien blir sjekket"));
     expect(avsnitt.length - resten.length).toBeLessThanOrEqual(1);
-    expect(resten.filter((a) => /sjekk|setning|fagwikien/i.test(a))).toEqual([]);
+    expect(resten.filter((a) => /sjekk|setning|påstand|tallet|fagwikien/i.test(a))).toEqual([]);
     expect(resten.filter((a) => a.startsWith("**Ikke lim inn navn"))).toHaveLength(1);
+  });
+
+  test("avsnittet om sjekken, når det står der, sier at en kan trykke på tallet etter en påstand", () => {
+    const avsnitt = les("bots", "melosys", "welcome.md").split(/\n\s*\n/).filter((a) => a.startsWith("**Svar fra fagwikien blir sjekket"));
+    expect(avsnitt.filter((a) => !/Trykk på tallet etter en påstand/.test(a))).toEqual([]);
   });
 });
 

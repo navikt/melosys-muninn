@@ -17,8 +17,8 @@ const BOT = les("bots", "melosys", "config.json");
 const bot = JSON.parse(BOT);
 
 describe("bots/melosys/config.json", () => {
-  // Et navn som ikke stemmer, gir ingen feil: muninn regner da wikien som en
-  // annen kilde og lar være å sjekke svaret.
+  // Et navn som ikke stemmer, stopper ingenting: muninn regner da wikien som en
+  // annen kilde, lar være å sjekke svaret, og sier det med én linje i loggen.
   test("answerSources nevner nøyaktig verktøyene build/wiki-sok.ts gir, hvis den er satt", () => {
     if (!("answerSources" in bot)) return;
     expect(bot.answerSources).toEqual({ tools: VERKTØY.map((v) => v.name) });
@@ -44,13 +44,15 @@ describe("bots/melosys/config.json", () => {
       const deler = v.trim().split("/").filter((d) => d && d !== ".");
       return deler.length > 0 && !deler.includes("..");
     };
+    // Uten markdown: muninn leter i teksten slik leseren ser den.
+    const rentOrd = (v: unknown) => tekst(v) && /^(?![-#>+]\s)[^*_`~[\]<]{3,100}$/.test((v as string).trim());
     const godtar = new Map<string, (v: unknown) => boolean>([
       ["wiki", tekst],
       ["folders", (v) => Array.isArray(v) && v.length > 0 && v.every(mappe)],
       ["heading", tekst],
       ["note", (v) => v === undefined || tekst(v)],
       ["examples", (v) => v === undefined || (Array.isArray(v) && v.length <= 4 && v.every((e) => tekst(e) && [...e.trim()].length <= 300))],
-      ["openNote", (v) => v === undefined || tekst(v)],
+      ["openNote", (v) => v === undefined || rentOrd(v)],
     ]);
     const felt = new Set([...godtar.keys(), ...Object.keys(bot.startPage)]);
     expect([...felt].filter((f) => !godtar.get(f)?.(bot.startPage[f]))).toEqual([]);
