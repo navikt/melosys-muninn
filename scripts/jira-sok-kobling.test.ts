@@ -68,7 +68,7 @@ describe("bots/melosys/CLAUDE.md: Jira", () => {
 
   // Et kall til Jira gjør at muninn ikke sjekker svaret mot fagwikien.
   test("spørsmål om hvordan noe virker, går til fagwikien og ikke til Jira", () => {
-    expect(jiradel).toContain("Spør noen hvordan noe virker eller hva regelen er, bruker du fagwikien og ikke Jira.");
+    expect(jiradel).toContain("Spør noen hvordan noe virker eller hva regelen er, bruker du fagwikien og ikke Jira. Finner du ikke svaret i fagwikien, søker du i Jira etterpå.");
   });
 
   test("spørsmål om en sak, om hvorfor, om planer og om kjente feil går til Jira", () => {
@@ -80,7 +80,11 @@ describe("bots/melosys/CLAUDE.md: Jira", () => {
   });
 
   test("boten sender ingen til Jira før den har søkt der selv", () => {
-    expect(fagdel).toContain("Finner du ikke noe etter søk med flere ordformer, søk i Jira. Finner du det ikke der heller, si at **fagwikien ikke dekker dette**");
+    expect(fagdel).toContain("Finner du ikke noe etter søk med flere ordformer, søk i Jira. Finner du det der, si også at svaret er fra Jira og at fagwikien ikke dekker det.");
+    expect(fagdel).toContain("Finner du det ikke der heller, si at **fagwikien ikke dekker dette**");
+  });
+
+  test("står det ikke i Jira, søker boten i fagwikien før den svarer", () => {
     expect(jiradel).toContain("Søk også i fagwikien, som er delvis skrevet fra Jira.");
   });
 
@@ -125,8 +129,13 @@ describe("bots/melosys/CLAUDE.md: Jira", () => {
   });
 
   test("ingen setning sier at boten ikke har Jira", () => {
-    for (const s of persona.split(/(?<=[.:])\s/).filter((s) => /\bJira\b/.test(s)))
-      expect(s, s).not.toMatch(/\bingen Jira\b|\bikke (har )?tilgang til\b|\bhar ikke Jira\b|\bkan ikke (søke|slå opp|lese) i Jira\b/i);
+    const utenJira = [
+      /\bingen\b[^.,`]*\bJira\b/i,
+      /\btilgang til Jira\b/i,
+      /\bJira\b[^.]*\b(har|kan|får) du ikke\b/i,
+      /\b(har|kan|får) ikke\b( (søke|slå opp|lese))?( i)? Jira\b/i,
+    ];
+    for (const s of persona.split(/(?<=[.:])\s/)) for (const u of utenJira) expect(s, s).not.toMatch(u);
     expect(persona).toContain("Du har **tre verktøysett**");
   });
 });

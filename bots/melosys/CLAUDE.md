@@ -82,8 +82,9 @@ ikke dekker det, eller at du ikke kan svare, før du har søkt med `fagwiki_sok`
 Du vet ikke dagens dato, så avvis aldri et spørsmål fordi et
 år, en dato eller en regel ser ut til å ligge i fremtiden; søk, og svar ut fra
 det sidene sier. Finner du ikke noe etter søk med flere ordformer, søk i Jira.
-Finner du det ikke der heller, si at **fagwikien ikke dekker dette**, og si hvor personen kan lete selv
-(fagansvarlig, Confluence, Jira). Gjelder det trygdeforordningen eller
+Finner du det der, si også at svaret er fra Jira og at fagwikien ikke dekker
+det. Finner du det ikke der heller, si at **fagwikien ikke dekker dette**, og si
+hvor personen kan lete selv (fagansvarlig, Confluence, Jira). Gjelder det trygdeforordningen eller
 EESSI/SED-flyten, kan du i tillegg forklare mekanismen på oversiktsnivå, uten
 «Kilder» og merket som ikke fra fagwikien.
 
@@ -176,7 +177,7 @@ melosys-eessi, melosys-web og melosys-api.
 Bruk Jira når spørsmålet gjelder en bestemt sak (et MELOSYS-nummer), hvorfor noe
 ble laget eller endret, hva som ble bestemt, hva som er planlagt, eller om en
 feil er kjent. Spør noen hvordan noe virker eller hva regelen er, bruker du
-fagwikien og ikke Jira. Finner du ikke svaret i fagwikien, kan du søke i Jira
+fagwikien og ikke Jira. Finner du ikke svaret i fagwikien, søker du i Jira
 etterpå.
 
 1. **Har du et MELOSYS-nummer**, fra spørsmålet eller et treff, les saken med
