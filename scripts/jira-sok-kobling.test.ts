@@ -60,6 +60,8 @@ describe("bots/melosys/CLAUDE.md: Jira", () => {
     expect(feildel).toContain('verktøyserveren `"jira-sok"` ikke lastet');
     expect(feildel).toContain("si at **du ikke fikk slått opp i Jira akkurat nå**");
     expect(feildel).toContain("Prøv ikke Jira flere ganger i det svaret.");
+    // Uten grensen lette boten i opptil 100 sekunder etter noe som bare står i Jira.
+    expect(feildel).toContain("søk høyst to ganger i fagwikien og ikke i koden");
   });
 
   // Et kall til Jira gjør at muninn ikke sjekker svaret mot fagwikien.
