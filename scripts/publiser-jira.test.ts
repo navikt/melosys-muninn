@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { lagNummer, lagNummer2032 } from "../build/identnummer-fixtur.ts";
@@ -106,14 +106,35 @@ describe("en ren samling", () => {
     expect([r.kode, r.gcloud.length, r.spørsmål.length, existsSync(fil)]).toEqual([0, 0, 0, false]);
   });
 
-  test("--ut skriver filen bare lesbar for eieren, og ikke i repoet", () => {
+  test("--ut skriver filen bare lesbar for eieren", () => {
     const fil = path.join(tmp, "ut.json");
     expect(kall(["--ut", fil, samling()])).toMatchObject({ kode: 0, gcloud: [] });
     expect(statSync(fil).mode & 0o777).toBe(0o600);
-    const iRepo = path.join(import.meta.dir, "jira-prøve.json");
-    const r = kall(["--ut", iRepo, samling()]);
-    expect([r.kode, existsSync(iRepo)]).toEqual([2, false]);
-    expect(r.ut).toContain("dette repoet, som er åpent");
+  });
+
+  test("--ut skriver ikke over en fil, og følger ikke en symlenke", () => {
+    const [fil, lenke, mål] = ["gammel.json", "lenke.json", "mål.json"].map((n) => path.join(tmp, n)) as [string, string, string];
+    writeFileSync(fil, "gammelt", { mode: 0o644 });
+    symlinkSync(mål, lenke);
+    for (const f of [fil, lenke]) {
+      const r = kall(["--ut", f, samling()]);
+      expect([r.kode, r.ut.includes("finnes fra før")]).toEqual([3, true]);
+    }
+    expect([readFileSync(fil, "utf8"), existsSync(mål)]).toEqual(["gammelt", false]);
+  });
+
+  // `.git` er en mappe i en vanlig klone og en fil i en ekstra arbeidsmappe.
+  test.each([["mappe", mkdirSync], ["fil", (p: string) => writeFileSync(p, "gitdir: x")]] as const)("--ut nekter å skrive i et git-repo (.git er en %s)", (navn, lag) => {
+    const repo = path.join(tmp, `repo-${navn}`);
+    mkdirSync(path.join(repo, "under"), { recursive: true });
+    lag(path.join(repo, ".git"));
+    const inngang = path.join(tmp, `inngang-${navn}`);
+    symlinkSync(path.join(repo, "under"), inngang);
+    for (const f of [path.join(repo, "under", "..x.json"), path.join(inngang, "x.json")]) {
+      const r = kall(["--ut", f, samling()]);
+      expect([r.kode, existsSync(f)]).toEqual([2, false]);
+      expect(r.ut).toContain("kan ikke ligge i et git-repo");
+    }
   });
 
   test("en feilet opplasting gir feilkode", () => {

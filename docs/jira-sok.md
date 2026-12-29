@@ -53,4 +53,5 @@ gcloud storage rm gs://melosys-jira-sok/jira.json
 ```
 
 `--ut <file>` writes the file locally instead, for trying the search on a
-laptop. It refuses a path in this repo, which is public.
+laptop. It writes only a new file, readable by you alone, and refuses a path
+inside any git repository.

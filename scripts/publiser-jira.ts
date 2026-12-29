@@ -13,9 +13,9 @@
  * leses bare datoen saken sist ble endret.
  *
  * Dette repoet er åpent. Skriptet skriver derfor saksnøkler og antall, aldri
- * tekst fra en sak, og nekter å legge filen i repoet.
+ * tekst fra en sak, og nekter å legge filen i et git-repo.
  */
-import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { harIdentnummer } from "../build/identnummer.ts";
 import { FILVERSJON, JIRA_BØTTE, JIRA_OBJEKT, lesJiraFil, MAKS_FIL_BYTE, nyesteEndring, SAKSNØKKEL, type Sak } from "../build/jira-fil.ts";
@@ -166,9 +166,15 @@ function lesArgs(argv: string[]): { mappe: string; dryRun: boolean; ut: string |
   return mappe === null ? null : { mappe, dryRun, ut };
 }
 
-function iRepoet(fil: string): boolean {
-  const r = path.relative(realpathSync(REPO), path.join(realpathSync(path.dirname(path.resolve(fil))), path.basename(fil)));
-  return !r.startsWith("..") && !path.isAbsolute(r);
+/** Mappen filen skal ligge i, er i et git-repo. Dette repoet er åpent og finnes gjerne utsjekket flere steder. */
+function iGit(fil: string): boolean {
+  let mappe = realpathSync(path.dirname(path.resolve(fil)));
+  while (!existsSync(path.join(mappe, ".git"))) {
+    const over = path.dirname(mappe);
+    if (over === mappe) return false;
+    mappe = over;
+  }
+  return true;
 }
 
 export function kjør(argv: string[], o: Omgivelser, minstSaker = MINST_SAKER): number {
@@ -218,13 +224,14 @@ export function kjør(argv: string[], o: Omgivelser, minstSaker = MINST_SAKER): 
   }
   if (valg.ut !== null) {
     try {
-      if (iRepoet(valg.ut)) {
-        o.feil("Feil: filen kan ikke ligge i dette repoet, som er åpent.");
+      if (iGit(valg.ut)) {
+        o.feil("Feil: filen kan ikke ligge i et git-repo.");
         return EXIT_BRUK;
       }
-      writeFileSync(valg.ut, bytes, { mode: 0o600 });
-    } catch {
-      o.feil(`Feil: kunne ikke skrive ${valg.ut}.`);
+      // `wx` skriver bare en ny fil: en gammel ville beholdt rettighetene sine, og en symlenke kan peke inn i et repo.
+      writeFileSync(valg.ut, bytes, { mode: 0o600, flag: "wx" });
+    } catch (e) {
+      o.feil((e as { code?: string }).code === "EEXIST" ? `Feil: ${valg.ut} finnes fra før. Slett den først.` : `Feil: kunne ikke skrive ${valg.ut}.`);
       return EXIT_FEILET;
     }
     o.ut(`Skrev ${valg.ut}. Ingenting er lastet opp.`);
