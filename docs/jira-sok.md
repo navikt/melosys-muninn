@@ -40,15 +40,18 @@ What stops the upload:
   names of colleagues, one with another number of documents than its manifest
   says, or one with fewer than 1,500 issues.
 - **The wrong bucket**: one that belongs to another project, is not closed to
-  the public, or keeps old versions or deleted files or can refuse a delete. The bucket's name is fixed
-  in `build/jira-fil.ts`, so Jira text cannot go to a wiki bucket by a typo.
+  the public, keeps old versions or deleted files, or can refuse a delete. The
+  bucket's name is fixed in `build/jira-fil.ts`, so Jira text cannot go to a wiki
+  bucket by a typo.
 
 NAV idents and e-mail addresses are counted and let through. Huginn has already
 replaced the idents of colleagues.
 
 To take one issue out, publish again with `--uten MELOSYS-123`. The app drops it
 within ten minutes. Give the option every time until the issue is gone from the
-collection, or fixed in Jira and fetched again. To take everything out:
+collection, or fixed in Jira and fetched again. For an epic, the title is also
+taken out of the issues under it. The script names the issues whose text still
+has the title. To take everything out:
 
 ```sh
 gcloud storage rm gs://melosys-jira-sok/jira.json

@@ -19,7 +19,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { harIdentnummer } from "../build/identnummer.ts";
-import { FILVERSJON, JIRA_BØTTE, JIRA_OBJEKT, lesJiraFil, MAKS_FIL_BYTE, nyesteEndring, SAKSNØKKEL, type Sak } from "../build/jira-fil.ts";
+import { EPICNØKKEL, FILVERSJON, JIRA_BØTTE, JIRA_OBJEKT, lesJiraFil, MAKS_FIL_BYTE, nyesteEndring, SAKSNØKKEL, type Sak } from "../build/jira-fil.ts";
 import { EXIT_AVVIST, EXIT_BRUK, EXIT_FEILET, EXIT_OK, type Omgivelser, skannTekst } from "./publiser-felles-wiki.ts";
 
 /** Samlingen har rundt 2400 saker. Langt færre betyr at bygget eller hentingen er ufullstendig. */
@@ -58,10 +58,11 @@ export function tilSak(d: Dokument, lesKilde: (id: string) => string): Sak | nul
   // Huginn setter filnavnet i klammer på første linje.
   const innhold = påkrevd("tekst", d.text).replace(/^\[[^\n]*\]\n+/, "").replace(KOMMENTARTID, "$1");
   const epic = tekst(m.epic_link);
+  if (epic !== null && !EPICNØKKEL.test(epic)) throw new Error(`${sak} har en epic uten en gyldig nøkkel`);
   return {
     sak,
     // Noen saker har tittelen bare i overskriften.
-    // `.` og `$` stopper også ved U+2028, som noen titler har.
+    // `.` og `$` stopper også ved U+2028, som kan stå i en tittel.
     tittel: påkrevd("tittel", new RegExp(`^# ${sak}:([^\\n]*)`, "m").exec(innhold)?.[1]?.replace(/\s+/g, " ")),
     status: påkrevd("status", m.status),
     type: påkrevd("type", m.issue_type),
@@ -71,6 +72,14 @@ export function tilSak(d: Dokument, lesKilde: (id: string) => string): Sak | nul
     endret: påkrevd("endringsdato i kildefilen", endretDag(lesKilde(påkrevd("id", d.id)))),
     tekst: innhold,
   };
+}
+
+/** Sakene uten de i `uten`. En epic som er tatt ut, etterlater bare nøkkelen i sakene under den. */
+export function utelat(saker: Sak[], uten: Set<string>): Sak[] {
+  return saker.filter((s) => !uten.has(s.sak)).map((s) => {
+    if (s.epic === null || !uten.has(s.epic)) return s;
+    return { ...s, epicTittel: null, tekst: s.tekst.replace(new RegExp(`^(\\*\\*Epic:\\*\\* \\[${s.epic}\\])[^\\n]*`, "gm"), "$1") };
+  });
 }
 
 interface Manifest {
@@ -206,7 +215,7 @@ export function kjør(argv: string[], o: Omgivelser, minstSaker = MINST_SAKER): 
     o.feil(`Feil: samlingen har ikke ${ukjent.join(", ")}, som skulle vært utelatt. Ingenting er lastet opp.`);
     return EXIT_BRUK;
   }
-  const saker = lest.saker.filter((s) => !valg.uten.has(s.sak));
+  const saker = utelat(lest.saker, valg.uten);
   const json = JSON.stringify({ versjon: FILVERSJON, sisteEndring: nyesteEndring(saker), saker });
   const bytes = new TextEncoder().encode(json);
   if (bytes.length > MAKS_FIL_BYTE) {
@@ -222,7 +231,11 @@ export function kjør(argv: string[], o: Omgivelser, minstSaker = MINST_SAKER): 
     return EXIT_BRUK;
   }
   o.ut(`${fil.saker.length} saker, ${(bytes.length / 1e6).toFixed(1)} MB, siste endring ${fil.sisteEndring}. ${lest.utelatt} dokumenter uten MELOSYS-nøkkel er utelatt.`);
-  if (valg.uten.size > 0) o.ut(`Utelatt med --uten: ${[...valg.uten].join(", ")}`);
+  for (const u of valg.uten) {
+    const { tittel } = lest.saker.find((s) => s.sak === u)!;
+    const rest = fil.saker.filter((s) => s.tekst.includes(tittel) || s.tittel.includes(tittel)).map((s) => s.sak);
+    o.ut(`Utelatt med --uten: ${u}.${rest.length > 0 ? ` Tittelen står fortsatt i ${rest.join(", ")}.` : ""}`);
+  }
 
   const skann = skannSaker(fil.saker);
   for (const [type, n] of skann.identer) o.ut(`Slipper gjennom: ${type}, ${n} stk.`);

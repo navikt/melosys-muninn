@@ -108,7 +108,8 @@ describe("en ren samling", () => {
 
   test("tidspunkter i teksten beholdes, bare datoen i en kommentaroverskrift kuttes", () => {
     const logg = "2026-01-02T03:04:05.678Z feil, ok 2026-01-02T03:04:09.678Z";
-    expect(førsteSak({ tekst: `${logg}\n\n### dev-01 - 2026-01-02T03:04:05.678+0100\n\n${logg}` }).tekst).toEndWith(`${logg}\n\n### dev-01 - 2026-01-02\n\n${logg}`);
+    const tekst = (tid: string) => `${logg}\n- start - 2026-01-02T03:04:05Z\n\n### dev-01 - 2026-01-02${tid}\n\n### dev-02 - 2026-01-02${tid}\n\n#### x - 2026-01-02T03:04:05Z\n\n### y - 2026-01-02T03:04:05Z ferdig`;
+    expect(førsteSak({ tekst: tekst("T03:04:05.678+0100") }).tekst).toEndWith(tekst(""));
   });
 
   test.each([["nei"], [""], [null]])("svaret %p laster ikke opp", (svar) => {
@@ -195,10 +196,29 @@ describe("ett identnummer stopper hele opplastingen", () => {
   test("--uten holder saken helt utenfor filen", () => {
     const r = kall(["--uten", "MELOSYS-1", samling({ tekst: FNR })]);
     expect(r.kode).toBe(0);
-    expect(r.ut).toContain("Utelatt med --uten: MELOSYS-1\n");
+    expect(r.ut).toContain("Utelatt med --uten: MELOSYS-1.\n");
     const lastetOpp = new TextDecoder().decode(r.lastetOpp[0]!.stdin);
     expect(lesJiraFil(lastetOpp).saker.map((s) => s.sak)).toEqual(["MELOSYS-2", "MELOSYS-3"]);
     expect(lastetOpp).not.toContain(FNR);
+  });
+
+  test("--uten med en epic tar også bort tittelen i sakene under den", () => {
+    const epic = { epic_link: "MELOSYS-3", epic_summary: "Oppdiktet sak 3" };
+    const uten3 = (tekst: string) => {
+      const r = kall(["--uten", "MELOSYS-3", samling({ metadata: epic, tekst })]);
+      return { ...r, sak1: lesJiraFil(new TextDecoder().decode(r.lastetOpp[0]!.stdin)).saker[0]! };
+    };
+    const r = uten3("**Status:** Ferdig\n**Epic:** [MELOSYS-3] Oppdiktet sak 3\n\nTekst.");
+    expect(r.sak1).toMatchObject({ epic: "MELOSYS-3", epicTittel: null });
+    expect(r.sak1.tekst).toEndWith("**Status:** Ferdig\n**Epic:** [MELOSYS-3]\n\nTekst.");
+    expect(r.ut).toContain("Utelatt med --uten: MELOSYS-3.\n");
+    expect(uten3("Se Oppdiktet sak 3.").ut).toContain("Utelatt med --uten: MELOSYS-3. Tittelen står fortsatt i MELOSYS-1.\n");
+  });
+
+  test("--uten kan gis flere ganger, også for saken som sist ble endret", () => {
+    const r = kall(["--uten", "MELOSYS-3", "--uten", "MELOSYS-1", samling()]);
+    const fil = lesJiraFil(new TextDecoder().decode(r.lastetOpp[0]!.stdin));
+    expect([fil.saker.map((s) => s.sak), fil.sisteEndring]).toEqual([["MELOSYS-2"], "2026-02-04"]);
   });
 
   test("--uten slipper ikke gjennom et nummer i en annen sak", () => {
@@ -226,6 +246,7 @@ describe("en samling som ikke kan brukes", () => {
     ["har ikke byttet ut navn", () => samling({}, { privacy: undefined }), "navnene byttet ut"],
     ["er halvferdig", () => samling({}, { numberOfDocuments: 5 }), "sier 5 dokumenter, men mappen har 4"],
     ["har sak uten status", () => samling({ metadata: { status: "" } }), "MELOSYS-1 mangler status"],
+    ["har sak med ugyldig epic", () => samling({ metadata: { epic_link: "epic 1" } }), "MELOSYS-1 har en epic uten en gyldig nøkkel"],
     ["har sak uten endringsdato", () => samling({ kilde: "---\nx: 1\n---\nupdated: 2026-01-01" }), "MELOSYS-1 mangler endringsdato"],
   ])("%s", (_, lag, feil) => {
     const r = kall([lag()]);
@@ -274,7 +295,7 @@ describe("bøtta", () => {
   });
 });
 
-test.each([[[]], [["--ut"]], [["--ut", "--dry-run", "x"]], [["--bucket", "x"]], [["a", "b"]], [["--uten"]], [["--uten", "x", "y"]]])("argumentene %j gir bruksteksten", (argv) => {
+test.each([[[]], [["--ut"]], [["--ut", "--dry-run", "x"]], [["--bucket", "x"]], [["a", "b"]], [["--uten"]], [["a", "--uten"]], [["--uten", "x", "y"]]])("argumentene %j gir bruksteksten", (argv) => {
   expect(kall(argv)).toMatchObject({ kode: 2, gcloud: [], ut: expect.stringMatching(/^Bruk: /) });
 });
 
