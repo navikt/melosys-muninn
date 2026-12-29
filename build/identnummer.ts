@@ -75,23 +75,21 @@ const KLOKKESLETT_VIDT = /(?:T|(?<!\d))(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[
 /** Teksten uten klokkeslett. To utgaver, for det som ligner et klokkeslett, kan være en del av en dato. */
 export const utenKlokkeslett = (t: string) => new Set([t.replace(KLOKKESLETT, " "), t.replace(KLOKKESLETT_VIDT, " ")]);
 
-/** Et helt tidsstempel, som i en logg. */
-const TIDSSTEMPEL = /(?<!\d)\d{4}-\d\d-\d\d[T ]\d\d:\d\d:(\d\d(?:[.,]\d{1,9})?(?:Z|[+-]\d\d:?\d\d)?)(?!\d)/g;
+/** Et helt tidsstempel, som i en logg: dagen, og det som står bak minuttene. */
+const TIDSSTEMPEL = /(?<!\d)(\d{4}-\d\d-\d\d)[T ]\d\d:\d\d:(\d\d(?:[.,]\d{1,9})?(?:Z|[+-]\d\d:?\d\d)?)(?!\d)/g;
 
 const wikiskanner = (t: string) => skannJson(t).some((f) => !f.ident);
 
 /**
  * Wikienes skanner slår sammen sifrene i et tidsstempel, og omtrent hvert 200.
- * blir da et gyldig nummer. Et slikt tidsstempel mister alt foran sekundene, og
- * det letes en gang til. Resten blir stående, for et nummer kan begynne der.
+ * blir da et gyldig nummer. Et slikt tidsstempel mister timen og minuttene, og
+ * det letes en gang til. Resten blir stående, for et nummer kan slutte i datoen
+ * eller begynne i sekundene. Med 5, 7 eller 9 desimaler kan resten også ligne et
+ * nummer, og da er det et treff.
  */
 function wikitreff(t: string): boolean {
   if (!wikiskanner(t)) return false;
-  return wikiskanner(t.replace(TIDSSTEMPEL, (hele, rest: string) => {
-    if (!wikiskanner(hele)) return hele;
-    // Sekunder med ni desimaler er elleve sifre alene. Med tidssone bak er det sikkert et tidsstempel.
-    return ` x ${/^\d\d\.\d{9}[Z+-]/.test(rest) ? rest.replace(/[.Z+-]/g, " x ") : rest}`;
-  }));
+  return wikiskanner(t.replace(TIDSSTEMPEL, (hele, dag: string, rest: string) => (wikiskanner(hele) ? `${dag} x ${rest}` : hele)));
 }
 
 interface Gruppe { tall: string; start: number; slutt: number }

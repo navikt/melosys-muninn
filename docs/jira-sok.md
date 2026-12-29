@@ -26,6 +26,8 @@ What stops the upload:
   text. A long id that happens to have a valid date and check digits stops it
   too. So can a log line where other numbers follow the time stamp, such as a
   status and a duration (`200 12ms`) or a process id: up to 8 in 100 of them do.
+  Of time stamps with 5, 7 or 9 decimals and nothing after them, up to 4 in 100
+  do.
 
   The birth date can be written with a two-digit year (day, month, year) or a
   full year (day or year first), with or without separators. Between it and the

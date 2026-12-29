@@ -255,8 +255,11 @@ describe("harIdentnummer", () => {
     ["+0100", (t) => t.replace("Z", "+0100")],
     ["mellomrom", (t) => t.replace("T", " ").replace("Z", "")],
     ["mellomrom og komma", (t) => t.replace("T", " ").replace(".", ",").replace("Z", "")],
-    ["nanosekunder", (t) => t.replace("Z", `${t.slice(14, 16)}${t.slice(17, 19)}${t.slice(20, 22)}Z`)],
-    ["nanosekunder og +01:00", (t) => t.replace("Z", `${t.slice(14, 16)}${t.slice(17, 19)}${t.slice(20, 22)}+01:00`)],
+    ["fire desimaler", (t) => t.replace("Z", `${t.slice(18, 19)}Z`)],
+    ["fem desimaler", (t) => t.replace("Z", `${t.slice(17, 19)}Z`)],
+    ["mikrosekunder", (t) => t.replace("Z", `${t.slice(14, 16)}${t.slice(18, 19)}Z`)],
+    ["mikrosekunder og +01:00", (t) => t.replace("Z", `${t.slice(14, 16)}${t.slice(18, 19)}+01:00`)],
+    ["åtte desimaler og +0100", (t) => t.replace("Z", `${t.slice(14, 16)}${t.slice(17, 19)}${t.slice(20, 21)}+0100`)],
   ])("et tidsstempel i en logg er ikke et nummer: %s", (_, skriv) => {
     const rader = Array.from({ length: 3000 }, (_, i) => `${skriv(new Date(Date.UTC(2020, 0, 1) + i * 71_234_561).toISOString())} INFO oppdiktet`);
     expect(rader.filter(harIdentnummer)).toEqual([]);
@@ -267,24 +270,31 @@ describe("harIdentnummer", () => {
   test("et nummer rett bak et tidsstempel, eller som begynner i det, finnes", () => {
     const n = lagNummer("150385");
     const del = (...lengder: number[]) => (skille: string) => { let i = 0; return [...lengder.map((l) => n.slice(i, (i += l))), n.slice(i)].join(skille); };
-    // Et tidsstempel som selv ligner et nummer, behandles for seg. Tidspunkter prøves til det finnes ett.
+    // Et tidsstempel som selv ligner et nummer, behandles for seg. Dag og time prøves til det finnes ett som ender på `slutt`, fra sekundene.
     const ligner = (slutt: string) => {
       for (let i = 0; i < 5000; i++) {
-        const t = new Date(Date.UTC(2020, 0, 1) + i * 71_234_561).toISOString().replace("T", " ").replace(/\..*/, "") + slutt;
+        const t = new Date(Date.UTC(2020, 0, 1) + i * 71_234_561).toISOString().replace("T", " ").slice(0, 17) + slutt;
         if (skannJson(t).some((f) => !f.ident)) return t;
       }
       throw new Error("fant ikke noe tidsstempel");
     };
     const foran = [
       "2026-01-02 10:11:12,", "2026-01-02 10:11:12.345 ", "2026-01-02T10:11:12.345+01:00 ", "2026-01-02T10:11:12Z ", "2026-01-02 10:11:12-", "2026-01-02 10:11:12+", "2026-01-02 10:11:12.345-",
-      `${ligner(".345")} `, `${ligner(".345")}-`, `${ligner(".345+0100")} `, "2026-01-02T10:11:12.345678901Z ",
+      `${ligner("12.345")} `, `${ligner("12.345")}-`, `${ligner("12.345+0100")} `, "2026-01-02T10:11:12.345678901Z ",
     ];
     const skiller = [" ", "-", ".", " | ", "&nbsp;", "</td><td>", " | <b>", "-<b>", " |&nbsp;", " ".repeat(12), `\n${" ".repeat(10)}`];
     const rader = foran.flatMap((f) => [del(), del(6), del(3), del(3, 3), del(4), del(4, 2)].flatMap((d, i) => skiller.map((s): [string, string] => [`${f} ${i} ${JSON.stringify(s)}`, f + d(s)])));
     rader.push(
       ["fra minuttene", `2026-01-02 10:${n.slice(0, 2)}:${n.slice(2, 4)} | ${n.slice(4)}`],
-      ["fra brøken og over i det som ligner en tidssone", `${ligner(`.${n.slice(0, 3)}-${n.slice(3, 7)}`)}-${n.slice(7)}`],
+      ["fra brøken og over i det som ligner en tidssone", `${ligner(`12.${n.slice(0, 3)}-${n.slice(3, 7)}`)}-${n.slice(7)}`],
     );
+    rader.push(["fra sekundene", `${ligner(`${n.slice(0, 2)}.${n.slice(2, 5)}`)} | ${n.slice(5)}`]);
+    // Et nummer som slutter i året til tidsstempelet.
+    const t = ligner("12.345");
+    const år = t.slice(0, 4);
+    const slutt = Array.from({ length: 1000 }, (_, i) => `${String((i % 28) + 1).padStart(2, "0")}03${(i % 90) + 10}`)
+      .map((dato) => lagNummer(dato, Number(`5${år.slice(0, 2)}`))).find((m) => m.endsWith(år));
+    rader.push(["foran og inn i året", `${slutt!.slice(0, 7)} | ${t}`]);
     expect(ikkeFunnet(rader)).toEqual([]);
   });
 
