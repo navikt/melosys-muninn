@@ -122,10 +122,13 @@ The app drops the whole index within ten minutes and says that Jira is not
 loaded.
 
 **An answer that already showed the text:** neither command changes it. It stays
-in the person's thread for up to 90 days, and in backups after that
-(`docs/PREREQUISITES.md`, "Chat-text retention"). Ask the person to delete the
-thread in the chat, which deletes its messages at once. The thread `main` cannot
-be deleted there; its messages go when their 90 days are up.
+in the person's thread for up to 90 days. Ask the person to delete the thread in
+the chat, which deletes its messages at once. The main thread, «Hovedsamtale» in
+the chat, cannot be deleted there; its messages go when their 90 days are up.
+Copies stay after the messages are gone, by a delete or by age: the prompt
+snapshots for 3 days, the backups, and a Jira draft made from the thread.
+`docs/PREREQUISITES.md`, "Chat-text retention", has the whole list and the times.
+So do not report the text as gone.
 
 **Check that it worked**, both times:
 

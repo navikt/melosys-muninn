@@ -342,13 +342,15 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
    function declaration means that the deployed ref lacks muninn#960, or that
    its stripping does not cover what Vertex refuses. The muninn log gives only
    the code and the status, not which declaration it was. If a question about
-   the fag fails too, go to step 8. Redeploying an older muninn ref does
-   not help: the image still carries the `yggdrasil` entry.
+   the fag fails too, go to step 8. If only the code question fails, the tool
+   descriptions were accepted: do not roll back, chat works otherwise.
+   Redeploying an older muninn ref does not help a rejected declaration: the
+   image still carries the `yggdrasil` entry.
 7. Redeploy yggdrasil (the same dispatch), wait for readiness, and ask one more
    code question in `/chat` without restarting muninn. It must answer from the
    tools: muninn opens a new session when the old one answers 404.
-8. Rollback, only when step 4 or 6 answers HTTP 400. Take the `yggdrasil`
-   entry out of the image:
+8. Rollback, only when a question about the fag answers HTTP 400 (step 4 or
+   6). Take the `yggdrasil` entry out of the image:
 
    1. On melosys-muninn `main` (a PR, merged), delete the `yggdrasil` entry
       from `bots/melosys/.mcp.json`. In the same commit, delete the whole
