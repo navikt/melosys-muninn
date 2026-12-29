@@ -125,8 +125,11 @@ function sok(indeks: Indeks, a: Record<string, unknown>): Verktøysvar {
   ].join(" ");
   if (alle.length === 0) return { tekst: `Ingen saker funnet. ${merknader}`, feil: false, saker: [] };
   const viste = alle.slice(0, maks);
-  const resten = søkeord.length > 0 ? "de beste" : "de sist endrede";
-  const rekkefølge = navngitte.length === 0 ? `${resten} først` : alle.length === navngitte.length ? "i den rekkefølgen du nevnte dem" : `sakene du nevnte først, så ${resten}`;
+  const rekkefølge =
+    alle.length === navngitte.length ? "i den rekkefølgen du nevnte dem"
+    : navngitte.length > 0 ? "sakene du nevnte først, så de beste"
+    : søkeord.length > 0 ? "de beste først"
+    : "de sist endrede først";
   const topp = `${alle.length === 1 ? "1 sak" : `${alle.length} saker, viser ${viste.length}, ${rekkefølge}`}. ${merknader}`;
   return {
     tekst: [topp, ...viste.map((s) => hode(s) + utdrag(s, søkeord))].join("\n\n"),
@@ -178,12 +181,15 @@ export const PROTOKOLLER = ["2025-11-25", "2025-06-18"];
 
 export type Logg = (nivå: "info" | "warn", melding: string, felt?: Record<string, unknown>) => void;
 
-/** Svaret på én JSON-RPC-melding, eller null når meldingen ikke skal ha svar. Er det ikke en gyldig melding, har svaret ingen id. */
+/** Svaret på én JSON-RPC-melding, eller null når meldingen ikke skal ha svar. Bare svaret på en ugyldig melding har tom id. */
 export function svarPåMelding(melding: unknown, indeks: Indeks | null, logg: Logg): { id: unknown } | null {
   const rpcFeil = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
   if (typeof melding !== "object" || melding === null || Array.isArray(melding)) return rpcFeil(null, -32600, "Forventet én JSON-RPC-melding");
   const { id, method, params } = melding as { id?: unknown; method?: unknown; params?: Record<string, unknown> };
-  if (typeof method !== "string") return id === undefined ? rpcFeil(null, -32600, "Meldingen mangler method") : null;
+  if (id !== undefined && typeof id !== "string" && typeof id !== "number") return rpcFeil(null, -32600, "Meldingen har en ugyldig id");
+  // Et svar fra klienten har id, men ikke method.
+  if (method === undefined && id !== undefined) return null;
+  if (typeof method !== "string") return rpcFeil(null, -32600, "Meldingen mangler method");
   if (id === undefined) return null;
   const svar = (result: object) => ({ jsonrpc: "2.0", id, result });
   if (method === "initialize") {

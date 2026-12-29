@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { MASKE } from "./identnummer.ts";
 import { lagNummer, lagNummer2032 } from "./identnummer-fixtur.ts";
 import { JIRA_OBJEKT, type JiraFil, nyesteEndring, type Sak } from "./jira-fil.ts";
@@ -228,6 +232,10 @@ describe("MCP over HTTP", () => {
     ["en liste med bare et varsel", [{ jsonrpc: "2.0", method: "notifications/initialized" }], 400, -32600],
     ["null", null, 400, -32600],
     ["uten method", {}, 400, -32600],
+    ["tom id", { ...rpc("ping"), id: null }, 400, -32600],
+    ["tom id uten method", { jsonrpc: "2.0", id: null }, 400, -32600],
+    ["id som ikke er tekst eller tall", { ...rpc("ping"), id: {} }, 400, -32600],
+    ["method som ikke er tekst", { ...rpc("ping"), method: 3 }, 400, -32600],
     ["ukjent metode", rpc("resources/list"), 200, -32601],
     ["ukjent verktøy", rpc("tools/call", { name: "slett" }), 200, -32602],
   ])("%s gir en JSON-RPC-feil", async (_, kropp, status, kode) => {
@@ -272,6 +280,31 @@ describe("MCP over HTTP", () => {
     const hent = async (sti: string, forsøkt = true) => (await svar(new Request(`http://x${sti}`), { indeks: null, forsøkt }, () => {})).status;
     expect(await Promise.all([hent("/mcp"), hent("/"), hent("/api/live", false), hent("/api/ready", false), hent("/api/ready")])).toEqual([405, 404, 200, 503, 200]);
   });
+});
+
+test("et kall som er i gang når stoppsignalet kommer, får svar før serveren stopper", async () => {
+  const mappe = mkdtempSync(path.join(tmpdir(), "jira-sok-"));
+  const fil = path.join(mappe, "jira.json");
+  writeFileSync(fil, JSON.stringify(filMed(SAKER)));
+  const server = Bun.spawn([process.execPath, path.join(import.meta.dir, "jira-sok.ts")], { env: { JIRA_SOK_FIL: fil, PORT: "0" }, stdout: "pipe" });
+  try {
+    const { value } = await server.stdout.getReader().read();
+    const { port } = JSON.parse(new TextDecoder().decode(value).trim().split("\n").at(-1)!) as { port: number };
+    const kropp = JSON.stringify(rpc("ping"));
+    const kobling = connect(port, "127.0.0.1");
+    let mottatt = "";
+    kobling.on("data", (d) => (mottatt += d));
+    kobling.write(`POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: ${kropp.length}\r\n\r\n${kropp.slice(0, 5)}`);
+    await Bun.sleep(200);
+    server.kill("SIGTERM");
+    await Bun.sleep(200);
+    kobling.write(kropp.slice(5));
+    expect(await server.exited).toBe(0);
+    expect(mottatt).toStartWith("HTTP/1.1 200");
+  } finally {
+    server.kill("SIGKILL");
+    rmSync(mappe, { recursive: true, force: true });
+  }
 });
 
 // ── Bøtta ────────────────────────────────────────────────────────
