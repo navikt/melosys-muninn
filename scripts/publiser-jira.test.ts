@@ -212,7 +212,15 @@ describe("ett identnummer stopper hele opplastingen", () => {
     expect(r.sak1).toMatchObject({ epic: "MELOSYS-3", epicTittel: null });
     expect(r.sak1.tekst).toEndWith("**Status:** Ferdig\n**Epic:** [MELOSYS-3]\n\nTekst.");
     expect(r.ut).toContain("Utelatt med --uten: MELOSYS-3.\n");
-    expect(uten3("Se Oppdiktet sak 3.").ut).toContain("Utelatt med --uten: MELOSYS-3. Tittelen står fortsatt i MELOSYS-1.\n");
+    for (const rest of ["Se Oppdiktet sak 3.", "Se oppdiktet  SAK\n3."]) {
+      expect(uten3(rest).ut).toContain("Utelatt med --uten: MELOSYS-3. Tittelen står fortsatt i MELOSYS-1.\n");
+    }
+  });
+
+  test("--uten finner også et gammelt navn på epicen, og titler i andre titler", () => {
+    const r = kall(["--uten", "MELOSYS-3", "--uten", "MELOSYS-2", samling({ metadata: { epic_link: "MELOSYS-3", epic_summary: "Gammelt navn" }, tittel: "Følger opp Oppdiktet sak 2", tekst: "**Epic:** [MELOSYS-3] Gammelt\u2028navn\n**Epic:** [MELOSYS-3] Gammelt navn\n\nSom i gammelt navn. Se **Epic:** [MELOSYS-3] x" })]);
+    expect(r.ut).toContain("Utelatt med --uten: MELOSYS-3. Tittelen står fortsatt i MELOSYS-1.\nUtelatt med --uten: MELOSYS-2. Tittelen står fortsatt i MELOSYS-1.\n");
+    expect(lesJiraFil(new TextDecoder().decode(r.lastetOpp[0]!.stdin)).saker[0]!.tekst).toEndWith("**Epic:** [MELOSYS-3]\n**Epic:** [MELOSYS-3]\n\nSom i gammelt navn. Se **Epic:** [MELOSYS-3] x");
   });
 
   test("--uten kan gis flere ganger, også for saken som sist ble endret", () => {
