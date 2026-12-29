@@ -21,8 +21,10 @@ tilbakerulling. Velg først hva som passer:
   SHA. Revert PR-en, merge, og deploy samme SHA på nytt.
 - **Det begynte uten en deploy:** følg steg 1 og 2. Ikke deploy med mindre de sier det. Spør nais-teamet hvis databasen
   eller plattformen er årsaken.
-- **Wikiene virker, men chatten svarer med feilen HTTP 400 på alt etter en deploy:** kodeverktøyene kan være årsaken.
-  Følg punkt 8 under [Connecting the melosys bot](yggdrasil.md#connecting-the-melosys-bot). Bruk SHA-en som er i prod.
+- **Wikiene virker, men chatten svarer med feilen HTTP 400 på alt etter en deploy:** kodeverktøyene eller
+  Jira-verktøyene kan være årsaken. Vertex-feilen i loggen til muninn peker på det som ble avvist. Følg punkt 8 under
+  [Connecting the melosys bot](yggdrasil.md#connecting-the-melosys-bot) for kodeverktøyene, eller [Connecting the
+  bot](jira-sok.md#connecting-the-bot) for Jira. Bruk SHA-en som er i prod.
 - **Sjekken av svarene mot fagwikien svikter eller villeder:** ta linjen med `answerSources` ut av
   `bots/melosys/config.json`, merge, og deploy SHA-en som er i prod på nytt. Ta gjerne avsnittet om sjekken ut av
   `bots/melosys/welcome.md` i samme PR. Boten svarer som før, men svarene blir ikke sjekket, og merkene på eldre svar
@@ -31,7 +33,8 @@ tilbakerulling. Velg først hva som passer:
   merker fra de siste 30 dagene på `/answer-checks`.
 - **Bare yggdrasil er nede:** la den være nede. Chatten og wikiene virker uten, og boten har beskjed om å si at den
   ikke kan slå opp kode. Etter en deploy kan den bygge indeksen på nytt. Det kan ta halvannen time.
-- **Bare Jira-søket er nede:** la det være nede. Alt annet virker uten.
+- **Bare Jira-søket er nede:** la det være nede. Alt annet virker uten, og boten har beskjed om å si at den ikke fikk
+  slått opp i Jira.
 - **Boten viser noe fra Jira som ikke skulle vært der:** slett filen med kommandoen under [Taking issues
   out](jira-sok.md#taking-issues-out). Søket slutter å svare innen ti minutter, uten deploy.
 

@@ -69,19 +69,20 @@ Unlike the chat connector, this backend derives nothing from `baseUrl`:
 muninn's own names, with the SDK's names left unset so the `claude-sdk` path
 stays off.
 
-## 4. `.mcp.json` holds the fag wiki search and the code tools, and nothing else
+## 4. `.mcp.json` holds the fag wiki search, the code tools and the Jira search
 
-The bot has two tool servers: `yggdrasil`, the code tools (at the end of this
-section), and `wiki-sok`, the fag wiki search (`build/wiki-sok.ts`, see the
+The bot has three tool servers: `yggdrasil`, the code tools, and `jira-sok`, the
+team's Jira issues (both at the end of this section), and `wiki-sok`, the fag wiki search (`build/wiki-sok.ts`, see the
 README). `wiki-sok` gives the model two tools, `fagwiki_sok` and
 `fagwiki_les`, over the mirrored `melosys-fagwiki` root and nothing outside
-it. The persona (`CLAUDE.md`) names two tool sets as the bot's only sources:
-those two fag wiki tools, and the code tools for melosys-eessi, melosys-web
-and melosys-api. For each set it gives the answers for the failure cases, with
+it. The persona (`CLAUDE.md`) names three tool sets as the bot's only sources:
+those two fag wiki tools, the code tools for melosys-eessi, melosys-web
+and melosys-api, and the Jira tools. For each set it gives the answers for the failure cases, with
 the tools' and muninn's own wording: for the fag wiki no tools, a tool error
 and the wiki still loading, so none of them reads as a gap in the wiki; for
 the code tools no tools, a call to correct and any other error, so a code
-failure never reads as the fag wiki being down.
+failure never reads as the fag wiki being down; for Jira no tools, Jira not
+loaded and any other error, so a failure never reads as a missing issue.
 
 ```json
 "wiki-sok": {
@@ -189,6 +190,19 @@ answers a short name, or a name that exists in several repos, with a list of
 `candidates`, the bot picks one by its `file` and calls the same tool again
 with that `qualified_name` and `repo`; when none fits, it goes back to
 `search` and uses the `qualified_name` of a hit.
+
+**The Jira tools: `jira-sok`.** The third entry is the melosys-jira-sok app
+(`docs/jira-sok.md`), an HTTP server like yggdrasil:
+
+```json
+"jira-sok": { "type": "http", "url": "http://melosys-jira-sok/mcp" }
+```
+
+The persona uses them for a named issue, for why something was made or changed,
+and for known bugs. A question about how something works goes to the fag wiki
+alone, because muninn does not check an answer that also used another tool.
+`scripts/jira-sok-kobling.test.ts` checks the entry against
+`nais/jira-sok/vars.json`, and the persona against the tools' names and answers.
 
 **Still not here: huginn.** muninn's `research_knowledge` is a proxy to huginn
 at the bot's `knowledgeApiUrl`, and huginn is not on nais. Shipping it would

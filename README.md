@@ -66,7 +66,7 @@ to prevent.
 | `nais/app.yaml` | The Application manifest. Templated with `{{ }}`; every comment in it explains a constraint that is easy to "simplify" into an outage. |
 | `nais/vars.json` | The values. Ships full of `REPLACE_ME_` — see `docs/PREREQUISITES.md`. |
 | `nais/varsler.yaml`, `nais/yggdrasil/varsler.yaml`, `nais/jira-sok/varsler.yaml` | The alert rules, one file per app, applied by that app's deploy workflow. See "Alerts" below. |
-| `bots/melosys/` | The bot: persona, `config.json`, and a `.mcp.json` with two servers: `yggdrasil`, the code tools at `http://melosys-yggdrasil/mcp` (see `docs/yggdrasil.md`), and one that starts the fag wiki search server (`wiki-sok`) with every key the deployment spec and its `envFrom` secrets set blanked, except its three `WIKI_*` keys; what Kubernetes, the image and muninn add is not blanked, and the server deletes all but those three from its own environment at start. Copied into `bots/` in the build context. See `docs/bot-folder-notes.md` §4. |
+| `bots/melosys/` | The bot: persona, `config.json`, and a `.mcp.json` with three servers: `yggdrasil`, the code tools at `http://melosys-yggdrasil/mcp` (see `docs/yggdrasil.md`), `jira-sok`, the Jira search at `http://melosys-jira-sok/mcp` (see `docs/jira-sok.md`), and one that starts the fag wiki search server (`wiki-sok`) with every key the deployment spec and its `envFrom` secrets set blanked, except its three `WIKI_*` keys; what Kubernetes, the image and muninn add is not blanked, and the server deletes all but those three from its own environment at start. Copied into `bots/` in the build context. See `docs/bot-folder-notes.md` §4. |
 | `.github/workflows/deploy.yml` | Check out muninn at a pinned ref → resolve it to a SHA → assign the Vertex base URL → overlay → build and push → pull the digest → assert → scan → deploy. |
 | `build/Dockerfile.nais` + `build/nais-entrypoint.ts` | The deployed image: Docker Hardened Images Bun, no shell, and a shell-free entrypoint. See `docs/runtime-image.md`. |
 | `build/upstream-dockerfile-pin.txt` | The sha256 of upstream's whole `Dockerfile` and `scripts/docker-entrypoint.sh`, and its `scripts.start`, as last mirrored. The workflow stops when any of them changes. |
@@ -221,12 +221,13 @@ until 2026-12; see `docs/PREREQUISITES.md` §7).
 - **One human at a time in the identity sense**: every request carries an Entra
   token, introspected through the Texas sidecar. There is no loopback bypass and
   no pinned identity in this mode.
-- **Two tool servers: the fag wiki search and the code tools.** The bot
+- **Three tool servers: the fag wiki search, the code tools and the Jira search.** The bot
   searches and reads the mirrored fag wiki (`fagwiki_sok`, `fagwiki_les`), and
   looks up code in melosys-eessi, melosys-web and melosys-api through
   melosys-yggdrasil
-  (`search`, `symbol_context`, `read_source` and the rest), and nothing else;
-  its persona says so.
+  (`search`, `symbol_context`, `read_source` and the rest), and searches and
+  reads the team's Jira issues through melosys-jira-sok (`jira_sok`,
+  `jira_les`), and nothing else; its persona says so.
   The root is in `WIKI_MODEL_ROOTS` as well as `WIKI_READONLY_ROOTS`, which is
   what lets the bot's own tool send those pages to the model. It also lets
   muninn check an answer (`answerSources` in `bots/melosys/config.json`): the

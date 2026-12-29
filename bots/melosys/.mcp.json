@@ -79,6 +79,10 @@
     "yggdrasil": {
       "type": "http",
       "url": "http://melosys-yggdrasil/mcp"
+    },
+    "jira-sok": {
+      "type": "http",
+      "url": "http://melosys-jira-sok/mcp"
     }
   }
 }

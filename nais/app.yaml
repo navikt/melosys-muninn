@@ -173,6 +173,9 @@ spec:
       # lets this app in; a call between two apps needs both rules.
       rules:
         - application: melosys-yggdrasil
+        # The team's Jira issues, at http://melosys-jira-sok/mcp
+        # (docs/jira-sok.md). Same pair of rules.
+        - application: melosys-jira-sok
       external:
         # nais egress is default-deny. Anything not listed here does not exist
         # as far as the pod is concerned — which is also the safety net under

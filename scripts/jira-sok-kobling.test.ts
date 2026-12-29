@@ -1,0 +1,95 @@
+// Koblingen mellom melosys-muninn og melosys-jira-sok: oppføringen i
+// bots/melosys/.mcp.json, muninns utgående regel, og det personaen sier om
+// verktøyene. En feil her gir ingen feil ved deploy, bare en bot uten Jira.
+// At hver HTTP-server har type "http" og en utgående regel, sjekkes for alle
+// serverne i yggdrasil-kobling.test.ts. Den inngående regelen hos
+// melosys-jira-sok sjekkes i deploy-jira-sok-vakt.test.ts.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import type { Sak } from "../build/jira-fil.ts";
+import { MASKE } from "../build/identnummer.ts";
+import { lagIndeks } from "../build/jira-sok-indeks.ts";
+import { IKKE_LASTET, kallVerktøy, VERKTØY } from "../build/jira-sok-kjerne.ts";
+
+const rot = path.join(import.meta.dir, "..");
+const les = (...del: string[]) => readFileSync(path.join(rot, ...del), "utf8");
+const rå = les("bots", "melosys", "CLAUDE.md");
+const flat = (t: string) => t.replace(/\s+/g, " ");
+const persona = flat(rå);
+const del = (fra: string, til: string) => flat(rå.slice(rå.indexOf(fra), rå.indexOf(til)));
+const jiradel = del("## Slik bruker du Jira", "## Når verktøyet ikke virker");
+const feildel = del("Jira har også sin egen regel.", "## Hvordan du skal oppføre deg når du ikke vet");
+
+test("melosys-boten har jira-sok-serveren, på appen i nais/jira-sok/vars.json", () => {
+  const { mcpServers } = JSON.parse(les("bots", "melosys", ".mcp.json"));
+  const { app_name } = JSON.parse(les("nais", "jira-sok", "vars.json"));
+  expect(mcpServers["jira-sok"]).toEqual({ type: "http", url: `http://${app_name}/mcp` });
+});
+
+describe("bots/melosys/CLAUDE.md: Jira", () => {
+  const sak: Sak = { sak: "MELOSYS-1", tittel: "Oppdiktet sak", type: "Feil", status: "Ferdig", endret: "2026-01-02", epic: null, epicTittel: null, etiketter: [], tekst: "Trekkspill" };
+  const indeks = lagIndeks({ versjon: 1, sisteEndring: sak.endret, saker: [sak] });
+  const svar = (navn: string, args: unknown, ix: typeof indeks | null = indeks) => kallVerktøy(ix, navn, args)!.tekst;
+
+  test("begge delene er funnet", () => {
+    expect(jiradel.length).toBeGreaterThan(500);
+    expect(feildel.length).toBeGreaterThan(200);
+  });
+
+  test("nevner nøyaktig verktøyene appen gir", () => {
+    const nevnt = [...new Set([...rå.matchAll(/`(jira_\w+)`/g)].map((m) => m[1]!))].sort();
+    expect(nevnt).toEqual(VERKTØY.map((v) => v.name).sort());
+  });
+
+  // Personaen siterer svarene, så en endret tekst i appen må endres der også.
+  test.each([
+    ["et ukjent argument", svar("jira_les", { nummer: 1 }), "Ukjent argument", () => jiradel],
+    ["en ugyldig nøkkel", svar("jira_les", { sak: "x" }), "Oppgi «sak» som en saksnøkkel", () => jiradel],
+    ["en ukjent status", svar("jira_sok", { status: "x" }), "Ingen saker har den statusen", () => jiradel],
+    ["en sak utenfor kopien", svar("jira_les", { sak: "MELOSYS-2" }), "finnes ikke i kopien", () => jiradel],
+    ["et søk uten treff", svar("jira_sok", { tekst: "fagott" }), "Ingen saker funnet", () => jiradel],
+    ["Jira er ikke lastet", svar("jira_sok", { tekst: "fagott" }, null), "Jira-sakene er ikke lastet", () => feildel],
+  ])("siterer svaret for %s", (_, fraAppen, sitat, hvor) => {
+    expect(fraAppen).toContain(sitat);
+    expect(hvor()).toContain(sitat);
+  });
+
+  test("Jira nede er en egen feil: ett svar uten Jira, og ingen påstand om saken", () => {
+    expect(IKKE_LASTET).toContain("Si at du ikke fikk slått opp i Jira");
+    expect(feildel).toContain('verktøyserveren `"jira-sok"` ikke lastet');
+    expect(feildel).toContain("si at **du ikke fikk slått opp i Jira akkurat nå**");
+    expect(feildel).toContain("Prøv ikke Jira flere ganger i det svaret.");
+  });
+
+  // Et kall til Jira gjør at muninn ikke sjekker svaret mot fagwikien.
+  test("spørsmål om hvordan noe virker, går til fagwikien og ikke til Jira", () => {
+    expect(jiradel).toContain("Spør noen hvordan noe virker eller hva regelen er, bruker du fagwikien og ikke Jira.");
+  });
+
+  test("et utdrag er ikke nok: saken leses før boten svarer på innholdet", () => {
+    expect(jiradel).toContain("**Les saken med `jira_les` før du svarer på noe om innholdet.**");
+  });
+
+  test("sier status, når saken ble endret, og datoen for kopien", () => {
+    expect(jiradel).toContain("Si hvilken status saken har, og når den sist ble endret.");
+    expect(jiradel).toContain("**Si hvor fersk kopien er**, med datoen fra verktøyets svar.");
+    expect(svar("jira_les", { sak: "MELOSYS-1" })).toContain(`Kopien av Jira har endringer til og med ${sak.endret}.`);
+  });
+
+  test("opplysninger om en person i en sak gjengis ikke, og skjulte numre forblir skjult", () => {
+    expect(jiradel).toContain(`Et nummer som er skjult («${MASKE}»), skal være skjult.`);
+    expect(jiradel).toContain("Gjengi aldri opplysninger om en enkeltperson fra en sak");
+  });
+
+  test("ingen setning sier at boten ikke har Jira", () => {
+    expect(persona).not.toMatch(/Ingen Jira\b/i);
+    expect(persona).toContain("Du har **tre verktøysett**");
+  });
+});
+
+test("velkomstteksten nevner Jira, og sier at de svarene ikke blir sjekket", () => {
+  const velkomst = flat(les("bots", "melosys", "welcome.md"));
+  expect(velkomst).toContain("- teamets Jira-saker (kopi)");
+  expect(velkomst).toContain("svar fra koden og Jira blir ikke sjekket");
+});
