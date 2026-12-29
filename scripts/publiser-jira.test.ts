@@ -88,10 +88,27 @@ describe("en ren samling", () => {
     expect(r.ut).toContain("1 dokumenter uten MELOSYS-nøkkel er utelatt");
   });
 
-  test("tomme etiketter, og epic fra et annet prosjekt, tas ikke med", () => {
-    const fil = path.join(tmp, "etiketter.json");
-    expect(kall(["--ut", fil, samling({ metadata: { labels: "[]", epic_link: "ANNET-1" } })]).kode).toBe(0);
-    expect(lesJiraFil(readFileSync(fil, "utf8")).saker[0]).toMatchObject({ etiketter: [], epic: null });
+  const førsteSak = (t: Tillegg) => {
+    const fil = path.join(tmp, `sak-${++nr}.json`);
+    expect(kall(["--ut", fil, samling(t)]).kode).toBe(0);
+    return lesJiraFil(readFileSync(fil, "utf8")).saker[0]!;
+  };
+
+  test("tomme etiketter tas ikke med", () => {
+    expect(førsteSak({ metadata: { labels: "[]" } }).etiketter).toEqual([]);
+  });
+
+  test("en epic fra et annet prosjekt beholder nøkkelen", () => {
+    expect(førsteSak({ metadata: { epic_link: "ANNET-1", epic_summary: "Epicen" } })).toMatchObject({ epic: "ANNET-1", epicTittel: "Epicen" });
+  });
+
+  test("tittelen er hel når den har et linjeskilletegn", () => {
+    expect(førsteSak({ tittel: "Første del (med \u2028 parentes) og resten" }).tittel).toBe("Første del (med parentes) og resten");
+  });
+
+  test("tidspunkter i teksten beholdes, bare datoen i en kommentaroverskrift kuttes", () => {
+    const logg = "2026-01-02T03:04:05.678Z feil, ok 2026-01-02T03:04:09.678Z";
+    expect(førsteSak({ tekst: `${logg}\n\n### dev-01 - 2026-01-02T03:04:05.678+0100\n\n${logg}` }).tekst).toEndWith(`${logg}\n\n### dev-01 - 2026-01-02\n\n${logg}`);
   });
 
   test.each([["nei"], [""], [null]])("svaret %p laster ikke opp", (svar) => {

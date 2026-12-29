@@ -23,7 +23,7 @@ describe("filen avvises", () => {
     ["sak uten tekst", fil({ saker: [{ ...sak(1), tekst: undefined }] }), "sak nummer 1 mangler tekst"],
     ["ukjent felt i sak", fil({ saker: [sak(1), { ...sak(2), melder: "x" }] }), "sak nummer 2 har et ukjent felt"],
     ["annen nøkkel", fil({ saker: [{ ...sak(1), sak: "TEST-1" }] }), "MELOSYS-nøkkel"],
-    ["annen epic", fil({ saker: [{ ...sak(1), epic: "TEST-1" }] }), "epic uten MELOSYS-nøkkel"],
+    ["ugyldig epic", fil({ saker: [{ ...sak(1), epic: "epic 1" }] }), "epic uten en gyldig nøkkel"],
     ["epic uten verdi", fil({ saker: [{ ...sak(1), epic: undefined }] }), "feil type i epic"],
     ["etiketter som tekst", fil({ saker: [{ ...sak(1), etiketter: "web" }] }), "etiketter"],
     ["ugyldig dato", fil({ saker: [sak(1, "2026-13-01")] }), "dato i endret"],

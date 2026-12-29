@@ -30,6 +30,8 @@ export interface JiraFil {
 }
 
 export const SAKSNØKKEL = /^MELOSYS-[1-9]\d{0,5}$/;
+/** En epic kan ligge i et annet prosjekt enn sakene. */
+export const EPICNØKKEL = /^[A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,5}$/;
 export const DAG = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 
 const erObjekt = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -44,7 +46,7 @@ function feilISak(v: unknown): string | null {
   if (!Array.isArray(v.etiketter) || !v.etiketter.every((e) => typeof e === "string")) return "har feil type i etiketter";
   if (Object.keys(v).some((k) => !FELT.has(k))) return "har et ukjent felt";
   if (!SAKSNØKKEL.test(v.sak as string)) return "har ikke en MELOSYS-nøkkel";
-  if (v.epic !== null && !SAKSNØKKEL.test(v.epic as string)) return "har en epic uten MELOSYS-nøkkel";
+  if (v.epic !== null && !EPICNØKKEL.test(v.epic as string)) return "har en epic uten en gyldig nøkkel";
   if (!DAG.test(v.endret as string)) return "har ikke en dato i endret";
   return null;
 }

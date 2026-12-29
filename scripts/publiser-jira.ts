@@ -29,8 +29,8 @@ const BRUK = "Bruk: bun scripts/publiser-jira.ts [--dry-run] [--ut <fil>] <samli
 
 const tekst = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 
-/** Klokkeslettet i en kommentardato slås sammen til tilfeldige 11 sifre av skanneren. Dagen er nok. */
-const KOMMENTARTID = /(\d{4}-\d\d-\d\d)T\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)/g;
+/** Tiden i overskriften til en kommentar, `### <navn> - <tid>`. Dagen er nok, og klokkeslettet kan ligne et nummer for skanneren. */
+const KOMMENTARTID = /^(### .* - \d{4}-\d\d-\d\d)T\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)$/gm;
 
 interface Dokument {
   id?: unknown;
@@ -60,10 +60,11 @@ export function tilSak(d: Dokument, lesKilde: (id: string) => string): Sak | nul
   return {
     sak,
     // Noen saker har tittelen bare i overskriften.
-    tittel: påkrevd("tittel", new RegExp(`^# ${sak}:(.*)$`, "m").exec(innhold)?.[1]),
+    // `.` og `$` stopper også ved U+2028, som noen titler har.
+    tittel: påkrevd("tittel", new RegExp(`^# ${sak}:([^\\n]*)`, "m").exec(innhold)?.[1]?.replace(/\s+/g, " ")),
     status: påkrevd("status", m.status),
     type: påkrevd("type", m.issue_type),
-    epic: epic !== null && SAKSNØKKEL.test(epic) ? epic : null,
+    epic,
     epicTittel: tekst(m.epic_summary),
     etiketter: (tekst(m.labels) ?? "").replace(/^\[|\]$/g, "").split(",").map((e) => e.trim().replace(/^'|'$/g, "")).filter(Boolean),
     endret: påkrevd("endringsdato i kildefilen", endretDag(lesKilde(påkrevd("id", d.id)))),
