@@ -167,7 +167,7 @@ jobs:
           esac
 
       - name: Apply the step-zero stub
-        uses: nais/deploy/actions/deploy@v2
+        uses: nais/deploy/actions/deploy@v3
         env:
           CLUSTER: ${{ inputs.cluster }}
           RESOURCE: nais/step-zero/stub.yaml

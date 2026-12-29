@@ -213,7 +213,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Deploy to nais
-        uses: nais/deploy/actions/deploy@v2
+        uses: nais/deploy/actions/deploy@v3
         env:
           CLUSTER: ${{ inputs.cluster }}
           RESOURCE: deploy/nais/jira-sok/app.yaml,deploy/nais/jira-sok/varsler.yaml
