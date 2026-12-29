@@ -137,12 +137,14 @@ describe("ett identnummer stopper hele opplastingen", () => {
     ["testperson i Dolly", { tekst: lagNummer("154385") }],
     ["testperson i Tenor", { tekst: lagNummer("158385") }],
     ["med kontrollsifre fra 2032", { tekst: lagNummer2032("150385") }],
+    ["i et søk i en lenke", { tekst: `https://logg.eksempel.no/?q=%22${FNR}%22` }],
+    ["med personnummeret for seg", { tekst: `født 15.03.1985, pnr ${FNR.slice(6)}` }],
   ])("%s", (_, tillegg) => {
     const fil = path.join(tmp, "stoppet.json");
     for (const argv of [[], ["--ut", fil]]) {
       const r = kall([...argv, samling(tillegg)]);
       expect(r.kode).toBe(1);
-      expect(r.ut).toContain("STOPP  MELOSYS-1:");
+      expect(r.ut).toContain("STOPP  MELOSYS-1\n");
       expect(r.ut).toContain("1 saker har noe som ligner et fødselsnummer");
       expect([r.gcloud.length, r.spørsmål.length, existsSync(fil)]).toEqual([0, 0, false]);
       expect(r.ut.replace(/\s/g, "")).not.toMatch(/\d{11}/);

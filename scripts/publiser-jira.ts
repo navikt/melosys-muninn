@@ -17,9 +17,9 @@
  */
 import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { maskerIdentnumre } from "../build/identnummer.ts";
+import { antallIdentnumre } from "../build/identnummer.ts";
 import { FILVERSJON, JIRA_BØTTE, JIRA_OBJEKT, lesJiraFil, MAKS_FIL_BYTE, nyesteEndring, SAKSNØKKEL, type Sak } from "../build/jira-fil.ts";
-import { EXIT_AVVIST, EXIT_BRUK, EXIT_FEILET, EXIT_OK, type Omgivelser, skannJson } from "./publiser-felles-wiki.ts";
+import { EXIT_AVVIST, EXIT_BRUK, EXIT_FEILET, EXIT_OK, type Omgivelser, skannTekst } from "./publiser-felles-wiki.ts";
 
 /** Samlingen har rundt 2400 saker. Langt færre betyr at bygget eller hentingen er ufullstendig. */
 export const MINST_SAKER = 1500;
@@ -111,26 +111,20 @@ export function lesSamling(mappe: string): { saker: Sak[]; utelatt: number } | s
 }
 
 export interface Skann {
-  /** Saker med identnummer, med typene. */
-  numre: { sak: string; typer: string[] }[];
+  /** Sakene som har noe som ligner et identnummer. */
+  numre: string[];
   /** Antall per type av det som slipper gjennom: e-post og NAV-ident. */
   identer: Map<string, number>;
 }
 
-/** Leter i hvert felt i hver sak med wikienes skanner og den strengere regelen for identnumre. */
+/** Leter i hvert felt i hver sak. */
 export function skannSaker(saker: Sak[]): Skann {
   const numre: Skann["numre"] = [];
   const identer = new Map<string, number>();
   for (const s of saker) {
-    const typer = new Set<string>();
-    for (const f of skannJson(s)) {
-      if (f.ident) identer.set(f.type, (identer.get(f.type) ?? 0) + f.antall);
-      else typer.add(f.type);
-    }
-    if (typer.size === 0 && Object.values(s).flat().some((v) => typeof v === "string" && maskerIdentnumre(v).antall > 0)) {
-      typer.add("identnummer");
-    }
-    if (typer.size > 0) numre.push({ sak: s.sak, typer: [...typer] });
+    const tekster = Object.values(s as unknown as Record<string, string | string[] | null>).flat().filter((v) => v !== null);
+    if (tekster.some((t) => antallIdentnumre(t) > 0)) numre.push(s.sak);
+    for (const f of tekster.flatMap((t) => skannTekst(t))) if (f.ident) identer.set(f.type, (identer.get(f.type) ?? 0) + f.antall);
   }
   return { numre, identer };
 }
@@ -211,7 +205,7 @@ export function kjør(argv: string[], o: Omgivelser, minstSaker = MINST_SAKER): 
   const skann = skannSaker(fil.saker);
   for (const [type, n] of skann.identer) o.ut(`Slipper gjennom: ${type}, ${n} stk.`);
   if (skann.numre.length > 0) {
-    for (const f of skann.numre) o.ut(`STOPP  ${f.sak}: ${f.typer.join(", ")}`);
+    for (const sak of skann.numre) o.ut(`STOPP  ${sak}`);
     o.ut(`\n${skann.numre.length} saker har noe som ligner et fødselsnummer. Ingenting er lastet opp.`);
     o.ut("Fjern nummeret i Jira, hent saken på nytt, bygg samlingen og prøv igjen.");
     return EXIT_AVVIST;
