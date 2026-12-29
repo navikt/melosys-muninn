@@ -24,8 +24,8 @@ What stops the upload:
   hit stops the whole file. There is no exception list: fix the issue in Jira,
   fetch it again, rebuild the collection. The script prints issue keys, never the
   text. A long id that happens to have a valid date and check digits stops it
-  too, and so do 3 to 8 in 100 log lines with a time stamp and then a status
-  and a short duration, like `200 12ms`.
+  too. So can a log line where other numbers follow the time stamp, such as a
+  status and a duration (`200 12ms`) or a process id: up to 8 in 100 of them do.
 
   The birth date can be written with a two-digit year (day, month, year) or a
   full year (day or year first), with or without separators. Between it and the
@@ -40,9 +40,11 @@ What stops the upload:
   digits glued to it, one spelled in words, a birth date with a month name, with
   the month first or with a two-digit year first, and the last five digits before
   the date. Nor digits from another alphabet, digits written as `\u{31}` or
-  behind an octal escape, one with thousands separators, or one behind five or
-  more levels of percent encoding. Numbers of test persons with month + 80, and numbers with the check
-  digits that start in 2032, are found in fewer odd groupings than the others.
+  behind an octal escape, one behind four or more levels of percent encoding, or
+  one that has lost its leading zero and has thousands separators. Numbers of
+  test persons with month + 80, and numbers with the check digits that start in
+  2032, are found in fewer odd groupings than the others, thousands separators
+  among them.
 - **A collection that is not ready**: one where Huginn has not replaced the
   names of colleagues, one with another number of documents than its manifest
   says, or one with fewer than 1,500 issues.

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { skannJson } from "../scripts/publiser-felles-wiki.ts";
 import { erIdentnummer, harIdentnummer, kandidater, MASKE, maskerIdentnumre, utenKlokkeslett } from "./identnummer.ts";
 import { lagNummer, lagNummer2032 } from "./identnummer-fixtur.ts";
 
@@ -263,17 +264,39 @@ describe("harIdentnummer", () => {
     expect(rader.flatMap((r) => bak.map((b) => r.replace(" INFO oppdiktet", b))).filter(harIdentnummer)).toEqual([]);
   });
 
-  test("et nummer rett bak et tidsstempel finnes, også når det er delt på en uvanlig måte", () => {
+  test("et nummer rett bak et tidsstempel, eller som begynner i det, finnes", () => {
     const n = lagNummer("150385");
-    for (const t of ["2026-01-02 10:11:12,", "2026-01-02 10:11:12.345 ", "2026-01-02T10:11:12.345+01:00 ", "2026-01-02T10:11:12Z ", "2026-01-02 10:11:12-"]) {
-      expect(ikkeFunnet([n, `${n.slice(0, 6)};${n.slice(6)}`, `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`, `${n.slice(0, 4)} ${n.slice(4, 6)} ${n.slice(6)}`].map((s, i): [string, string] => [`${t} ${i}`, t + s]))).toEqual([]);
-    }
+    const del = (...lengder: number[]) => (skille: string) => { let i = 0; return [...lengder.map((l) => n.slice(i, (i += l))), n.slice(i)].join(skille); };
+    // Et tidsstempel som selv ligner et nummer, behandles for seg. Tidspunkter prøves til det finnes ett.
+    const ligner = (slutt: string) => {
+      for (let i = 0; i < 5000; i++) {
+        const t = new Date(Date.UTC(2020, 0, 1) + i * 71_234_561).toISOString().replace("T", " ").replace(/\..*/, "") + slutt;
+        if (skannJson(t).some((f) => !f.ident)) return t;
+      }
+      throw new Error("fant ikke noe tidsstempel");
+    };
+    const foran = [
+      "2026-01-02 10:11:12,", "2026-01-02 10:11:12.345 ", "2026-01-02T10:11:12.345+01:00 ", "2026-01-02T10:11:12Z ", "2026-01-02 10:11:12-", "2026-01-02 10:11:12+", "2026-01-02 10:11:12.345-",
+      `${ligner(".345")} `, `${ligner(".345")}-`, `${ligner(".345+0100")} `, "2026-01-02T10:11:12.345678901Z ",
+    ];
+    const skiller = [" ", "-", ".", " | ", "&nbsp;", "</td><td>", " | <b>", "-<b>", " |&nbsp;", " ".repeat(12), `\n${" ".repeat(10)}`];
+    const rader = foran.flatMap((f) => [del(), del(6), del(3), del(3, 3), del(4), del(4, 2)].flatMap((d, i) => skiller.map((s): [string, string] => [`${f} ${i} ${JSON.stringify(s)}`, f + d(s)])));
+    rader.push(
+      ["fra minuttene", `2026-01-02 10:${n.slice(0, 2)}:${n.slice(2, 4)} | ${n.slice(4)}`],
+      ["fra brøken og over i det som ligner en tidssone", `${ligner(`.${n.slice(0, 3)}-${n.slice(3, 7)}`)}-${n.slice(7)}`],
+    );
+    expect(ikkeFunnet(rader)).toEqual([]);
   });
 
-  test("et nummer som begynner i brøken bak sekundene, finnes", () => {
-    const n = lagNummer("150385");
-    const [a, b] = [n.slice(0, 3), n.slice(3)];
-    expect(ikkeFunnet([`${a} | ${b}`, `${a} ${b}`, `${a}&nbsp;${b}`, `${a}</td><td>${b}`].map((s): [string, string] => [s.replace(/\d/g, "9"), `2026-01-02 10:11:12,${s}`]))).toEqual([]);
+  // Listen «Not found» i docs/jira-sok.md sier det samme.
+  test("grensene som er beskrevet", () => {
+    const n = lagNummer("050385");
+    const kodet = [`%${[...n].map((c) => c.charCodeAt(0).toString(16)).join("%")}`];
+    while (kodet.length < 5) kodet.push(kodet.at(-1)!.replaceAll("%", "%25"));
+    expect(kodet.map(harIdentnummer)).toEqual([true, true, true, false, false]);
+    const tusen = (t: string) => t.replace(/\B(?=(\d{3})+$)/g, ",");
+    expect([n, n.slice(1)].map((t) => harIdentnummer(tusen(t)))).toEqual([true, false]);
+    expect([lagNummer("158385"), lagNummer2032("150385")].map((t) => harIdentnummer(tusen(t)))).toEqual([false, false]);
   });
 
   test("lang tekst tar kort tid", () => {

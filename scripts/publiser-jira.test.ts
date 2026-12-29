@@ -223,6 +223,11 @@ describe("ett identnummer stopper hele opplastingen", () => {
     expect(lesJiraFil(new TextDecoder().decode(r.lastetOpp[0]!.stdin)).saker[0]!.tekst).toEndWith("**Epic:** [MELOSYS-3]\n**Epic:** [MELOSYS-3]\n\nSom i gammelt navn. Se **Epic:** [MELOSYS-3] x");
   });
 
+  test("--uten nevner ikke en sak som bare har navnet på en annen epic", () => {
+    const r = kall(["--uten", "MELOSYS-3", samling({ metadata: { epic_link: "MELOSYS-2", epic_summary: "En annen epic" }, tekst: "Hører til En annen epic." })]);
+    expect(r.ut).toContain("Utelatt med --uten: MELOSYS-3.\n");
+  });
+
   test("--uten kan gis flere ganger, også for saken som sist ble endret", () => {
     const r = kall(["--uten", "MELOSYS-3", "--uten", "MELOSYS-1", samling()]);
     const fil = lesJiraFil(new TextDecoder().decode(r.lastetOpp[0]!.stdin));

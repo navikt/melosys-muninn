@@ -75,12 +75,24 @@ const KLOKKESLETT_VIDT = /(?:T|(?<!\d))(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[
 /** Teksten uten klokkeslett. To utgaver, for det som ligner et klokkeslett, kan være en del av en dato. */
 export const utenKlokkeslett = (t: string) => new Set([t.replace(KLOKKESLETT, " "), t.replace(KLOKKESLETT_VIDT, " ")]);
 
+/** Et helt tidsstempel, som i en logg. */
+const TIDSSTEMPEL = /(?<!\d)\d{4}-\d\d-\d\d[T ]\d\d:\d\d:(\d\d(?:[.,]\d{1,9})?(?:Z|[+-]\d\d:?\d\d)?)(?!\d)/g;
+
+const wikiskanner = (t: string) => skannJson(t).some((f) => !f.ident);
+
 /**
- * Klokkeslettet i et helt tidsstempel, som i en logg. Wikienes skanner slår det
- * sammen med tallene rundt, og omtrent hvert 200. tidsstempel ble da et gyldig nummer.
- * Kuttes bare når det som følger, ikke kan være resten av et nummer.
+ * Wikienes skanner slår sammen sifrene i et tidsstempel, og omtrent hvert 200.
+ * blir da et gyldig nummer. Et slikt tidsstempel mister alt foran sekundene, og
+ * det letes en gang til. Resten blir stående, for et nummer kan begynne der.
  */
-const TID_I_TIDSSTEMPEL = /(?<=(?<!\d)\d{4}-\d\d-\d\d)[T ]\d\d:\d\d:\d\d(?:(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d(?!\s?\d))|[.,]\d{3}(?!\s*[<&]|[^\p{L}\d]{0,10}\d))/gu;
+function wikitreff(t: string): boolean {
+  if (!wikiskanner(t)) return false;
+  return wikiskanner(t.replace(TIDSSTEMPEL, (hele, rest: string) => {
+    if (!wikiskanner(hele)) return hele;
+    // Sekunder med ni desimaler er elleve sifre alene. Med tidssone bak er det sikkert et tidsstempel.
+    return ` x ${/^\d\d\.\d{9}[Z+-]/.test(rest) ? rest.replace(/[.Z+-]/g, " x ") : rest}`;
+  }));
+}
 
 interface Gruppe { tall: string; start: number; slutt: number }
 
@@ -136,7 +148,7 @@ export function* kandidater(tekst: string): Generator<string> {
  */
 export function harIdentnummer(tekst: string): boolean {
   for (const t of dekodet(tekst)) {
-    if (skannJson(t.replace(TID_I_TIDSSTEMPEL, " x ")).some((f) => !f.ident)) return true;
+    if (wikitreff(t)) return true;
     for (const u of new Set([t, t.split(/\r?\n/).map(normaliserLinje).join("\n")])) {
       // Med og uten oppmerkingen: et nummer kan også stå inne i den, som i et JSON-objekt.
       for (const v of new Set([u, u.replace(OPPMERKING, " ")])) {
