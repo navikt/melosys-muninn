@@ -22,6 +22,9 @@ export function ordene(tekst: string): string[] {
   return alle.filter((o) => o.length >= 2 && !STOPPORD.has(o)).map(stamme);
 }
 
+/** Hvor mye `ord` teller for et søkeord: helt ord, del av et ord, eller ingenting. */
+export const ordvekt = (søkeord: string, ord: string) => (ord === søkeord ? 1 : søkeord.length >= MINSTE_DELORD && ord.includes(søkeord) ? DELORDVEKT : 0);
+
 export interface Indeks {
   sisteEndring: string;
   saker: Sak[];
@@ -76,7 +79,7 @@ export function finnSaker(indeks: Indeks, søkeord: string[], filter: (s: Sak) =
   for (const ord of søkeord) {
     const antall = new Map<number, number>();
     for (const [o, p] of indeks.poster) {
-      const vekt = o === ord ? 1 : ord.length >= MINSTE_DELORD && o.includes(ord) ? DELORDVEKT : 0;
+      const vekt = ordvekt(ord, o);
       if (vekt > 0) for (const [i, a] of p) antall.set(i, (antall.get(i) ?? 0) + a * vekt);
     }
     const idf = Math.log(1 + (n - antall.size + 0.5) / (antall.size + 0.5));

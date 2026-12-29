@@ -47,6 +47,12 @@ describe("jira_sok", () => {
     );
   });
 
+  test("et kort søkeord må være et helt ord, også i utdraget", () => {
+    const ix = indeks([sak(1, { tekst: "Et europeisk kort.\nMelding fra EU om trekkspillene." })]);
+    expect(kall("jira_sok", { tekst: "EU" }, ix).tekst).toEndWith("«Melding fra EU om trekkspillene.»");
+    expect(kall("jira_sok", { tekst: "spill" }, ix).tekst).toEndWith("«Melding fra EU om trekkspillene.»");
+  });
+
   test("filtrene kan brukes uten tekst, og gir de sist endrede først", () => {
     expect(nøkler({ epic: "melosys-9" })).toEqual(["MELOSYS-3", "MELOSYS-2"]);
     expect(nøkler({ epic: "musikk" })).toEqual(["MELOSYS-3", "MELOSYS-2"]);
@@ -70,6 +76,10 @@ describe("jira_sok", () => {
     expect(topp({ tekst: "MELOSYS-4 trekkspill" })).toBe("4 saker, viser 4, sakene du nevnte først, så de beste");
     expect(topp({ tekst: "MELOSYS-9 MELOSYS-1 kantina" })).toBe("2 saker, viser 2, i den rekkefølgen du nevnte dem");
     expect(topp({ tekst: "MELOSYS-77 trekkspill" })).toBe("3 saker, viser 3, de beste først");
+  });
+
+  test("et helt ord veier mer enn det samme ordet inne i et annet", () => {
+    expect(kall("jira_sok", { tekst: "avregning" }, indeks([sak(1, { tekst: "årsavregning her" }), sak(2, { tekst: "avregning her" })])).saker).toEqual(["MELOSYS-2", "MELOSYS-1"]);
   });
 
   test("et sjeldent ord veier mer enn et vanlig", () => {

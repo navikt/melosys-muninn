@@ -108,6 +108,15 @@ collection, or fixed in Jira and fetched again. For an epic, the title is also
 taken out of the issues under it. The script names the issues whose text still
 has the title.
 
+Check that it worked: the pod's log must say `Lastet Jira-filen` with a
+`generasjon` that is new. When the app cannot read the bucket, it keeps the old
+file, issue included, and logs `Fikk ikke hentet Jira-filen` every minute. No
+alert is sent for that. If it goes on, stop the app:
+
+```sh
+kubectl --context prod-gcp -n teammelosys scale deploy/melosys-jira-sok --replicas=0
+```
+
 **Everything:**
 
 ```sh

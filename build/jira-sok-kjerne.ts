@@ -9,7 +9,7 @@
  */
 import { harIdentnummer, maskerIdentnumre } from "./identnummer.ts";
 import { DAG, type Sak, SAKSNØKKEL } from "./jira-fil.ts";
-import { finnSaker, type Indeks, ordene } from "./jira-sok-indeks.ts";
+import { finnSaker, type Indeks, ordene, ordvekt } from "./jira-sok-indeks.ts";
 import { kutt } from "./wiki-sok-kjerne.ts";
 
 export const STANDARD_TREFF = 10;
@@ -79,7 +79,7 @@ function utdrag(s: Sak, søkeord: string[]): string {
     // Overskrifter, og linjen med lenke til epicen, sier det samme som toppen av treffet.
     if (linje.startsWith("#") || linje.startsWith("**Epic:**")) continue;
     const her = ordene(linje);
-    const antall = søkeord.filter((o) => her.some((h) => h.includes(o))).length;
+    const antall = søkeord.filter((o) => her.some((h) => ordvekt(o, h) > 0)).length;
     if (antall > flest) [best, flest] = [linje.trim(), antall];
   }
   return best ? `\n  «${kutt(best, MAKS_UTDRAG)}»` : "";
