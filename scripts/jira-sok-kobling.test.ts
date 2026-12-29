@@ -108,7 +108,8 @@ describe("bots/melosys/CLAUDE.md: Jira", () => {
 
   // Lenketeksten er ellers tittelen på saken, og appen skjuler bare numre, ikke navn.
   test("opplysninger om en person gjengis ikke, heller ikke fra tittelen", () => {
-    expect(jiradel).toContain("Gjengi aldri opplysninger om en enkeltperson fra en sak");
+    expect(jiradel).toContain("Gjengi aldri opplysninger om en enkeltperson fra en sak, verken fra teksten eller tittelen");
+    expect(jiradel).toContain("Det gjelder navn, alder, helse, sykmelding, familie, arbeidsgiver og adresse, også når navnet er utelatt.");
     expect(jiradel).toContain("Står det noe om en enkeltperson i tittelen, er lenketeksten bare saksnummeret.");
   });
 
@@ -117,7 +118,10 @@ describe("bots/melosys/CLAUDE.md: Jira", () => {
     const kall = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "jira_les", arguments: { sak: sak.sak } } };
     const kuttet = (svarPåMelding(kall, lang, () => {}) as unknown as { result: { content: { text: string }[] } }).result.content[0]!.text.split("\n").at(-1)!;
     expect(kuttet).toMatch(/kuttet/);
-    for (const t of [MASKE, SKJULT_LINJE, SKJULT_SVAR, kuttet]) expect(jiradel).toContain(`«${t}»`);
+    expect(jiradel).toContain(`Det som er skjult («${MASKE}» eller «${SKJULT_LINJE}»), skal være skjult.`);
+    expect(jiradel).toContain("Er en hel linje skjult, si at du ikke får lest hele saken, for en beslutning kan stå der.");
+    expect(jiradel).toContain(`Står det «${SKJULT_SVAR}», finnes saken, men du kan ikke lese den: si det, og be personen lese den i Jira.`);
+    expect(jiradel).toContain(`Slutter svaret med «${kuttet}», mangler du slutten av saken, der de nyeste kommentarene står. Si det, for noe annet kan være bestemt der.`);
   });
 
   test("ingen setning sier at boten ikke har Jira", () => {
