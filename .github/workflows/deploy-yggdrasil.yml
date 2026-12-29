@@ -335,7 +335,7 @@ jobs:
       # min; 95 min is that plus about 24 %. A later deploy re-indexes only
       # changed files.
       - name: Deploy to nais
-        uses: nais/deploy/actions/deploy@v2
+        uses: nais/deploy/actions/deploy@v3
         env:
           CLUSTER: ${{ inputs.cluster }}
           TIMEOUT: 95m
