@@ -17,7 +17,7 @@
  */
 import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { antallIdentnumre } from "../build/identnummer.ts";
+import { harIdentnummer } from "../build/identnummer.ts";
 import { FILVERSJON, JIRA_BØTTE, JIRA_OBJEKT, lesJiraFil, MAKS_FIL_BYTE, nyesteEndring, SAKSNØKKEL, type Sak } from "../build/jira-fil.ts";
 import { EXIT_AVVIST, EXIT_BRUK, EXIT_FEILET, EXIT_OK, type Omgivelser, skannTekst } from "./publiser-felles-wiki.ts";
 
@@ -123,7 +123,7 @@ export function skannSaker(saker: Sak[]): Skann {
   const identer = new Map<string, number>();
   for (const s of saker) {
     const tekster = Object.values(s as unknown as Record<string, string | string[] | null>).flat().filter((v) => v !== null);
-    if (tekster.some((t) => antallIdentnumre(t) > 0)) numre.push(s.sak);
+    if (tekster.some(harIdentnummer)) numre.push(s.sak);
     for (const f of tekster.flatMap((t) => skannTekst(t))) if (f.ident) identer.set(f.type, (identer.get(f.type) ?? 0) + f.antall);
   }
   return { numre, identer };

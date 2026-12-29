@@ -20,13 +20,22 @@ script cannot check that, so it asks.
 What stops the upload:
 
 - **Anything shaped like a fødselsnummer**, in any field of any issue:
-  fødselsnummer, D-nummer and numbers of test persons. The number is also found
-  inside a link (`%22…%22`), over two lines, with up to 20 other characters
-  between the birth date and the last five digits, and behind a date with the
-  whole year. `build/identnummer.ts` has the shapes. One hit stops the whole
-  file. There is no exception list: fix the issue in Jira, fetch it again,
-  rebuild the collection. The script prints issue keys, never the text. A long
-  id that happens to have a valid date and check digits stops it too.
+  fødselsnummer, D-nummer and numbers of test persons (month + 40 or + 80). One
+  hit stops the whole file. There is no exception list: fix the issue in Jira,
+  fetch it again, rebuild the collection. The script prints issue keys, never the
+  text. A long id that happens to have a valid date and check digits stops it
+  too.
+
+  The birth date can be written with a two-digit or a full year, with or without
+  separators, day or year first. Between it and the last five digits there can be
+  up to 10 characters that are not letters, a clock time, Jira or HTML markup, a
+  line break, or up to 30 characters of text; after a full year, that text must
+  have a word like `pnr` or `fnr`. Percent escapes, `\u0022` and HTML entities are
+  decoded first. A ten-digit number is also tried with a zero in front.
+  `build/identnummer.test.ts` has every combination.
+
+  Not found: a number in an image or attachment (the file has none), one with
+  digits glued to it, and one spelled in words.
 - **A collection that is not ready**: one where Huginn has not replaced the
   names of colleagues, one with another number of documents than its manifest
   says, or one with fewer than 1,500 issues.

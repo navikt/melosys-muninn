@@ -3,11 +3,10 @@
  * for testpersoner (måned + 40 i Dolly, måned + 80 i Tenor). Regelen for
  * kontrollsifre er den i navikt/fnr-guard, som også kjenner de som kommer i 2032.
  *
- * `antallIdentnumre` brukes til å stoppe og skjule, og leter bredt: hvordan
- * numrene kan være skrevet, står ved hver regel under. `maskerIdentnumre` bytter
- * ut bare de som er skrevet som seks og fem sifre, der stedet i teksten er kjent.
+ * `harIdentnummer` leter bredt og svarer bare ja eller nei. `maskerIdentnumre`
+ * bytter ut de som er skrevet som seks og fem sifre, der stedet i teksten er kjent.
  */
-import { normaliserLinje, skannTekst } from "../scripts/publiser-felles-wiki.ts";
+import { normaliserLinje, skannJson } from "../scripts/publiser-felles-wiki.ts";
 
 const DAGER_I_MÅNED = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const VEKTER_1 = [3, 7, 6, 1, 8, 9, 4, 5, 2];
@@ -52,41 +51,83 @@ export function maskerIdentnumre(tekst: string): { tekst: string; antall: number
 
 // ── Leting ───────────────────────────────────────────────────────
 
-/** Tegnet bak `%22`, `\u0022` og `\x22`. Sifrene i koden ville ellers blitt lest som en del av nummeret. */
-function dekod(tekst: string): string {
-  const tegn = (_: string, hex: string) => String.fromCodePoint(parseInt(hex, 16));
-  // To ganger: en lenke i en lenke har `%2522`.
-  const prosent = (t: string) => t.replace(/%([0-9a-f]{2})/gi, tegn);
-  return prosent(prosent(tekst.replace(/\\u([0-9a-f]{4})/gi, tegn).replace(/\\x([0-9a-f]{2})/gi, tegn)));
+/** Teksten slik den står, og med `%22`, `\u0022` og `\x22` gjort om til tegnet. En lenke i en lenke er kodet flere ganger. */
+function* dekodet(tekst: string): Generator<string> {
+  const tegn = (_: string, a?: string, b?: string, c?: string) => String.fromCharCode(parseInt((a ?? b ?? c)!, 16));
+  for (let i = 0; i < 4; i++) {
+    yield tekst;
+    const neste = tekst.replace(/%([0-9a-f]{2})|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, tegn);
+    if (neste === tekst) return;
+    tekst = neste;
+  }
 }
 
-/** Klokkeslett gir tilfeldige elleve sifre sammen med tallene ved siden av. */
-const KLOKKESLETT = /(?<!\d)(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:[.,]\d{1,9})?(?!\d)/g;
+/** Koder fra Jira og HTML, og adressen i en lenke. De kan stå midt i et nummer. */
+const OPPMERKING = /<[^<>]{0,200}>|\{[^{}\n]{0,80}\}|\]\([^()\s]{0,300}\)/g;
+/** Et klokkeslett mellom to tall er ikke en del av noe nummer. Seks sifre bak punktumet kan være en fødselsdato når fem følger. */
+export const KLOKKESLETT = /(?:T|(?<!\d))(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:[.,](?!\d{6}\D{1,5}\d{5}(?!\d))\d{1,9})?(?!\d)Z?/g;
 
-/** `150385 pnr 12345`, `150385{color}12345`, `[150385](lenke) 12345`: seks og fem sifre med inntil 20 andre tegn mellom. */
-const MED_ORD_MELLOM = /(?<!\d)(\d{6})\D{1,20}(\d{5})(?!\d)/g;
-/** Mellom en hel dato og personnummeret: noen få tegn, eller «pnr» og lignende. En dato foran et vanlig femsifret tall er for ofte gyldig. */
-const FØR_PERSONNUMMER = String.raw`(?:[^\d\p{L}]{1,5}|\D{0,12}?(?:pnr|personnr|personnummer)\D{0,5})`;
-/** `15.03.1985 12345`, `15.3.1985 12345` og `15031985 12345`. */
-const MED_HELT_ÅR = new RegExp(String.raw`(?<!\d)(?:(\d{1,2})([./-])(\d{1,2})\2|(\d\d)(\d\d))(?:19|20)(\d\d)${FØR_PERSONNUMMER}(\d{5})(?!\d)`, "giu");
-/** `1985-03-15 12345`. */
-const MED_ISO_DATO = new RegExp(String.raw`(?<!\d)(?:19|20)(\d\d)-(\d\d)-(\d\d)${FØR_PERSONNUMMER}(\d{5})(?!\d)`, "giu");
-const to = (s: string) => s.padStart(2, "0");
+interface Gruppe { tall: string; start: number; slutt: number }
 
-/** Hvor mange identnumre teksten har, i alle skrivemåtene over og de `skannTekst` kjenner. */
-export function antallIdentnumre(tekst: string): number {
-  const funnet = new Set<string>();
-  let fraSkanneren = 0;
-  const prøv = (nummer: string) => {
-    if (erIdentnummer(nummer)) funnet.add(nummer);
-  };
-  for (const t of new Set([tekst, dekod(tekst)])) {
-    const ren = t.split(/\r?\n/).map(normaliserLinje).join("\n").replace(KLOKKESLETT, "x");
-    for (const m of ren.matchAll(SEKS_OG_FEM)) prøv(m[1]! + m[2]!);
-    for (const m of ren.matchAll(MED_ORD_MELLOM)) prøv(m[1]! + m[2]!);
-    for (const m of ren.matchAll(MED_HELT_ÅR)) prøv(to(m[1] ?? m[4]!) + to(m[3] ?? m[5]!) + m[6]! + m[7]!);
-    for (const m of ren.matchAll(MED_ISO_DATO)) prøv(m[3]! + m[2]! + m[1]! + m[4]!);
-    fraSkanneren = Math.max(fraSkanneren, skannTekst(ren).filter((f) => !f.ident).length);
+/** Inntil `maks` tegn uten bokstaver. */
+const nær = (mellom: string, maks: number) => mellom.length <= maks && !/\p{L}/u.test(mellom);
+const ORD_FOR_NUMMER = /p\.?\s?n\.?r|f\.?\s?n\.?r|person|fødsel|ident/i;
+
+/** Datoene som begynner i gruppe `i`, som dag, måned og to sifre av året. `rest` er sifre i samme gruppe bak datoen. */
+function* datoer(g: Gruppe[], i: number, mellom: (i: number) => string): Generator<{ dato: string; siste: number; rest: string; heltÅr: boolean }> {
+  const t = g[i]!.tall;
+  if (t.length === 6 || t.length === 11) yield { dato: t.slice(0, 6), siste: i, rest: t.slice(6), heltÅr: false };
+  if (t.length === 8 || t.length === 13) {
+    if (/^\d{4}(19|20)/.test(t)) yield { dato: t.slice(0, 4) + t.slice(6, 8), siste: i, rest: t.slice(8), heltÅr: true };
+    if (/^(19|20)/.test(t)) yield { dato: t.slice(6, 8) + t.slice(4, 6) + t.slice(2, 4), siste: i, rest: t.slice(8), heltÅr: true };
   }
-  return Math.max(funnet.size, fraSkanneren);
+  const [b, c] = [g[i + 1]?.tall, g[i + 2]?.tall];
+  if (!b || !c || b.length > 2 || !nær(mellom(i), 3) || !nær(mellom(i + 1), 3)) return;
+  const to = (s: string) => s.padStart(2, "0");
+  if (t.length <= 2) {
+    if (/^(19|20)\d\d(\d{5})?$/.test(c)) yield { dato: to(t) + to(b) + c.slice(2, 4), siste: i + 2, rest: c.slice(4), heltÅr: true };
+    if (c.length === 2 || c.length === 7) yield { dato: to(t) + to(b) + c.slice(0, 2), siste: i + 2, rest: c.slice(2), heltÅr: false };
+  }
+  if (/^(19|20)\d\d$/.test(t)) {
+    if (c.length <= 2) yield { dato: to(c) + to(b) + t.slice(2), siste: i + 2, rest: "", heltÅr: true };
+    if (c.length === 7) yield { dato: c.slice(0, 2) + to(b) + t.slice(2), siste: i + 2, rest: c.slice(2), heltÅr: true };
+  }
+}
+
+/** Alle sett med elleve sifre som kan være et nummer: dato og personnummer, og det regneark gjør med dem. */
+export function* kandidater(tekst: string): Generator<string> {
+  const g: Gruppe[] = [...tekst.matchAll(/\d+/g)].map((m) => ({ tall: m[0], start: m.index, slutt: m.index + m[0].length }));
+  const mellom = (i: number) => tekst.slice(g[i]!.slutt, g[i + 1]!.start);
+  for (let i = 0; i < g.length; i++) {
+    for (const { dato, siste, rest, heltÅr } of datoer(g, i, mellom)) {
+      if (rest) yield dato + rest;
+      if (rest || siste + 1 >= g.length) continue;
+      const m = mellom(siste);
+      if (!nær(m, 10) && !(m.length <= 30 && (!heltÅr || ORD_FOR_NUMMER.test(m)))) continue;
+      const p = g[siste + 1]!.tall;
+      if (p.length === 5) yield dato + p;
+      const q = g[siste + 2]?.tall;
+      if (q && p.length + q.length === 5 && nær(mellom(siste + 1), 3)) yield dato + p + q;
+    }
+    // Regneark og tallfelt fjerner nullen foran når dagen er 1 til 9.
+    const t = g[i]!;
+    if (t.tall.length === 10 && !/\d[.,]$/.test(tekst.slice(Math.max(0, t.start - 2), t.start)) && !/^[.,]\d/.test(tekst.slice(t.slutt, t.slutt + 2))) yield `0${t.tall}`;
+  }
+}
+
+/**
+ * Om det står et identnummer i teksten. Leter først med wikienes skanner, og
+ * deretter etter en dato og et personnummer med andre ting mellom. Et tilfeldig tall kan også ha gyldig dato og kontrollsifre.
+ */
+export function harIdentnummer(tekst: string): boolean {
+  for (const t of dekodet(tekst)) {
+    if (skannJson(t).some((f) => !f.ident)) return true;
+    for (const u of new Set([t, t.split(/\r?\n/).map(normaliserLinje).join("\n")])) {
+      // Med og uten oppmerkingen: et nummer kan også stå inne i den, som i et JSON-objekt.
+      for (const v of new Set([u, u.replace(OPPMERKING, " ")])) {
+        for (const k of kandidater(v.replace(KLOKKESLETT, " "))) if (erIdentnummer(k)) return true;
+      }
+    }
+  }
+  return false;
 }
