@@ -3,10 +3,11 @@
  * fødselsnumre i den og laster den opp til bøtta. Ett funn stopper alt, og det
  * finnes ingen unntaksliste: rett saken i Jira, hent den på nytt og bygg samlingen.
  *
- *   bun scripts/publiser-jira.ts [--dry-run] [--ut <fil>] <samlingsmappe>
+ *   bun scripts/publiser-jira.ts [--dry-run] [--ut <fil>] [--uten <sak>]... <samlingsmappe>
  *
  *   --dry-run   lag og sjekk filen, men last ikke opp
  *   --ut <fil>  skriv filen lokalt i stedet for å laste opp, for prøving på egen maskin
+ *   --uten <sak>  la saken være ute av filen. Må gis hver gang så lenge saken skal være ute
  *
  * Samlingsmappen er `data/collections/jira-issues` i huginn. Den må være bygd
  * med navnene byttet ut (`privacy` i manifest.json). Fra `data/sources/jira-issues`
@@ -25,7 +26,7 @@ import { EXIT_AVVIST, EXIT_BRUK, EXIT_FEILET, EXIT_OK, type Omgivelser, skannTek
 export const MINST_SAKER = 1500;
 
 const REPO = path.join(import.meta.dir, "..");
-const BRUK = "Bruk: bun scripts/publiser-jira.ts [--dry-run] [--ut <fil>] <samlingsmappe>";
+const BRUK = "Bruk: bun scripts/publiser-jira.ts [--dry-run] [--ut <fil>] [--uten <sak>]... <samlingsmappe>";
 
 const tekst = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 
@@ -132,8 +133,8 @@ export function skannSaker(saker: Sak[]): Skann {
 
 /**
  * Hvorfor bøtta ikke kan ta imot Jira-tekst, eller null. Bøttenavn er felles
- * for hele Google, så eieren må sjekkes. Gamle versjoner og myk sletting ville
- * beholdt et nummer som er fjernet fra filen.
+ * for hele Google, så eieren må sjekkes. Gamle versjoner, myk sletting og en
+ * oppbevaringsregel ville beholdt et nummer som er fjernet fra filen.
  */
 export function bøttefeil(json: string, prosjektnummer: string): string | null {
   let b: Record<string, any>;
@@ -146,14 +147,16 @@ export function bøttefeil(json: string, prosjektnummer: string): string | null 
   if (String(b.projectNumber) !== prosjektnummer) return "bøtta tilhører et annet prosjekt enn teammelosys i prod";
   if (b.iamConfiguration?.publicAccessPrevention !== "enforced") return "bøtta er ikke sperret for offentlig tilgang";
   if (b.versioning?.enabled) return "bøtta tar vare på gamle versjoner av filen";
+  if (b.retentionPolicy || b.defaultEventBasedHold || b.objectRetention) return "bøtta kan nekte å slette filen (oppbevaringsregel)";
   if (String(b.softDeletePolicy?.retentionDurationSeconds) !== "0") return "bøtta tar vare på slettede filer (myk sletting)";
   return null;
 }
 
-function lesArgs(argv: string[]): { mappe: string; dryRun: boolean; ut: string | null } | null {
+function lesArgs(argv: string[]): { mappe: string; dryRun: boolean; ut: string | null; uten: Set<string> } | null {
   let mappe: string | null = null;
   let ut: string | null = null;
   let dryRun = false;
+  const uten = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--dry-run") dryRun = true;
@@ -161,10 +164,14 @@ function lesArgs(argv: string[]): { mappe: string; dryRun: boolean; ut: string |
       const v = argv[++i];
       if (!v || v.startsWith("-")) return null;
       ut = v;
+    } else if (a === "--uten") {
+      const v = argv[++i];
+      if (!v || !SAKSNØKKEL.test(v)) return null;
+      uten.add(v);
     } else if (a.startsWith("-") || mappe !== null) return null;
     else mappe = a;
   }
-  return mappe === null ? null : { mappe, dryRun, ut };
+  return mappe === null ? null : { mappe, dryRun, ut, uten };
 }
 
 /** Mappen filen skal ligge i, er i et git-repo. Dette repoet er åpent og finnes gjerne utsjekket flere steder. */
@@ -193,7 +200,13 @@ export function kjør(argv: string[], o: Omgivelser, minstSaker = MINST_SAKER): 
     o.feil(`Feil: samlingen har bare ${lest.saker.length} saker, og skal ha minst ${minstSaker}. Ingenting er lastet opp.`);
     return EXIT_BRUK;
   }
-  const json = JSON.stringify({ versjon: FILVERSJON, sisteEndring: nyesteEndring(lest.saker), saker: lest.saker });
+  const ukjent = [...valg.uten].filter((u) => !lest.saker.some((s) => s.sak === u));
+  if (ukjent.length > 0) {
+    o.feil(`Feil: samlingen har ikke ${ukjent.join(", ")}, som skulle vært utelatt. Ingenting er lastet opp.`);
+    return EXIT_BRUK;
+  }
+  const saker = lest.saker.filter((s) => !valg.uten.has(s.sak));
+  const json = JSON.stringify({ versjon: FILVERSJON, sisteEndring: nyesteEndring(saker), saker });
   const bytes = new TextEncoder().encode(json);
   if (bytes.length > MAKS_FIL_BYTE) {
     o.feil(`Feil: filen er ${bytes.length} byte, og jira-sok leser høyst ${MAKS_FIL_BYTE}. Ingenting er lastet opp.`);
@@ -208,13 +221,15 @@ export function kjør(argv: string[], o: Omgivelser, minstSaker = MINST_SAKER): 
     return EXIT_BRUK;
   }
   o.ut(`${fil.saker.length} saker, ${(bytes.length / 1e6).toFixed(1)} MB, siste endring ${fil.sisteEndring}. ${lest.utelatt} dokumenter uten MELOSYS-nøkkel er utelatt.`);
+  if (valg.uten.size > 0) o.ut(`Utelatt med --uten: ${[...valg.uten].join(", ")}`);
 
   const skann = skannSaker(fil.saker);
   for (const [type, n] of skann.identer) o.ut(`Slipper gjennom: ${type}, ${n} stk.`);
   if (skann.numre.length > 0) {
     for (const sak of skann.numre) o.ut(`STOPP  ${sak}`);
     o.ut(`\n${skann.numre.length} saker har noe som ligner et fødselsnummer. Ingenting er lastet opp.`);
-    o.ut("Fjern nummeret i Jira, hent saken på nytt, bygg samlingen og prøv igjen.");
+    o.ut("Fjern nummeret i Jira, hent saken på nytt, bygg samlingen og prøv igjen. En lang id kan også ligne et nummer.");
+    o.ut("Haster det, kan en sak holdes helt utenfor med --uten <sak>.");
     return EXIT_AVVIST;
   }
   o.ut("Ingen fødselsnumre funnet.");
@@ -254,7 +269,7 @@ export function kjør(argv: string[], o: Omgivelser, minstSaker = MINST_SAKER): 
     o.feil(`Feil: ${hinder}. Ingenting er lastet opp.`);
     return EXIT_FEILET;
   }
-  const svar = o.spør(`Laste opp til gs://${JIRA_BØTTE}/${JIRA_OBJEKT} i prod? Boten kan bruke sakene innen ti minutter. Skriv «ja»:`);
+  const svar = o.spør(`Er TryggNok for Jira-søket godkjent, og vil du laste opp til gs://${JIRA_BØTTE}/${JIRA_OBJEKT} i prod? Boten kan bruke sakene innen ti minutter. Skriv «ja» hvis begge deler stemmer:`);
   if (svar?.trim().toLowerCase() !== "ja") {
     o.ut("Avbrutt. Ingenting er lastet opp.");
     return EXIT_OK;

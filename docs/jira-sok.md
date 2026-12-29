@@ -15,7 +15,7 @@ bun scripts/publiser-jira.ts <huginn>/data/collections/jira-issues             #
 ```
 
 **Do not upload before the TryggNok for the Jira search is approved.** The
-script cannot check that, so it asks.
+script cannot check that, so its question asks about it.
 
 What stops the upload:
 
@@ -40,13 +40,15 @@ What stops the upload:
   names of colleagues, one with another number of documents than its manifest
   says, or one with fewer than 1,500 issues.
 - **The wrong bucket**: one that belongs to another project, is not closed to
-  the public, or keeps old versions or deleted files. The bucket's name is fixed
+  the public, or keeps old versions or deleted files or can refuse a delete. The bucket's name is fixed
   in `build/jira-fil.ts`, so Jira text cannot go to a wiki bucket by a typo.
 
 NAV idents and e-mail addresses are counted and let through. Huginn has already
 replaced the idents of colleagues.
 
-To take one issue out, publish a new file without it. To take everything out:
+To take one issue out, publish again with `--uten MELOSYS-123`. The app drops it
+within ten minutes. Give the option every time until the issue is gone from the
+collection, or fixed in Jira and fetched again. To take everything out:
 
 ```sh
 gcloud storage rm gs://melosys-jira-sok/jira.json

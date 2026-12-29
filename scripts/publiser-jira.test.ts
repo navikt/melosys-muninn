@@ -113,7 +113,7 @@ describe("en ren samling", () => {
 
   test.each([["nei"], [""], [null]])("svaret %p laster ikke opp", (svar) => {
     const r = kall([samling()], { svar });
-    expect(r.spørsmål).toHaveLength(1);
+    expect(r.spørsmål).toEqual([expect.stringContaining("Er TryggNok for Jira-søket godkjent")]);
     expect(r.lastetOpp).toEqual([]);
   });
 
@@ -189,6 +189,25 @@ describe("ett identnummer stopper hele opplastingen", () => {
     }
   });
 
+  test("--uten holder saken helt utenfor filen", () => {
+    const r = kall(["--uten", "MELOSYS-1", samling({ tekst: FNR })]);
+    expect(r.kode).toBe(0);
+    expect(r.ut).toContain("Utelatt med --uten: MELOSYS-1\n");
+    const lastetOpp = new TextDecoder().decode(r.lastetOpp[0]!.stdin);
+    expect(lesJiraFil(lastetOpp).saker.map((s) => s.sak)).toEqual(["MELOSYS-2", "MELOSYS-3"]);
+    expect(lastetOpp).not.toContain(FNR);
+  });
+
+  test("--uten slipper ikke gjennom et nummer i en annen sak", () => {
+    expect(kall(["--uten", "MELOSYS-2", samling({ tekst: FNR })])).toMatchObject({ kode: 1, gcloud: [] });
+  });
+
+  test("--uten med en sak som ikke finnes, er en feil", () => {
+    const r = kall(["--uten", "MELOSYS-1", "--uten", "MELOSYS-77", samling()]);
+    expect(r).toMatchObject({ kode: 2, gcloud: [] });
+    expect(r.ut).toContain("har ikke MELOSYS-77,");
+  });
+
   test("NAV-ident og e-post telles, men slipper gjennom", () => {
     const r = kall([samling({ tekst: "Z999999 og ola@eksempel.no" }), "--dry-run"]);
     expect(r.kode).toBe(0);
@@ -211,6 +230,17 @@ describe("en samling som ikke kan brukes", () => {
     expect(r.ut).toContain(feil);
   });
 
+  test.each<[string, (mappe: string) => void, string]>([
+    ["har et ødelagt dokument", (m) => writeFileSync(path.join(m, "documents", "TEST-1.json"), '{"text": "hemmelig'), "dokument nummer 4 er ikke gyldig JSON"],
+    ["mangler en kildefil", (m) => rmSync(path.join(m, "..", "..", "sources", "jira-x", "MELOSYS-2_sak.md")), "dokument nummer 2 eller kildefilen til det kan ikke leses"],
+  ])("%s, uten å skrive ut innhold eller filnavn", (_, ødelegg, feil) => {
+    const mappe = samling();
+    ødelegg(mappe);
+    const r = kall([mappe]);
+    expect(r).toMatchObject({ kode: 2, gcloud: [] });
+    expect(r.ut).toBe(`Feil: ${feil}. Ingenting er lastet opp.`);
+  });
+
   test("har for få saker", () => {
     expect(kall([samling()], { minst: 4 })).toMatchObject({ kode: 2, gcloud: [] });
   });
@@ -222,6 +252,9 @@ describe("bøtta", () => {
     ["åpen for alle", { iamConfiguration: { publicAccessPrevention: "inherited" } }, "offentlig tilgang"],
     ["gamle versjoner", { versioning: { enabled: true } }, "gamle versjoner"],
     ["myk sletting", { softDeletePolicy: { retentionDurationSeconds: "604800" } }, "myk sletting"],
+    ["oppbevaringsregel", { retentionPolicy: { retentionPeriod: "86400" } }, "nekte å slette"],
+    ["sperre på nye filer", { defaultEventBasedHold: true }, "nekte å slette"],
+    ["oppbevaring per fil", { objectRetention: { mode: "Enabled" } }, "nekte å slette"],
     ["ukjent myk sletting", { softDeletePolicy: undefined }, "myk sletting"],
   ])("%s stopper opplastingen", (_, avvik, feil) => {
     const r = kall([samling()], { bøtte: { ...GOD_BØTTE, ...avvik } });
@@ -238,8 +271,8 @@ describe("bøtta", () => {
   });
 });
 
-test.each([[[]], [["--ut"]], [["--ut", "--dry-run", "x"]], [["--bucket", "x"]], [["a", "b"]]])("argumentene %j gir bruksteksten", (argv) => {
-  expect(kall(argv)).toMatchObject({ kode: 2, gcloud: [] });
+test.each([[[]], [["--ut"]], [["--ut", "--dry-run", "x"]], [["--bucket", "x"]], [["a", "b"]], [["--uten"]], [["--uten", "x", "y"]]])("argumentene %j gir bruksteksten", (argv) => {
+  expect(kall(argv)).toMatchObject({ kode: 2, gcloud: [], ut: expect.stringMatching(/^Bruk: /) });
 });
 
 test("endringsdatoen leses bare fra toppen av kildefilen", () => {
