@@ -72,6 +72,11 @@ describe("jira_sok", () => {
     expect(topp({ tekst: "MELOSYS-77 trekkspill" })).toBe("3 saker, viser 3, de beste først");
   });
 
+  test("et sjeldent ord veier mer enn et vanlig", () => {
+    const saker = [1, 2, 3, 4, 5].map((n) => sak(n, { tekst: "kantine kantine" }));
+    expect(kall("jira_sok", { tekst: "kantine fløyte" }, indeks([...saker, sak(6, { tekst: "fløyte og litt annet" })])).saker[0]).toBe("MELOSYS-6");
+  });
+
   test("etiketter og tittelen på epicen er søkbare", () => {
     expect(nøkler({ tekst: "samspill" })).toEqual(["MELOSYS-9"]);
     expect(nøkler({ tekst: "musikk" })).toEqual(["MELOSYS-9", "MELOSYS-3", "MELOSYS-2"]);
@@ -225,6 +230,27 @@ describe("MCP over HTTP", () => {
     expect(await Promise.all([undefined, "2025-11-25", "2025-06-18", "2025-03-26", "1.0"].map(status))).toEqual([200, 200, 200, 400, 400]);
   });
 
+  test("svaret sier om kallet var feil", async () => {
+    expect((await verktøy("jira_sok", {})).isError).toBe(true);
+    expect((await verktøy("jira_sok", { tekst: "trekkspill" })).isError).toBe(false);
+  });
+
+  test("et nummer på stedet der svaret kuttes, er fjernet først", async () => {
+    const svarMed = async (tekst: string) => {
+      const ix = indeks([sak(1)]);
+      // Etter innlesingen, som ellers ville fjernet nummeret.
+      ix.saker[0]!.tekst = tekst;
+      return (await verktøy("jira_les", { sak: "MELOSYS-1" }, ix)).content[0]!.text;
+    };
+    const plass = MAKS_SVARTEGN - (await svarMed("")).length;
+    // Nummeret flyttes ett tegn om gangen over stedet der svaret kuttes.
+    for (let foran = plass - 14; foran <= plass; foran++) {
+      const text = await svarMed(`${"a ".repeat(foran).slice(-foran)}${FNR} slutt ${"b ".repeat(50)}`);
+      expect(text).toEndWith("[Svaret er kuttet.]");
+      expect(text).not.toContain(FNR.slice(0, 6));
+    }
+  });
+
   test("et langt svar kuttes og sier det", async () => {
     const ix = indeks([sak(1, { tekst: "ord ".repeat(10_000) })]);
     const { text } = (await verktøy("jira_les", { sak: "MELOSYS-1" }, ix)).content[0]!;
@@ -242,12 +268,13 @@ describe("MCP over HTTP", () => {
 
 /** En etterligning av Google: bøtta, filen og metadatatjenesten. */
 function google(over: { eier?: string; adresse?: string } = {}) {
-  const g = { generasjon: "1" as string | null, innhold: JSON.stringify(filMed(SAKER)), størrelse: null as number | null, status: 200, kall: [] as string[], videresending: [] as unknown[] };
+  const g = { generasjon: "1" as string | null, innhold: JSON.stringify(filMed(SAKER)), størrelse: null as number | null, status: 200, kall: [] as string[], videresending: [] as unknown[], signaler: [] as unknown[] };
   const { linjer, logg } = logger();
   const kilde = new Kilde({
     bøtte: "melosys-jira-sok", prosjektnummer: "12345", logg, adresse: over.adresse,
     fetch: async (url, init) => {
       g.videresending.push(init.redirect);
+      g.signaler.push(init.signal);
       const nøkkel = (init.headers as Record<string, string> | undefined)?.Authorization ?? "";
       g.kall.push(`${url.replace(/^https?:\/\/[^/]+/, (v) => (v.includes("metadata") ? "META" : ""))}${nøkkel ? " med nøkkel" : ""}`);
       if (url.startsWith("http://metadata.google.internal/")) return Response.json({ access_token: "hemmelig" });
@@ -311,6 +338,23 @@ describe("filen i bøtta", () => {
     expect(await kilde.sjekk()).toBe(ETTER_FEIL_MS);
     expect(kilde.indeks).toBe(før);
     expect(linjer.at(-1)).toEqual({ nivå: "warn", melding: "Fikk ikke hentet Jira-filen", felt: { grunn, bruker_forrige: true } });
+  });
+
+  test("en fil som ikke lot seg lese, leses på nytt neste gang selv om den ikke er byttet", async () => {
+    const { g, kilde } = google();
+    await kilde.sjekk();
+    Object.assign(g, { generasjon: "2", innhold: "{" });
+    await kilde.sjekk();
+    g.innhold = JSON.stringify(filMed([sak(7)]));
+    await kilde.sjekk();
+    expect(kilde.indeks!.saker.map((s) => s.sak)).toEqual(["MELOSYS-7"]);
+  });
+
+  test("hvert kall til Google har en tidsgrense, så et kall som henger, ikke stopper letingen etter nye filer", async () => {
+    const { g, kilde } = google();
+    await kilde.sjekk();
+    expect(g.signaler).toHaveLength(4);
+    expect(g.signaler.every((s) => s instanceof AbortSignal)).toBe(true);
   });
 
   test("en bøtte i et annet prosjekt leses ikke, og poden blir klar likevel", async () => {
