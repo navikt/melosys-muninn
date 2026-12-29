@@ -896,8 +896,10 @@ to that:
 - `WIKI_MODEL_ROOTS=/tmp/wikis/melosys-fagwiki`: the roots whose pages a bot's
   own tool may send to the model. The server serves its root only when the
   root is in both this list and `WIKI_READONLY_ROOTS`, so removing the entry
-  switches the search off. muninn keeps its own model features off on the
-  root and tells the wiki's readers that the bot may search it. The deploy
+  switches the search off. The check of an answer (below) sends text from
+  these pages to the bot's own model again, and reads this list too.
+  muninn keeps its other model features off on the root and tells the wiki's
+  readers that the bot may search it. The deploy
   step "WIKI_MODEL_ROOTS in app.yaml needs a muninn ref that reads it"
   refuses a ref whose `src/config.ts` does not name it (before muninn #938,
   `27d96a1a`). A bot running wiki-sok also needs muninn #939 (`829da60d` or
@@ -908,7 +910,104 @@ to that:
   and never in `.mcp.json`; a deploy step refuses both a missing value and one
   in `.mcp.json`.
 - `TRACING_CAPTURE_TOOL_OUTPUTS=false`: tool results, which are now wiki text,
-  are not kept on trace spans in the database.
+  are not kept on trace spans in the database. The check below stores text from
+  the places in the wiki that an answer was checked against.
+
+**Answers are checked against it.** `answerSources` in
+`bots/melosys/config.json` names the two tools that read the wiki. muninn checks
+an answer in `/chat` that used no other tool and links to at least one page that
+these tools returned text from in the same turn.
+
+The check asks the bot's own model in up to two rounds:
+
+1. The first round sends the question, the one before it, the claims of the
+   answer, the names of the pages it links to, and the text the tools returned
+   from those pages. Of a long answer it sends only the first claims.
+2. The second sends the two questions again, and the claims that the first found
+   support for, each with its place on the page. Without such claims there is no
+   second round.
+
+A round can be sent again when the model is busy or fails, or when its reply
+cannot be read.
+
+What is not checked:
+
+- **An answer that also used a code tool.** A code tool that answered with an
+  error of its own, such as an unknown repo, counts as used. A call that failed
+  before the tool could answer does not count: the tool server did not reply, it
+  replied with a protocol error, or there is no such tool.
+- **An answer that failed,** or one to a prompt muninn wrote itself, such as a
+  Jira draft.
+- **Text that makes no claim to check:** headings, very short paragraphs, lines
+  that only name sources, lines that only open a list, and a question with a
+  longer answer under it.
+- **Tables, code and boxes.** An answer with nothing else, such as only a table,
+  gets no check.
+
+muninn gives up two minutes after the answer came. When the first round is done
+but the second is not, or gets no reply it can use, the marks from the first stay,
+but none of them says that the page supports all of the claim. When the first
+round is not done, or gets no reply it can use, the check has failed. It also
+fails at once when too many answers wait for their check already. A check that is
+running when the pod stops is lost, and its answer counts as not checked.
+
+A line under the answer says how the check went. A claim that a page supports,
+in full or in part, gets a number. `!` means that the page says something else,
+and `?` that the check found no source. What has no mark is not checked.
+
+Pressing a number or `!` shows the words on the page, beside the answer or, on a
+narrow window, under the paragraph. That sends nothing to the server. A button
+there opens the page itself at that place, with the words marked. While a page
+stands open beside the chat, pressing another number opens that number's page.
+When muninn cannot tell for certain where the words stand, as can happen when
+the page has changed since the check, the page opens with no mark, and a line
+says so. Opening a page is an ordinary read of the wiki, which muninn's audit trail
+does not record.
+
+The result is stored in `answer_source_checks`; see "Chat-text retention".
+
+`/answer-checks` shows an admin how many answers were checked, left out or
+failed, and the red marks (the page says something else), for the last 7, 14 or
+30 days. It lists at most the 300 newest red marks, each with the claim, the
+page's words, title and heading, the bot and the time, but not who asked. The
+admin can open the question, the one before it and the answer behind it. muninn's
+audit trail records who opened which answer and whose it was, but not an admin
+who opens an answer to their own question. For the list it records only who read
+it. Each is recorded at most once per five minutes for the same reader and the
+same answer or list.
+
+An older muninn ref ignores the setting: `deploy.yml` and `scripts/deploy.sh`
+warn and go on. `drift.md` says how to switch the check off, and what is left
+then.
+
+**Its first page has a box to ask in.** `startPage` in the same file gives that
+box its text and its four example questions, which the empty chat shows as
+buttons too.
+
+While a person types, the browser sends the text in the box to muninn, which
+searches the pages in `folders`. The search uses no model, and muninn does not
+log or store the text. A text in which the browser finds a fødselsnummer stays
+there, and the server refuses one it finds. Neither finds every way of writing
+one: a date and five digits with a word between them are sent. When somebody
+types slowly, the first digits have been sent before the number is whole.
+
+The question goes to the bot only when they send it, as a new conversation of
+their own. The name of that conversation is the time, «fra wikien» and a few
+random letters, with no word of the question.
+
+Its `openNote` is the words of a note that waits for fag. The answer group `fag`,
+and nobody else, sees on the first page which pages have one, and how many quiz
+answers wait for them. Everybody sees there which pages are new or changed.
+
+`startPage` also decides where the front page (`/`) sends the role `user`: to the
+fag wiki, by name. Without it they are sent to a plain `/wiki`. An admin gets the
+dashboard at `/` either way. A plain `/wiki` opens the wiki that browser last
+opened by name (`?wiki=` in the address), and the first one in `WIKI_EXTRA`, the
+fag wiki, when there is none.
+
+An older muninn ref ignores `startPage`: the first page has no box and no list
+beside it, `/` leads to a plain `/wiki`, and the empty chat has no example
+questions. The same two places warn.
 
 **The fag quiz.** `WIKI_QUIZ_BANKS=melosys-fagwiki=/tmp/wikis/melosys-fagwiki/.quiz`
 serves the quiz bank for the fag wiki: the `.quiz/` folder the fag publisher
@@ -1004,16 +1103,18 @@ first. Only the write proof in step 5 below calls the script directly.
   it also gates the hourly cleanup of traces (7 days), prompt snapshots (3 days
   chat), chat citations and chat text, which runs on the pod, and `false` turns
   it off.
-- **Colleague chat content is personopplysninger, and lands in two stores** —
-  `messages` and `activity_log`, both in Cloud SQL, keyed to a NAVident. The
+- **Colleague chat content is personopplysninger, and lands in three stores**,
+  all in Cloud SQL: `messages` and `activity_log`, keyed to a NAVident, and
+  `answer_source_checks`, which holds the claims of each checked answer word for
+  word, keyed to the answer's message. The
   `nais` profile drops the log line that used to preview message text at `info`;
   the `activity_log` copy is admin-zone by design.
 
   How long they live: "Chat-text retention" below.
 
-  **Two stores, and the manifest is what makes that true.** muninn's file sink
+  **None on disk, and the manifest is what makes that true.** muninn's file sink
   defaults to a daily-rotating JSONL under `./logs`, so without `LOG_DIR=none`
-  there would be a THIRD copy on the container filesystem — bounded only by its
+  there would be one more copy on the container filesystem — bounded only by its
   own 7-day rotation, on a pod with no volume, and carrying message previews
   from the handlers the `nais` profile's `info`→`debug` demotion does not cover
   (it demotes `src/core/message-processor.ts` only; the Slack, voice and
@@ -1035,6 +1136,25 @@ older one ignores the variable and deletes no messages; that includes `ea6647ce`
 the SHA deployed on 2026-12-18. `deploy.yml` and `scripts/deploy.sh` both warn about
 such a SHA and go on, so a rollback still works. The next deploy of a newer SHA
 deletes what fell due meanwhile.
+
+**The check of an answer goes with the answer.** Its row in
+`answer_source_checks` is deleted by the database itself when the answer's
+message is, after the 90 days or with the conversation. So it is deleted on an
+older muninn ref too, whenever that ref deletes the message. The row holds:
+
+- `claims`: every claim of the answer word for word, with its number and mark.
+  One that got a place in the fag wiki also has the wiki's name, the page's
+  title and path, the heading, the sentence or the table row with the names of
+  its columns, the text around it, and the words of the claim that the place
+  lacks. When the page has several equal places, it says which one, and how many
+  there are. A fingerprint of the page (`hash`) shows whether it has changed.
+- `state` and `reason`: done, failed or left out, and why. One that failed or was
+  left out has no claims.
+- `message_id`, `question_id`, `earlier_id` and `had_earlier`: which messages the
+  answer, the question and the one before it are, and whether there was one
+  before it. The text of the two questions is not copied.
+- `model`, `ms`, `claims_version` and `created_at`: the model, the time it took,
+  the version of the rules that cut the answer into claims, and when.
 
 **What stays.** The thread keeps its name and description, and opens empty once
 every message is gone. Error rows in `activity_log` stay too and can quote the

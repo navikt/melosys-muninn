@@ -6,5 +6,19 @@
   "thinkingMaxTokens": 16000,
   "timeoutMs": 300000,
   "contextWindow": 1048576,
-  "componentAnswers": true
+  "componentAnswers": true,
+  "answerSources": { "tools": ["fagwiki_sok", "fagwiki_les"] },
+  "startPage": {
+    "wiki": "melosys-fagwiki",
+    "folders": ["concepts", "entities"],
+    "heading": "Hva lurer du på om Melosys?",
+    "note": "Ikke lim inn navn, fødselsnummer eller opplysninger fra en sak.",
+    "examples": [
+      "En behandling i Melosys viser en svarfrist. Hvor kommer den fra?",
+      "Når Nav fastsetter trygdeavgift i Melosys: gjelder de tre satsene lav, mellom og høy for alle medlemmer?",
+      "Melosys fatter et vedtak om medlemskap etter folketrygdloven og sender vedtaksbrevet. Hvilken klagefrist oppgir brevet?",
+      "En saksbehandler vil gi en åpen behandling i Melosys en senere behandlingsfrist. Hvordan kan fristen endres?"
+    ],
+    "openNote": "ikke avklart med fag"
+  }
 }

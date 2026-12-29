@@ -3,11 +3,11 @@
 // filer ingen deploy sammenligner. Under: varselet om en muninn-SHA som ikke
 // sletter, i deploy.yml og i deploy.sh. Begge bruker samtaletekst-slettes.sh.
 import { afterAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { stegKropp } from "./arbeidsflyt-steg.ts";
+import { deploySh as kjørDeploySh, MUNINN_SHA } from "./deploy-sh-stubb.ts";
 
 const rot = path.join(import.meta.dir, "..");
 const les = (...del: string[]) => readFileSync(path.join(rot, ...del), "utf8");
@@ -32,6 +32,22 @@ describe("bots/melosys/welcome.md", () => {
   test("er på høyst 120 ord", () => {
     const ord = les("bots", "melosys", "welcome.md").split(/\s+/).filter((o) => /[\p{L}\p{N}]/u.test(o));
     expect(ord.length).toBeLessThanOrEqual(120);
+  });
+
+  // docs/drift.md: den som slår av sjekken, tar ut det ene avsnittet. Testen ser
+  // ikke på config.json, så en hasteretting kan ta ut bare innstillingen.
+  // Er avsnittet alt tatt ut, er det ingenting å ta.
+  test("alt om sjekken av svarene står i ett avsnitt, og «Ikke lim inn navn» står i et annet", () => {
+    const avsnitt = les("bots", "melosys", "welcome.md").split(/\n\s*\n/);
+    const resten = avsnitt.filter((a) => !a.startsWith("**Svar fra fagwikien blir sjekket"));
+    expect(avsnitt.length - resten.length).toBeLessThanOrEqual(1);
+    expect(resten.filter((a) => /sjekk|setning|påstand|tallet|fagwikien/i.test(a))).toEqual([]);
+    expect(resten.filter((a) => a.startsWith("**Ikke lim inn navn"))).toHaveLength(1);
+  });
+
+  test("avsnittet om sjekken, når det står der, sier at en kan trykke på tallet etter en påstand", () => {
+    const avsnitt = les("bots", "melosys", "welcome.md").split(/\n\s*\n/).filter((a) => a.startsWith("**Svar fra fagwikien blir sjekket"));
+    expect(avsnitt.filter((a) => !/Trykk på tallet etter en påstand/.test(a))).toEqual([]);
   });
 });
 
@@ -103,95 +119,40 @@ describe("deploy.yml: varselet om at muninn-refen ikke sletter samtaletekst", ()
   });
 });
 
-// Hele scripts/deploy.sh mot falske `gh`, `git` og `kubectl`, på samme måte som
-// deploy-skript.test.ts. Den falske gh-en skriver ned et forsøk på å starte
-// workflowen og avviser det, så ingenting når GitHub.
-const DEPLOY_SHA = "d".repeat(40);
-const MUNINN_SHA = "a".repeat(40);
-function deploySh(filer: { "app.yaml"?: string; "config.ts"?: string }, dryRun: string, utenTmpMappe = false) {
-  const dir = path.join(tmp, String(++n));
-  const [bin, mappe, startet] = [path.join(dir, "bin"), path.join(dir, "filer"), path.join(dir, "startet")];
-  mkdirSync(bin, { recursive: true });
-  mkdirSync(mappe);
-  const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
-  const alle: Record<string, string> = {
-    // Bare linjen deploy.sh leser: hele fila gir av og til brutt rør der (#51).
-    "deploy.yml": "  MUNINN_REPO: RuneLind/muninn\n",
-    "vars.json": les("nais", "vars.json"),
-    Dockerfile: "FROM scratch\n",
-    "docker-entrypoint.sh": "#!/bin/sh\n",
-    "package.json": '{"scripts":{"start":"x"}}',
-    "upstream-dockerfile-pin.txt": `sha256 Dockerfile ${sha256("FROM scratch\n")}\nsha256 scripts/docker-entrypoint.sh ${sha256("#!/bin/sh\n")}\nscripts.start x\n`,
-    ...filer,
-  };
-  for (const [navn, innhold] of Object.entries(alle)) writeFileSync(path.join(mappe, navn), innhold);
-  const stubb = (navn: string, kropp: string) => {
-    writeFileSync(path.join(bin, navn), `#!/bin/bash\n${kropp}`);
-    chmodSync(path.join(bin, navn), 0o755);
-  };
-  stubb("gh", `case "$*" in
-  "api repos/navikt/melosys-muninn/commits/main --jq .sha") echo ${DEPLOY_SHA} ;;
-  "api repos/RuneLind/muninn/commits/${MUNINN_SHA} --jq .sha") echo ${MUNINN_SHA} ;;
-  *"repos/navikt/melosys-muninn/contents/nais/app.yaml?ref=${DEPLOY_SHA}") cat "${mappe}/app.yaml" ;;
-  *"repos/RuneLind/muninn/contents/src/config.ts?ref=${MUNINN_SHA}") cat "${mappe}/config.ts" ;;
-  *"/contents/"*"/app.yaml"* | *"/contents/"*"/config.ts"*) echo "feil repo eller ref: $*" >&2; exit 97 ;;
-  "api -H Accept: application/vnd.github.raw repos/"*"/contents/"*)
-    sti=\${4%%\\?ref=*}; cat "${mappe}/\${sti##*/}" ;;
-  "workflow run "*) echo "$*" > "${startet}"; exit 1 ;;
-  *) echo "uventet gh-kall: $*" >&2; exit 97 ;;
-esac
-`);
-  stubb("git", `case "$*" in
-  *"rev-parse HEAD") echo ${DEPLOY_SHA} ;;
-  "ls-remote --refs "*) printf '%s\\trefs/heads/main\\n' ${MUNINN_SHA} ;;
-  *) exit 97 ;;
-esac
-`);
-  stubb("kubectl", "exit 1\n");
-  if (utenTmpMappe) stubb("mktemp", `case "$*" in *-d*) echo "mktemp: mkdtemp failed" >&2; exit 1 ;; esac\nPATH=\${PATH#*:} exec mktemp "$@"\n`);
-  const p = Bun.spawnSync(["bash", path.join(import.meta.dir, "deploy.sh"), MUNINN_SHA], {
-    env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, TMPDIR: dir, DRY_RUN: dryRun },
-  });
-  return {
-    kode: p.exitCode,
-    ut: p.stdout.toString(),
-    feil: p.stderr.toString(),
-    startet: existsSync(startet) ? readFileSync(startet, "utf8") : "",
-    rester: readdirSync(dir).filter((f) => !["bin", "filer", "startet"].includes(f)),
-  };
-}
-
 describe("deploy.sh: det samme varselet før workflowen startes", () => {
   const app = les("nais", "app.yaml");
+  // Boten uten answerSources og startPage, så bare varselet om samtaletekst kan slå til.
+  const deploySh = (filer: Record<string, string>, dryRun: string, utenTmpMappe = false) =>
+    kjørDeploySh(path.join(tmp, String(++n)), { "bots/melosys/config.json": "{}", "src/bots/config.ts": "\n", ...filer }, dryRun, utenTmpMappe);
 
   test("en eldre SHA: tørrkjøringen varsler og fullfører", () => {
-    const r = deploySh({ "app.yaml": app, "config.ts": UTEN }, "1");
+    const r = deploySh({ "nais/app.yaml": app, "src/config.ts": UTEN }, "1");
     expect(r.ut).toContain(`\n  ADVARSEL: ${SLETTER_IKKE}`);
     expect({ kode: r.kode, feil: r.feil, startet: r.startet, rester: r.rester }).toEqual({ kode: 0, feil: "", startet: "", rester: [] });
   });
 
   test("en eldre SHA: en ekte deploy varsler og går videre til å starte workflowen", () => {
-    const r = deploySh({ "app.yaml": app, "config.ts": UTEN }, "");
+    const r = deploySh({ "nais/app.yaml": app, "src/config.ts": UTEN }, "");
     expect(r.ut).toContain(`\n  ADVARSEL: ${SLETTER_IKKE}`);
     expect(r.startet).toContain(`workflow run deploy.yml -R navikt/melosys-muninn --ref main -f muninn_ref=${MUNINN_SHA}`);
   });
 
   test("en SHA som sletter: ingen advarsel", () => {
-    const r = deploySh({ "app.yaml": app, "config.ts": MED }, "1");
+    const r = deploySh({ "nais/app.yaml": app, "src/config.ts": MED }, "1");
     expect(r.ut).toContain("\ndenne muninn-SHA-en sletter samtaletekst\n");
     expect(r.ut).not.toContain("ADVARSEL");
     expect({ kode: r.kode, feil: r.feil }).toEqual({ kode: 0, feil: "" });
   });
 
   test("kan ikke lage en midlertidig mappe: varsler og går videre til å starte workflowen", () => {
-    const r = deploySh({ "app.yaml": app, "config.ts": MED }, "", true);
+    const r = deploySh({ "nais/app.yaml": app, "src/config.ts": MED }, "", true);
     expect(r.ut).toContain("\n  ADVARSEL: fikk ikke sjekket om denne muninn-SHA-en sletter samtaletekst\n");
     expect(r.feil).not.toContain("mktemp");
     expect(r.startet).toContain("workflow run deploy.yml");
   });
 
   test("en fil som ikke kan hentes: varsler og fullfører", () => {
-    for (const filer of [{ "config.ts": MED }, { "app.yaml": app }]) {
+    for (const filer of [{ "src/config.ts": MED }, { "nais/app.yaml": app }]) {
       const r = deploySh(filer, "1");
       expect(r.ut).toContain("\n  ADVARSEL: fikk ikke sjekket om");
       expect({ kode: r.kode, feil: r.feil }).toEqual({ kode: 0, feil: "" });

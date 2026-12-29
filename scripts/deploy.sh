@@ -85,21 +85,26 @@ if ! printf 'sha256 Dockerfile %s\nsha256 scripts/docker-entrypoint.sh %s\nscrip
 fi
 echo "upstream-pinnen stemmer"
 
-# Samme regel som varselet i deploy.yml. Det varselet når ikke hit, fordi
+# Samme regler som de to varslene i deploy.yml. De varslene når ikke hit, fordi
 # skriptet ikke viser utskriften fra kjøringen. Det som ikke kan hentes eller
 # lagres, gir også et varsel; ingenting her stopper deployen.
-SJEKK=$(mktemp -d "${TMPDIR:-/tmp}/samtaletekst.XXXXXX" 2> /dev/null) || SJEKK=
+SJEKK=$(mktemp -d "${TMPDIR:-/tmp}/muninn-sha.XXXXXX" 2> /dev/null) || SJEKK=
 trap 'rm -rf "$PIN" "$SJEKK"' EXIT
-SVAR=
-if [ -n "$SJEKK" ]; then
-  raw "$DEPLOY_REPO" nais/app.yaml "$DEPLOY_SHA" > "$SJEKK/app.yaml" 2> /dev/null || rm -f "$SJEKK/app.yaml"
-  raw "$MUNINN_REPO" src/config.ts "$SHA" > "$SJEKK/config.ts" 2> /dev/null || rm -f "$SJEKK/config.ts"
-fi
-if [ -n "$SJEKK" ] && SVAR=$("$ROOT/scripts/samtaletekst-slettes.sh" "$SJEKK/app.yaml" "$SJEKK/config.ts"); then
-  echo "$SVAR"
-else
-  echo "  ADVARSEL: ${SVAR:-fikk ikke sjekket om denne muninn-SHA-en sletter samtaletekst}"
-fi
+# varsle <regel> <det SHA-en skal gjøre> <fil i dette repoet> <fil i muninn>
+varsle() {
+  local svar=
+  if [ -n "$SJEKK" ]; then
+    raw "$DEPLOY_REPO" "$3" "$DEPLOY_SHA" > "$SJEKK/her" 2> /dev/null || rm -f "$SJEKK/her"
+    raw "$MUNINN_REPO" "$4" "$SHA" > "$SJEKK/muninn" 2> /dev/null || rm -f "$SJEKK/muninn"
+  fi
+  if [ -n "$SJEKK" ] && svar=$("$ROOT/scripts/$1" "$SJEKK/her" "$SJEKK/muninn"); then
+    echo "$svar"
+  else
+    echo "  ADVARSEL: ${svar:-fikk ikke sjekket om denne muninn-SHA-en $2}"
+  fi
+}
+varsle samtaletekst-slettes.sh "sletter samtaletekst" nais/app.yaml src/config.ts
+varsle svarsjekk-finnes.sh "kjenner innstillingene til boten" bots/melosys/config.json src/bots/config.ts
 
 # `get --raw` gjør ett kall uten API-oppdagelse, så en utilgjengelig klynge
 # feiler etter tidsavbruddet. `get deploy/…` prøver oppdagelsen på nytt og
