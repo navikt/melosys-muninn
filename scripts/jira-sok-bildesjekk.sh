@@ -37,3 +37,9 @@ docker exec "$id" bun -e '
   console.log(ok ? "jira_sok og jira_les svarer" : `uventet svar:\n${treff}\n${sak}`);
   process.exit(ok ? 0 : 1);
 ' || { echo "::error::serveren svarer ikke som ventet"; docker logs "$id"; exit 1; }
+
+# Et image som ikke hører på stoppsignalet, holder poden oppe til fristen går ut.
+docker stop -t 10 "$id" > /dev/null
+rc=$(docker inspect -f '{{.State.ExitCode}}' "$id")
+if [ "$rc" -ne 0 ]; then echo "::error::serveren stoppet ikke ordentlig (exit $rc)"; exit 1; fi
+echo "serveren stopper på signal"

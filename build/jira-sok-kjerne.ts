@@ -125,7 +125,8 @@ function sok(indeks: Indeks, a: Record<string, unknown>): Verktøysvar {
   ].join(" ");
   if (alle.length === 0) return { tekst: `Ingen saker funnet. ${merknader}`, feil: false, saker: [] };
   const viste = alle.slice(0, maks);
-  const rekkefølge = søkeord.length > 0 ? "de beste først" : "de sist endrede først";
+  const resten = søkeord.length > 0 ? "de beste" : "de sist endrede";
+  const rekkefølge = navngitte.length === 0 ? `${resten} først` : alle.length === navngitte.length ? "i den rekkefølgen du nevnte dem" : `sakene du nevnte først, så ${resten}`;
   const topp = `${alle.length === 1 ? "1 sak" : `${alle.length} saker, viser ${viste.length}, ${rekkefølge}`}. ${merknader}`;
   return {
     tekst: [topp, ...viste.map((s) => hode(s) + utdrag(s, søkeord))].join("\n\n"),
@@ -173,12 +174,12 @@ export function vask(tekst: string): { tekst: string; antall: number } {
 // ── MCP ──────────────────────────────────────────────────────────
 
 /** Nyeste først. En klient som ber om noe annet, får den nyeste og avgjør selv. */
-const PROTOKOLLER = ["2025-11-25", "2025-06-18", "2025-03-26"];
+export const PROTOKOLLER = ["2025-11-25", "2025-06-18"];
 
 export type Logg = (nivå: "info" | "warn", melding: string, felt?: Record<string, unknown>) => void;
 
-/** Svaret på én JSON-RPC-melding, eller null når meldingen ikke skal ha svar. */
-export function svarPåMelding(melding: unknown, indeks: Indeks | null, logg: Logg): object | null {
+/** Svaret på én JSON-RPC-melding, eller null når meldingen ikke skal ha svar. Er det ikke en gyldig melding, har svaret ingen id. */
+export function svarPåMelding(melding: unknown, indeks: Indeks | null, logg: Logg): { id: unknown } | null {
   const rpcFeil = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
   if (typeof melding !== "object" || melding === null || Array.isArray(melding)) return rpcFeil(null, -32600, "Forventet én JSON-RPC-melding");
   const { id, method, params } = melding as { id?: unknown; method?: unknown; params?: Record<string, unknown> };

@@ -62,6 +62,16 @@ describe("jira_sok", () => {
     expect([r.feil, r.tekst]).toEqual([false, expect.stringContaining("Ingen saker funnet. MELOSYS-77 finnes ikke i kopien.")]);
   });
 
+  test("svaret sier hvilken rekkefølge sakene står i", () => {
+    const topp = (args: unknown) => kall("jira_sok", args).tekst.split(". ")[0];
+    expect(topp({ status: "ferdig" })).toBe("4 saker, viser 4, de sist endrede først");
+    expect(topp({ tekst: "trekkspill" })).toBe("3 saker, viser 3, de beste først");
+    expect(topp({ tekst: "MELOSYS-1 MELOSYS-4" })).toBe("2 saker, viser 2, i den rekkefølgen du nevnte dem");
+    expect(topp({ tekst: "MELOSYS-4 trekkspill" })).toBe("4 saker, viser 4, sakene du nevnte først, så de beste");
+    expect(topp({ tekst: "MELOSYS-9 MELOSYS-1 kantina" })).toBe("2 saker, viser 2, i den rekkefølgen du nevnte dem");
+    expect(topp({ tekst: "MELOSYS-77 trekkspill" })).toBe("3 saker, viser 3, de beste først");
+  });
+
   test("etiketter og tittelen på epicen er søkbare", () => {
     expect(nøkler({ tekst: "samspill" })).toEqual(["MELOSYS-9"]);
     expect(nøkler({ tekst: "musikk" })).toEqual(["MELOSYS-9", "MELOSYS-3", "MELOSYS-2"]);
@@ -180,6 +190,8 @@ describe("MCP over HTTP", () => {
   test("initialize svarer med versjonen klienten ba om, ellers den nyeste", async () => {
     const versjon = async (v: unknown) => ((await (await post(rpc("initialize", { protocolVersion: v }))).json()) as any).result.protocolVersion;
     expect(await versjon("2025-06-18")).toBe("2025-06-18");
+    // Denne versjonen krever at flere meldinger kan sendes i én liste.
+    expect(await versjon("2025-03-26")).toBe("2025-11-25");
     expect(await versjon("1999-01-01")).toBe("2025-11-25");
   });
 
@@ -197,13 +209,20 @@ describe("MCP over HTTP", () => {
 
   test.each<[string, unknown, number, number]>([
     ["ugyldig JSON", "{", 400, -32700],
-    ["en liste", [rpc("ping")], 200, -32600],
-    ["uten method", {}, 200, -32600],
+    ["en liste", [rpc("ping")], 400, -32600],
+    ["en liste med bare et varsel", [{ jsonrpc: "2.0", method: "notifications/initialized" }], 400, -32600],
+    ["null", null, 400, -32600],
+    ["uten method", {}, 400, -32600],
     ["ukjent metode", rpc("resources/list"), 200, -32601],
     ["ukjent verktøy", rpc("tools/call", { name: "slett" }), 200, -32602],
   ])("%s gir en JSON-RPC-feil", async (_, kropp, status, kode) => {
     const r = await post(kropp);
     expect([r.status, ((await r.json()) as any).error.code]).toEqual([status, kode]);
+  });
+
+  test("en versjon serveren ikke kan, gir 400", async () => {
+    const status = async (versjon?: string) => (await svar(new Request("http://x/mcp", { method: "POST", headers: versjon === undefined ? {} : { "MCP-Protocol-Version": versjon }, body: JSON.stringify(rpc("ping")) }), { indeks: IX, forsøkt: true }, () => {})).status;
+    expect(await Promise.all([undefined, "2025-11-25", "2025-06-18", "2025-03-26", "1.0"].map(status))).toEqual([200, 200, 200, 400, 400]);
   });
 
   test("et langt svar kuttes og sier det", async () => {

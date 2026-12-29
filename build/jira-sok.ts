@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { Kilde, lesIndeks } from "./jira-sok-hent.ts";
 import type { Indeks } from "./jira-sok-indeks.ts";
-import { type Logg, svarPåMelding } from "./jira-sok-kjerne.ts";
+import { type Logg, PROTOKOLLER, svarPåMelding } from "./jira-sok-kjerne.ts";
 
 const MAKS_KALL_BYTE = 64 * 1024;
 
@@ -24,6 +24,8 @@ export async function svar(req: Request, tilstand: Tilstand, logg: Logg): Promis
   if (sti === "/api/ready") return tilstand.forsøkt ? new Response("ok") : new Response("henter Jira-filen", { status: 503 });
   if (sti !== "/mcp") return new Response("finnes ikke", { status: 404 });
   if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+  const versjon = req.headers.get("MCP-Protocol-Version");
+  if (versjon !== null && !PROTOKOLLER.includes(versjon)) return new Response(`Serveren kan MCP ${PROTOKOLLER.join(" og ")}`, { status: 400 });
   let melding: unknown;
   try {
     melding = await req.json();
@@ -31,7 +33,8 @@ export async function svar(req: Request, tilstand: Tilstand, logg: Logg): Promis
     return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Ugyldig JSON" } }, { status: 400 });
   }
   const r = svarPåMelding(melding, tilstand.indeks, logg);
-  return r === null ? new Response(null, { status: 202 }) : Response.json(r);
+  if (r === null) return new Response(null, { status: 202 });
+  return Response.json(r, { status: r.id === null ? 400 : 200 });
 }
 
 const logg: Logg = (level, message, felt = {}) => console.log(JSON.stringify({ level, message, ...felt }));
@@ -57,6 +60,11 @@ if (import.meta.main) {
       logg("warn", "Uventet feil", { type: e.name });
       return new Response("feil", { status: 500 });
     },
+  });
+  // Som første prosess i imaget må serveren selv høre på stoppsignalet. Kall som er i gang, får svar først.
+  process.on("SIGTERM", async () => {
+    await Promise.race([server.stop(), Bun.sleep(5000)]);
+    process.exit(0);
   });
   logg("info", "jira-sok lytter", { port: server.port });
 }
