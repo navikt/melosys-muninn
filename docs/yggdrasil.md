@@ -301,8 +301,8 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
    `diverged`): deploy the commit on `main` instead. A ref GitHub does not
    find (a mistyped or too-short SHA, a deleted branch) prints a JSON body
    with `"status":"404"` and `gh: Not Found (HTTP 404)`, and exits 1.
-4. Right after the deploy, ask the melosys bot any question in `/chat`, a
-   fag-wiki question will do. yggdrasil is ready since step 1, so this turn
+4. Right after the deploy, ask the melosys bot a question about the fag in
+   `/chat`, not one about code. yggdrasil is ready since step 1, so this turn
    connects it and sends its ten tools to Vertex; the muninn log
    (`kubectl --context prod-gcp -n teammelosys logs -l app=melosys-muninn
    --tail=200`) shows a `Loaded 10 tools from MCP server` line for
@@ -343,7 +343,9 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
    its stripping does not cover what Vertex refuses. The muninn log gives only
    the code and the status, not which declaration it was. If a question about
    the fag fails too, go to step 8. If only the code question fails, the tool
-   descriptions were accepted: do not roll back, chat works otherwise.
+   descriptions were accepted: do not roll back, chat works otherwise. Ask it
+   again in a new conversation. If it still fails, note the time and the status
+   from the log, and leave step 7 until the cause is found.
    Redeploying an older muninn ref does not help a rejected declaration: the
    image still carries the `yggdrasil` entry.
 7. Redeploy yggdrasil (the same dispatch), wait for readiness, and ask one more

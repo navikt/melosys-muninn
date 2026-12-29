@@ -127,8 +127,9 @@ the chat, which deletes its messages at once. The main thread, «Hovedsamtale» 
 the chat, cannot be deleted there; its messages go when their 90 days are up.
 Copies stay after the messages are gone, by a delete or by age: the prompt
 snapshots for 3 days, the backups, and a Jira draft made from the thread.
-`docs/PREREQUISITES.md`, "Chat-text retention", has the whole list and the times.
-So do not report the text as gone.
+`docs/PREREQUISITES.md`, "Chat-text retention", has more of them and the times
+that are known, and links to muninn's full list. So do not report the text as
+gone.
 
 **Check that it worked**, both times:
 
