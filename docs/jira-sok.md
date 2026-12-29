@@ -121,6 +121,12 @@ gcloud storage rm gs://melosys-jira-sok/jira.json
 The app drops the whole index within ten minutes and says that Jira is not
 loaded.
 
+**An answer that already showed the text:** neither command changes it. It stays
+in the person's thread for up to 90 days, and in backups after that
+(`docs/PREREQUISITES.md`, "Chat-text retention"). Ask the person to delete the
+thread in the chat, which deletes its messages at once. The thread `main` cannot
+be deleted there; its messages go when their 90 days are up.
+
 **Check that it worked**, both times:
 
 ```sh
@@ -177,7 +183,8 @@ After the deploy, ask in `/chat`:
 
 1. A question about the fag. It must be answered from the fag wiki, with its
    check, as before. HTTP 400 means that the model refused a tool description,
-   and then every question fails: take the `jira-sok` entry out of `.mcp.json`
+   and then every question fails. The muninn log gives only the code and the
+   status, not which tool it was. Take the `jira-sok` entry out of `.mcp.json`
    and the test of it out of `scripts/jira-sok-kobling.test.ts`, merge, and
    deploy the same SHA again.
 2. A question about why something was made. The answer must link to the issue and

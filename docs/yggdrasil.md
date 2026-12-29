@@ -337,11 +337,12 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
    melosys-eessi `8bfe9aa`: 20 callers, 7 in `src/main` and 13 in `src/test`
    (melosys-eessi's `exclude` keeps test code in the index).
 
-   If the turn answers with an error instead (HTTP 400 from the model), read
-   the muninn log for the Vertex error: a rejected function declaration means
-   the deployed ref lacks muninn#960, or that its stripping does not cover
-   what Vertex refuses. Then every melosys turn fails, not only code
-   questions (see above): go to step 8. Redeploying an older muninn ref does
+   If the turn answers with an error instead (HTTP 400 from the model), every
+   melosys turn may fail, not only code questions (see above). A rejected
+   function declaration means that the deployed ref lacks muninn#960, or that
+   its stripping does not cover what Vertex refuses. The muninn log gives only
+   the code and the status, not which declaration it was. If a question about
+   the fag fails too, go to step 8. Redeploying an older muninn ref does
    not help: the image still carries the `yggdrasil` entry.
 7. Redeploy yggdrasil (the same dispatch), wait for readiness, and ask one more
    code question in `/chat` without restarting muninn. It must answer from the
@@ -356,8 +357,10 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
       Do not use `describe.skip`, because CI refuses a skipped test.
    2. Redeploy muninn with the ref step 2 noted, `scripts/deploy.sh <full
       sha>`. The new pod's `.mcp.json` has no `yggdrasil` server, so muninn
-      never connects it and sends only the fag-wiki tools. The persona still
-      describes the code tools; the bot has none to call.
+      never connects it and sends only the tools of the servers that are left:
+      the fag wiki's and Jira's. If HTTP 400 goes on, take `jira-sok` out too
+      ([Connecting the bot](jira-sok.md#connecting-the-bot)). The persona
+      still describes the code tools; the bot has none to call.
 
    Two things that look quicker do not help. `/api/mcp/disconnect` (bot
    `melosys`, server `yggdrasil`) holds the tools back only until five
