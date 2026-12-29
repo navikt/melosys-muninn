@@ -83,7 +83,7 @@ image as the other apps.
   has the issue key, never the number.
 - **A new file is picked up within ten minutes.** The index is built in memory
   and takes over when it is complete. If the new file cannot be read, the old
-  index stays and the app tries again every minute.
+  index stays for up to an hour, and the app tries again every minute.
 - **The log never has the questions or the text of an issue.**
 
 The search is by words, not by meaning: BM25 with the title weighted, a light
@@ -110,15 +110,6 @@ collection, or fixed in Jira and fetched again. For an epic, the title is also
 taken out of the issues under it. The script names the issues whose text still
 has the title.
 
-Check that it worked: the pod's log must say `Lastet Jira-filen` with a
-`generasjon` that is new. When the app cannot read the bucket, it keeps the old
-file, issue included, and logs `Fikk ikke hentet Jira-filen` every minute. No
-alert is sent for that. If it goes on, stop the app:
-
-```sh
-kubectl --context prod-gcp -n teammelosys scale deploy/melosys-jira-sok --replicas=0
-```
-
 **Everything:**
 
 ```sh
@@ -127,6 +118,19 @@ gcloud storage rm gs://melosys-jira-sok/jira.json
 
 The app drops the whole index within ten minutes and says that Jira is not
 loaded.
+
+**Check that it worked**, both times:
+
+```sh
+kubectl --context prod-gcp -n teammelosys logs deploy/melosys-jira-sok -c melosys-jira-sok --timestamps | tail
+```
+
+After your change there must be a line with `Lastet Jira-filen` and the number of
+issues the script printed, or with `Det ligger ingen Jira-fil i bøtta` when you
+deleted the file. `Fikk ikke hentet Jira-filen` means that the app cannot read the
+bucket. It then keeps the old issues for up to an hour while it tries again every
+minute. After that it drops them all, until it can read the bucket. No alert is
+sent.
 
 ### First deploy
 

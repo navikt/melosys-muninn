@@ -1,7 +1,7 @@
 /**
  * Holder indeksen lik filen i bøtta. En ny fil leses ferdig og sjekkes før den
  * tar over. Er filen slettet, slutter søket å svare. Ved alle andre feil brukes
- * den forrige indeksen videre.
+ * den forrige indeksen videre, men ikke lenger enn en time.
  */
 import { JIRA_OBJEKT, lesJiraFil, MAKS_FIL_BYTE } from "./jira-fil.ts";
 import { type Indeks, lagIndeks } from "./jira-sok-indeks.ts";
@@ -11,6 +11,8 @@ const GOOGLE = "https://storage.googleapis.com";
 const NØKKEL_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 export const INTERVALL_MS = 10 * 60_000;
 export const ETTER_FEIL_MS = 60_000;
+/** Så lenge brukes en indeks uten at bøtta kan leses. En sak som er tatt ut, skal ikke bli stående. */
+export const MAKS_UTEN_LESING_MS = 60 * 60_000;
 
 /** Indeksen for innholdet i en Jira-fil, med identnumre fjernet fra hvert felt. */
 export function lesIndeks(innhold: string, logg: Logg): Indeks {
@@ -47,14 +49,17 @@ export class Kilde {
   /** Første forsøk er ferdig, uansett utfall. Da er poden klar. */
   forsøkt = false;
   #generasjon: string | null = null;
+  #sistLest = 0;
   constructor(private readonly valg: Kildevalg) {}
 
   /** Ser etter en ny fil. Svarer med hvor lenge det er til neste gang. */
   async sjekk(): Promise<number> {
     try {
       await this.#hent();
+      this.#sistLest = Date.now();
       return INTERVALL_MS;
     } catch (e) {
+      if (Date.now() - this.#sistLest > MAKS_UTEN_LESING_MS) this.#tøm();
       // Meldingene er skrevet her og i lesJiraFil, eller kommer fra fetch, og har ikke innhold fra filen.
       this.valg.logg("warn", "Fikk ikke hentet Jira-filen", { grunn: (e as Error).message, bruker_forrige: this.indeks !== null });
       return ETTER_FEIL_MS;
@@ -77,8 +82,7 @@ export class Kilde {
     const om = await this.#get(`${bøtte}/o/${JIRA_OBJEKT}?fields=generation,size`, 30_000, hode);
     if (om.status === 404) {
       if (this.indeks || !this.forsøkt) this.valg.logg("info", "Det ligger ingen Jira-fil i bøtta");
-      this.indeks = null;
-      this.#generasjon = null;
+      this.#tøm();
       return;
     }
     if (!om.ok) throw new Error(`filen svarte ${om.status}`);
@@ -93,6 +97,11 @@ export class Kilde {
     this.indeks = indeks;
     this.#generasjon = generation;
     this.valg.logg("info", "Lastet Jira-filen", { saker: indeks.saker.length, siste_endring: indeks.sisteEndring, generasjon: generation });
+  }
+
+  #tøm(): void {
+    this.indeks = null;
+    this.#generasjon = null;
   }
 
   async #nøkkel(): Promise<string> {

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -7,7 +7,7 @@ import { MASKE } from "./identnummer.ts";
 import { lagNummer, lagNummer2032 } from "./identnummer-fixtur.ts";
 import { JIRA_OBJEKT, type JiraFil, nyesteEndring, type Sak } from "./jira-fil.ts";
 import { svar } from "./jira-sok.ts";
-import { ETTER_FEIL_MS, INTERVALL_MS, Kilde, lesIndeks } from "./jira-sok-hent.ts";
+import { ETTER_FEIL_MS, INTERVALL_MS, Kilde, lesIndeks, MAKS_UTEN_LESING_MS } from "./jira-sok-hent.ts";
 import { IKKE_LASTET, kallVerktøy, MAKS_SVARTEGN, SKJULT_LINJE, SKJULT_SVAR, vask } from "./jira-sok-kjerne.ts";
 
 const FNR = lagNummer("150385");
@@ -55,6 +55,7 @@ describe("jira_sok", () => {
     const ix = indeks([sak(1, { tekst: "Et europeisk kort.\nMelding fra EU om trekkspillene." })]);
     expect(kall("jira_sok", { tekst: "EU" }, ix).tekst).toEndWith("«Melding fra EU om trekkspillene.»");
     expect(kall("jira_sok", { tekst: "spill" }, ix).tekst).toEndWith("«Melding fra EU om trekkspillene.»");
+    expect(kall("jira_sok", { tekst: "euro" }, ix).saker).toEqual([]);
   });
 
   test("filtrene kan brukes uten tekst, og gir de sist endrede først", () => {
@@ -381,6 +382,35 @@ describe("filen i bøtta", () => {
     expect(await kilde.sjekk()).toBe(ETTER_FEIL_MS);
     expect(kilde.indeks).toBe(før);
     expect(linjer.at(-1)).toEqual({ nivå: "warn", melding: "Fikk ikke hentet Jira-filen", felt: { grunn, bruker_forrige: true } });
+  });
+
+  test("kan ikke bøtta leses på en time, tømmes søket, og filen lastes igjen når den kan leses", async () => {
+    const { g, kilde, linjer } = google();
+    const start = Date.now();
+    try {
+      setSystemTime(start);
+      await kilde.sjekk();
+      g.status = 403;
+      setSystemTime(start + MAKS_UTEN_LESING_MS);
+      await kilde.sjekk();
+      expect(kilde.indeks).not.toBeNull();
+      setSystemTime(start + MAKS_UTEN_LESING_MS + 1);
+      expect(await kilde.sjekk()).toBe(ETTER_FEIL_MS);
+      expect(kilde.indeks).toBeNull();
+      expect(linjer.at(-1)).toEqual({ nivå: "warn", melding: "Fikk ikke hentet Jira-filen", felt: { grunn: "bøtta svarte 403", bruker_forrige: false } });
+      g.status = 200;
+      await kilde.sjekk();
+      expect(kilde.indeks).not.toBeNull();
+      // En lesing som sier at filen er den samme, teller også.
+      setSystemTime(start + 2 * MAKS_UTEN_LESING_MS);
+      await kilde.sjekk();
+      g.status = 403;
+      setSystemTime(start + 3 * MAKS_UTEN_LESING_MS);
+      await kilde.sjekk();
+      expect(kilde.indeks).not.toBeNull();
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("en fil som ikke lot seg lese, leses på nytt neste gang selv om den ikke er byttet", async () => {
