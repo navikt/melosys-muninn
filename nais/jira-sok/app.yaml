@@ -1,0 +1,83 @@
+# melosys-jira-sok: search in the team's Jira issues for the melosys bot, as
+# MCP on /mcp. Deployed by .github/workflows/deploy-jira-sok.yml from
+# build/Dockerfile.jira-sok; what it is and how to use it: docs/jira-sok.md.
+#
+# Reachable only from melosys-muninn, inside the namespace: no ingress, no
+# azure block, no login of its own. The issues are in the bucket below, never in
+# this repo or the image.
+apiVersion: nais.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ app_name }}
+  namespace: {{ namespace }}
+  labels:
+    team: {{ team }}
+spec:
+  image: {{ image }}
+  port: 8080
+
+  # One replica is enough for one bot. No state and no sessions, so a rollout
+  # starts the new pod beside the old one.
+  replicas:
+    min: 1
+    max: 1
+
+  # /api/ready answers once the first read of the bucket has ended, whatever
+  # came of it: with no file yet, the app runs and says that Jira is not loaded.
+  # /api/live reads nothing, so trouble with the bucket never restarts the pod.
+  liveness:
+    path: /api/live
+    initialDelay: 5
+    timeout: 5
+  readiness:
+    path: /api/ready
+    initialDelay: 2
+    timeout: 5
+  startup:
+    path: /api/live
+    initialDelay: 2
+    failureThreshold: 12
+    periodSeconds: 5
+    timeout: 5
+
+  gcp:
+    buckets:
+      # The Jira file, uploaded by scripts/publiser-jira.ts. nais closes the
+      # bucket to per-object access and turns soft delete off (see the wiki
+      # buckets in nais/app.yaml), and the script refuses a bucket that keeps
+      # old versions or deleted files.
+      - name: {{ jira_bucket }}
+        # nais leaves the bucket when the app is deleted. Take the issues out
+        # with `gcloud storage rm`, see docs/jira-sok.md.
+        cascadingDelete: false
+        publicAccessPrevention: true
+
+  accessPolicy:
+    inbound:
+      rules:
+        - application: melosys-muninn
+    outbound:
+      external:
+        # The bucket. The metadata server the credential comes from is
+        # node-local and outside accessPolicy.
+        - host: storage.googleapis.com
+
+  resources:
+    limits:
+      memory: 512Mi
+    requests:
+      cpu: 50m
+      memory: 256Mi
+
+  env:
+    - name: JIRA_SOK_BUCKET
+      value: "{{ jira_bucket }}"
+    # The project NUMBER that must own the bucket. Bucket names are global, so
+    # the app refuses to read one that somebody else owns. Quoted: it is all
+    # digits, and Kubernetes refuses a number here.
+    - name: JIRA_SOK_PROSJEKTNUMMER
+      value: "{{ project_number }}"
+    # Provenance: the commit in this repo the image was built from. The app does
+    # not read it.
+    - name: JIRA_SOK_REF
+      value: "{{ jira_sok_ref }}"

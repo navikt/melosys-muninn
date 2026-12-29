@@ -64,8 +64,23 @@ function* dekodet(tekst: string): Generator<string> {
 
 /** Koder fra Jira og HTML, og adressen i en lenke. De kan stå midt i et nummer. */
 const OPPMERKING = /<[^<>]{0,200}>|\{[^{}\n]{0,80}\}|\]\([^()\s]{0,300}\)/g;
-/** Et klokkeslett mellom to tall er ikke en del av noe nummer. Seks sifre bak punktumet kan være en fødselsdato når fem følger. */
-export const KLOKKESLETT = /(?:T|(?<!\d))(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:[.,](?!\d{6}\D{1,5}\d{5}(?!\d))\d{1,9})?(?!\d)Z?/g;
+/** Et klokkeslett mellom to tall er ikke en del av noe nummer. */
+const KLOKKESLETT = /(?:T|(?<!\d))(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:[.,]\d{1,9})?(?!\d)Z?/g;
+/**
+ * Også uten sekunder og med tidssone. Uten tidssone regnes bare tre sifre bak
+ * sekundene som brøk, siden seks eller åtte sifre kan være en fødselsdato i neste kolonne.
+ */
+const KLOKKESLETT_VIDT = /(?:T|(?<!\d))(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,](?:\d{3}(?!\d)|\d{1,9}(?=Z|[+-]\d\d:?\d\d(?!\d))))?)?(?!\d)(?:Z|[+-]\d\d:?\d\d(?!\d))?/g;
+
+/** Teksten uten klokkeslett. To utgaver, for det som ligner et klokkeslett, kan være en del av en dato. */
+export const utenKlokkeslett = (t: string) => new Set([t.replace(KLOKKESLETT, " "), t.replace(KLOKKESLETT_VIDT, " ")]);
+
+/**
+ * Klokkeslettet i et helt tidsstempel, som i en logg. Wikienes skanner slår det
+ * sammen med tallene rundt, og omtrent hvert 200. tidsstempel ble da et gyldig nummer.
+ * Kuttes bare når det som følger, ikke kan være resten av et nummer.
+ */
+const TID_I_TIDSSTEMPEL = /(?<=(?<!\d)\d{4}-\d\d-\d\d)[T ]\d\d:\d\d:\d\d(?:[.,]\d{3}(?=\s+[\p{L}[]|\s*$)|(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d)(?!\s?\d))/gu;
 
 interface Gruppe { tall: string; start: number; slutt: number }
 
@@ -111,7 +126,7 @@ export function* kandidater(tekst: string): Generator<string> {
     }
     // Regneark og tallfelt fjerner nullen foran når dagen er 1 til 9.
     const t = g[i]!;
-    if (t.tall.length === 10 && !/\d[.,]$/.test(tekst.slice(Math.max(0, t.start - 2), t.start)) && !/^[.,]\d/.test(tekst.slice(t.slutt, t.slutt + 2))) yield `0${t.tall}`;
+    if (t.tall.length === 10 && !/\d\.$/.test(tekst.slice(Math.max(0, t.start - 2), t.start)) && !/^\.\d*[1-9]/.test(tekst.slice(t.slutt, t.slutt + 20))) yield `0${t.tall}`;
   }
 }
 
@@ -121,11 +136,11 @@ export function* kandidater(tekst: string): Generator<string> {
  */
 export function harIdentnummer(tekst: string): boolean {
   for (const t of dekodet(tekst)) {
-    if (skannJson(t).some((f) => !f.ident)) return true;
+    if (skannJson(t.replace(TID_I_TIDSSTEMPEL, " x ")).some((f) => !f.ident)) return true;
     for (const u of new Set([t, t.split(/\r?\n/).map(normaliserLinje).join("\n")])) {
       // Med og uten oppmerkingen: et nummer kan også stå inne i den, som i et JSON-objekt.
       for (const v of new Set([u, u.replace(OPPMERKING, " ")])) {
-        for (const k of kandidater(v.replace(KLOKKESLETT, " "))) if (erIdentnummer(k)) return true;
+        for (const w of utenKlokkeslett(v)) for (const k of kandidater(w)) if (erIdentnummer(k)) return true;
       }
     }
   }

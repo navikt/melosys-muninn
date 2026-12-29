@@ -1,0 +1,11 @@
+{
+  "_comment": "Values for nais/jira-sok/app.yaml, read by .github/workflows/deploy-jira-sok.yml. Keys starting with `_` are documentation; the workflow refuses to deploy while any other value contains REPLACE_ME. `jira_sok_ref` is not here: the workflow passes the commit it builds as a VAR.",
+
+  "app_name": "melosys-jira-sok",
+  "namespace": "teammelosys",
+  "team": "teammelosys",
+
+  "_comment_bucket": "Must be the name in build/jira-fil.ts, which the publish script uploads to. Bucket names are global; this one was free on 2026-12-29 (anonymous GET on storage.googleapis.com/melosys-jira-sok answered 404). project_number is the same as felles_wiki_project_number in nais/vars.json. Both are checked by scripts/deploy-jira-sok-vakt.test.ts.",
+  "jira_bucket": "melosys-jira-sok",
+  "project_number": "1001722955451"
+}

@@ -2,7 +2,7 @@
 # together with its `# vX.Y.Z` comment.
 #
 # No `docker` entry:
-#   - Dockerfile.nais and Dockerfile.yggdrasil pin the team's private GAR mirror
+#   - The three app Dockerfiles in build/ pin the team's private GAR mirror
 #     of dhi-bun. Reading it needs a Workload Identity grant for Dependabot that
 #     does not exist, and the mirror only has the tags somebody copied into it by
 #     hand (docs/runtime-image.md, "The mirror in GAR").

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { erIdentnummer, harIdentnummer, kandidater, KLOKKESLETT, MASKE, maskerIdentnumre } from "./identnummer.ts";
+import { erIdentnummer, harIdentnummer, kandidater, MASKE, maskerIdentnumre, utenKlokkeslett } from "./identnummer.ts";
 import { lagNummer, lagNummer2032 } from "./identnummer-fixtur.ts";
 
 const FNR = lagNummer("150385");
@@ -95,6 +95,7 @@ describe("harIdentnummer", () => {
     ["DD MM ÅÅ", (d, m, å) => `${d} ${m} ${å}`, "to sifre"],
     ["DD/MM-ÅÅ", (d, m, å) => `${d}/${m}-${å}`, "to sifre"],
     ["DDMMÅÅÅÅ", (d, m, å) => `${d}${m}19${å}`, "fire sifre"],
+    ["DDMM20ÅÅ", (d, m, å) => `${d}${m}20${å}`, "fire sifre"],
     ["DD.MM.ÅÅÅÅ", (d, m, å) => `${d}.${m}.19${å}`, "fire sifre"],
     ["DD. MM. ÅÅÅÅ", (d, m, å) => `${d}. ${m}. 20${å}`, "fire sifre"],
     ["ÅÅÅÅMMDD", (d, m, å) => `19${å}${m}${d}`, "fire sifre"],
@@ -120,10 +121,15 @@ describe("harIdentnummer", () => {
     ["(pnr: ", " (pnr: "],
     ["personnummer", " og personnummer: "],
     ["fnr", " fnr "],
+    ["PNR med store bokstaver", " PNR "],
     ["fødselsnr", " fødselsnr. "],
     ["ident", " ident: "],
     ["klokkeslett", " 00:00:00 "],
     ["klokkeslett i ISO-dato", "T10:11:12.345Z "],
+    ["klokkeslett uten sekunder", " 00:00;"],
+    ["klokkeslett uten null foran", " 0:00:00;"],
+    ["klokkeslett med tidssone", "T00:00:00+01:00 "],
+    ["klokkeslett med tidssone uten kolon", "T00:00:00.000+0000 "],
   ];
   const ORD_MELLOM: [string, string][] = [["andre ord", " som er lagt til på "], ["tretti tegn", " ord".repeat(7) + ": "]];
   const PERSONNUMMER: [string, (p: string) => string][] = [
@@ -133,6 +139,7 @@ describe("harIdentnummer", () => {
   ];
   const KODET: [string, (t: string) => string][] = [
     ["som det er", (t) => `Før ${t} etter`],
+    ["rett bak en kodet å", (t) => `?q=${encodeURIComponent("på")}${t}`],
     ["%22", (t) => `?q=%22${t}%22`],
     ["%2522", (t) => `?q=%2522${t}%2522`],
     ["%252522", (t) => `?q=%252522${t}%252522`],
@@ -178,6 +185,15 @@ describe("harIdentnummer", () => {
     expect(ikkeFunnet(rader)).toEqual([]);
   });
 
+  test("hver dato rett bak et klokkeslett i kolonnen før", () => {
+    for (const [, nummer] of TYPER) {
+      const [d, m, å, p] = deler(nummer);
+      const rader = DATO.flatMap(([dn, dato]) => [",", ".", ";"].flatMap((s) => [",", ";", " pnr "].map((t): [string, string] => [`${dn} etter ${s} før ${t}`, `2026-01-02 10:11:12${s}${dato(d, m, å)}${t}${p}`])));
+      expect(ikkeFunnet(rader)).toEqual([]);
+    }
+  });
+
+  // Testnumrene i Tenor og numre fra 2032 finnes bare når delingen følger dato og personnummer.
   test("et linjeskift hvor som helst i et fødselsnummer", () => {
     for (const nummer of TYPER.slice(0, 4).map(([, n]) => n)) {
       const [d, m, å, p] = deler(nummer);
@@ -190,6 +206,15 @@ describe("harIdentnummer", () => {
   test("dag og måned uten null foran", () => {
     const n = lagNummer("050385");
     expect(ikkeFunnet([["med år", `5.3.1985 ${n.slice(6)}`], ["kort år", `5.3.85 ${n.slice(6)}`], ["år først", `1985-3-5 ${n.slice(6)}`], ["tallfelt", `{"fnr": ${n.slice(1)}}`]])).toEqual([]);
+    const t = n.slice(1);
+    expect(ikkeFunnet([["SQL", `VALUES (1,${t},'Ola')`], ["liste", `[${t},${t}]`], ["CSV", `1,${t},Ola`], ["foran et tall", `${t},7`], ["flyttall", `${t}.0`]])).toEqual([]);
+  });
+
+  test("et punkt i en liste rett foran en dato leses ikke som et klokkeslett", () => {
+    for (const [, nummer] of TYPER) {
+      const [d, m, å, p] = deler(nummer);
+      expect(harIdentnummer(`1:${d}.${m}.19${å} ${p}`)).toBe(true);
+    }
   });
 
   test("et klokkeslett som kan være en dato, skjuler ikke et fødselsnummer", () => {
@@ -205,6 +230,9 @@ describe("harIdentnummer", () => {
     ["en dato med hele året og et tall elleve tegn unna", `15.03.1985${" ".repeat(11)}${p}`],
     ["en kort dato og et tall 31 tegn unna", `15.03.85${"x".repeat(31)}${p}`],
     ["et tall mellom", `150385 7 ${p}`],
+    ["et årstall som ikke er 1900 eller 2000", `15032185 ${p}`],
+    ["dag langt fra måned", `15 ------ 03 85 ${p}`],
+    ["måned langt fra år", `15 03 ------ 85 ${p}`],
     ["ord mellom dag, måned og år", `15 og 03 og 85 ${p}`],
     ["et tall med desimaler", `${lagNummer("050385").slice(1)}.5`],
     ["desimaler", `7.${lagNummer("050385").slice(1)}`],
@@ -217,7 +245,27 @@ describe("harIdentnummer", () => {
   test("klokkeslett i en logg blir ikke til tall mellom dato og nummer i den generelle letingen", () => {
     const rader = Array.from({ length: 2000 }, (_, i) => new Date(Date.UTC(2026, 0, 1) + i * 43_217_123).toISOString());
     const tekster = rader.map((t) => `${t} feil ${t.slice(0, 10)} ${t.slice(11, 23)}`);
-    expect(tekster.flatMap((t) => [...kandidater(t.replace(KLOKKESLETT, " "))])).toEqual([]);
+    expect(tekster.flatMap((t) => [...utenKlokkeslett(t)].flatMap((u) => [...kandidater(u)]))).toEqual([]);
+  });
+
+  test.each<[string, (iso: string) => string]>([
+    ["Z", (t) => t],
+    ["+01:00", (t) => t.replace("Z", "+01:00")],
+    ["+0100", (t) => t.replace("Z", "+0100")],
+    ["mellomrom", (t) => t.replace("T", " ").replace("Z", "")],
+    ["mellomrom og komma", (t) => t.replace("T", " ").replace(".", ",").replace("Z", "")],
+    ["nanosekunder", (t) => t.replace("Z", `${t.slice(14, 16)}${t.slice(17, 19)}${t.slice(20, 22)}Z`)],
+    ["nanosekunder og +01:00", (t) => t.replace("Z", `${t.slice(14, 16)}${t.slice(17, 19)}${t.slice(20, 22)}+01:00`)],
+  ])("et tidsstempel i en logg er ikke et nummer: %s", (_, skriv) => {
+    const rader = Array.from({ length: 3000 }, (_, i) => `${skriv(new Date(Date.UTC(2020, 0, 1) + i * 71_234_561).toISOString())} INFO oppdiktet`);
+    expect(rader.filter(harIdentnummer)).toEqual([]);
+  });
+
+  test("et nummer rett bak et tidsstempel finnes, også når det er delt på en uvanlig måte", () => {
+    const n = lagNummer("150385");
+    for (const t of ["2026-01-02 10:11:12,", "2026-01-02 10:11:12.345 ", "2026-01-02T10:11:12.345+01:00 ", "2026-01-02T10:11:12Z ", "2026-01-02 10:11:12-"]) {
+      expect(ikkeFunnet([n, `${n.slice(0, 6)};${n.slice(6)}`, `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`, `${n.slice(0, 4)} ${n.slice(4, 6)} ${n.slice(6)}`].map((s, i): [string, string] => [`${t} ${i}`, t + s]))).toEqual([]);
+    }
   });
 
   test("lang tekst tar kort tid", () => {

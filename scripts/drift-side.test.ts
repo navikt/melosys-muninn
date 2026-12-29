@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 const les = (sti: string) => readFileSync(join(import.meta.dir, "..", sti), "utf8");
 
-test.each(["deploy.yml", "deploy-yggdrasil.yml"])("«Deploy to nais» er det siste steget i %s, og det eneste som deployer", (fil) => {
+test.each(["deploy.yml", "deploy-yggdrasil.yml", "deploy-jira-sok.yml"])("«Deploy to nais» er det siste steget i %s, og det eneste som deployer", (fil) => {
   expect(les("docs/drift.md")).toContain("**«Deploy to nais» ble ikke kjørt.** Da er ingenting endret i prod.");
   const steg = les(`.github/workflows/${fil}`).split(/^      - /m).slice(1);
   expect(steg.at(-1)).toStartWith("name: Deploy to nais\n");

@@ -26,16 +26,20 @@ What stops the upload:
   text. A long id that happens to have a valid date and check digits stops it
   too.
 
-  The birth date can be written with a two-digit or a full year, with or without
-  separators, day or year first. Between it and the last five digits there can be
-  up to 10 characters that are not letters, a clock time, Jira or HTML markup, a
-  line break, or up to 30 characters of text; after a full year, that text must
-  have a word like `pnr` or `fnr`. Percent escapes, `\u0022` and HTML entities are
-  decoded first. A ten-digit number is also tried with a zero in front.
-  `build/identnummer.test.ts` has every combination.
+  The birth date can be written with a two-digit year (day, month, year) or a
+  full year (day or year first), with or without separators. Between it and the
+  last five digits there can be up to 10 characters that are not letters, a clock
+  time, Jira or HTML markup, a line break, or up to 30 characters of text; after a
+  full year, that text must have a word like `pnr` or `fnr`. Percent escapes,
+  `\u0022` and HTML entities are decoded first. A ten-digit number is also tried
+  with a zero in front. The tables in `build/identnummer.test.ts` list the
+  spellings that are tested.
 
   Not found: a number in an image or attachment (the file has none), one with
-  digits glued to it, and one spelled in words.
+  digits glued to it, one spelled in words, a birth date with a month name, with
+  the month first or with a two-digit year first, and the last five digits before
+  the date. Numbers of test persons with month + 80, and numbers with the check
+  digits that start in 2032, are found in fewer odd groupings than the others.
 - **A collection that is not ready**: one where Huginn has not replaced the
   names of colleagues, one with another number of documents than its manifest
   says, or one with fewer than 1,500 issues.
@@ -47,16 +51,95 @@ What stops the upload:
 NAV idents and e-mail addresses are counted and let through. Huginn has already
 replaced the idents of colleagues.
 
-To take one issue out, publish again with `--uten MELOSYS-123`. The app drops it
-within ten minutes. Give the option every time until the issue is gone from the
+To take issues out, see "Taking issues out" below.
+
+`--ut <file>` writes the file locally instead, for trying the search on a
+laptop. It writes only a new file, readable by you alone, and refuses a path
+inside any git repository.
+
+## The app
+
+`melosys-jira-sok` runs in `prod-gcp`, beside `melosys-muninn`. It has no
+dependencies: `build/jira-sok.ts` and the files it imports, on the same base
+image as the other apps.
+
+- **Two tools, over MCP on `POST /mcp`.** `jira_sok` finds issues from words,
+  with filters for status, epic and last change. `jira_les` gives one issue.
+  Every answer has the issue's address in Jira. The server keeps no session and
+  answers plain JSON, so a restart or a second pod is invisible to the client.
+- **Who reaches it.** Only `melosys-muninn`, by the access policy. No ingress and
+  no login of its own.
+- **What it reaches.** Only `storage.googleapis.com`. It reads the bucket with
+  the pod's own service account, and only when the bucket belongs to the team's
+  project.
+- **Fødselsnumre are looked for again**, when the file is read and in every
+  answer. A number that is found is replaced by `[fjernet identnummer]`; when the
+  place cannot be pointed out, the line or the whole text is hidden. The log then
+  has the issue key, never the number.
+- **A new file is picked up within ten minutes.** The index is built in memory
+  and takes over when it is complete. If the new file cannot be read, the old
+  index stays and the app tries again every minute.
+- **The log never has the questions or the text of an issue.**
+
+The search is by words, not by meaning: BM25 with the title weighted, a light
+stemmer, and parts of compound words.
+
+### On a laptop
+
+```sh
+bun scripts/publiser-jira.ts --ut /tmp/jira.json <huginn>/data/collections/jira-issues
+JIRA_SOK_FIL=/tmp/jira.json PORT=8099 bun build/jira-sok.ts
+```
+
+Delete the file afterwards. The image, with a made-up issue:
+
+```sh
+docker build -f build/Dockerfile.jira-sok -t jira-sok . && scripts/jira-sok-bildesjekk.sh jira-sok
+```
+
+### Taking issues out
+
+**One issue:** publish again with `--uten MELOSYS-123`. The app drops it within
+ten minutes. Give the option every time until the issue is gone from the
 collection, or fixed in Jira and fetched again. For an epic, the title is also
 taken out of the issues under it. The script names the issues whose text still
-has the title. To take everything out:
+has the title.
+
+**Everything:**
 
 ```sh
 gcloud storage rm gs://melosys-jira-sok/jira.json
 ```
 
-`--ut <file>` writes the file locally instead, for trying the search on a
-laptop. It writes only a new file, readable by you alone, and refuses a path
-inside any git repository.
+The app drops the whole index within ten minutes and says that Jira is not
+loaded.
+
+### First deploy
+
+1. Merge, then run
+   [deploy-jira-sok](https://github.com/navikt/melosys-muninn/actions/workflows/deploy-jira-sok.yml).
+   nais creates the bucket. The app gets ready with an empty bucket, and both
+   tools say that Jira is not loaded.
+2. Check the pod, and that the bucket was found:
+
+   ```sh
+   kubectl --context prod-gcp -n teammelosys get deploy,pod -l app=melosys-jira-sok
+   kubectl --context prod-gcp -n teammelosys logs deploy/melosys-jira-sok -c melosys-jira-sok
+   ```
+
+   The log must say `Det ligger ingen Jira-fil i bøtta`. `bøtta svarte 403` just
+   after the first deploy means that access is not in place yet; the app tries
+   again every minute.
+3. Give the curator write access to the bucket. A project owner or editor has it
+   already. Otherwise one of them runs:
+
+   ```sh
+   gcloud storage buckets add-iam-policy-binding gs://melosys-jira-sok \
+     --member=user:<curator e-mail> --role=roles/storage.objectUser
+   ```
+
+4. Wait for the TryggNok. Then publish the file, as above, and see `Lastet
+   Jira-filen` in the log.
+
+The weekly scan (`docs/runtime-image.md`) opens an issue for this app if it runs
+before the first deploy, because it then finds no deployed image.

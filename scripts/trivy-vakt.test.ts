@@ -31,7 +31,7 @@ const SKANN = "Scan the deployed image";
 const VURDER = "Evaluate the report";
 const ISSUE = "Open, update or close the issue";
 const FEILET = "Say in the issue that the run failed";
-const [MUNINN, YGGDRASIL] = jobb.strategy.matrix.include as [Record<string, string>, Record<string, string>];
+const [MUNINN, YGGDRASIL, JIRA_SØK] = jobb.strategy.matrix.include as [Record<string, string>, Record<string, string>, Record<string, string>];
 
 const tmp = mkdtempSync(path.join(tmpdir(), "trivy-vakt-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -630,14 +630,16 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: hele jobben", () => {
     steps: [{ name: "Team", conclusion: "success", completed_at: "2026-12-20T00:00:00Z" }, { name: VURDER, conclusion: vurdert, completed_at: dato }],
   });
 
-  /** Alle stegene i rekkefølge, med utdata fra ett steg til det neste. Begge appene har hver sin deploy, liste og team. */
+  const KJØRING: Record<string, number> = { "melosys-muninn": 7, "melosys-yggdrasil": 8, "melosys-jira-sok": 9 };
+
+  /** Alle stegene i rekkefølge, med utdata fra ett steg til det neste. Appene har hver sin deploy, liste og team. */
   function jobben({ matrix = MUNINN, issues = [] as unknown[], funn: f = [] as Funn[], env = {}, utløper = true, aldri = false, forrige = skannet("melosys-muninn", "failure", "2026-12-14T05:20:00Z"), json = rapport(f) as unknown } = {}) {
     const a = arena(undefined, matrix);
-    for (const m of [MUNINN, YGGDRASIL]) {
+    for (const m of [MUNINN, YGGDRASIL, JIRA_SØK]) {
       mkdirSync(path.dirname(path.join(a.dir, m.vars!)), { recursive: true });
       a.skriv(m.vars!, { team: `team-${m.app}` });
       a.skriv(`deploy/${m.unntak}`, utløper ? [oppføring("2026-12-28", `CVE-${m.app}`)] : []);
-      const id = m === MUNINN ? 7 : 8;
+      const id = KJØRING[m.app!]!;
       const kjøring = { id, run_attempt: 1, status: "completed", conclusion: "success", run_started_at: start, created_at: start, updated_at: start };
       a.skriv(`falsk/runs-${m.deploy_workflow}.json`, { workflow_runs: [kjøring] });
       a.skriv(`falsk/api-${id}-attempts-1`, kjøring);
@@ -670,7 +672,7 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: hele jobben", () => {
   }
   const verb = (kall: string[]) => kall.map((k) => k.split(" ").slice(0, 3).join(" "));
 
-  test.each([["melosys-muninn", MUNINN], ["melosys-yggdrasil", YGGDRASIL]])("%s skannes med sitt eget bilde, team og sin egen unntaksliste", (app, matrix) => {
+  test.each([["melosys-muninn", MUNINN], ["melosys-yggdrasil", YGGDRASIL], ["melosys-jira-sok", JIRA_SØK]])("%s skannes med sitt eget bilde, team og sin egen unntaksliste", (app, matrix) => {
     const r = jobben({ matrix });
     expect(r.rød).toBe("");
     expect(r.team).toBe(`team-${app}`);
@@ -679,7 +681,7 @@ describe.skipIf(!harVerktøy)("trivy-vakt.yml: hele jobben", () => {
     expect(r.body).toContain(`<!-- trivy-vakt:${app} -->`);
     expect(r.body).toContain(`CVE-${app} (`);
     expect(r.body).toContain(`\`${matrix.unntak}\``);
-    expect(r.body).toContain(`/actions/runs/${matrix === MUNINN ? 7 : 8}/attempts/1)`);
+    expect(r.body).toContain(`/actions/runs/${KJØRING[app]}/attempts/1)`);
   });
 
   const LOGG_BORTE = { GH_FEIL: "run view" };
@@ -830,7 +832,7 @@ describe("trivy-vakt.yml: lik deploy-porten", () => {
   });
 
   test("samme trivy-bilde, lister, vars og bildenavn som deployene", () => {
-    const deployer = ["deploy.yml", "deploy-yggdrasil.yml"].map((f) => {
+    const deployer = ["deploy.yml", "deploy-yggdrasil.yml", "deploy-jira-sok.yml"].map((f) => {
       const t = les(".github", "workflows", f);
       const d = Bun.YAML.parse(t) as { env: Record<string, string>; jobs: Record<string, { steps: Steg[] }> };
       expect(flyt.env.TRIVY_IMAGE).toBe(d.env.TRIVY_IMAGE!);
@@ -850,7 +852,7 @@ describe("trivy-vakt.yml: lik deploy-porten", () => {
   });
 
   test("deployene har ett steg med navnet vakten leter etter, og et avvist bilde når det ikke", () => {
-    for (const f of ["deploy.yml", "deploy-yggdrasil.yml"]) {
+    for (const f of ["deploy.yml", "deploy-yggdrasil.yml", "deploy-jira-sok.yml"]) {
       const d = Bun.YAML.parse(les(".github", "workflows", f)) as { jobs: Record<string, { steps: (Steg & { if?: string })[] }> };
       const steg = Object.values(d.jobs).flatMap((j) => j.steps).filter((s) => s.name === "Deploy to nais");
       expect(steg).toHaveLength(1);
@@ -865,7 +867,7 @@ describe("trivy-vakt.yml: lik deploy-porten", () => {
     expect(velg(FEILET)).toEqual(velg(ISSUE));
   });
 
-  test("en feil i den ene appen stopper ikke den andre, og skannesteget går ut på tid før jobben", () => {
+  test("en feil i én app stopper ikke de andre, og skannesteget går ut på tid før jobben", () => {
     expect(jobb.strategy["fail-fast"]).toBe(false);
     const skann = jobb.steps.find((s) => s.name === SKANN)!["timeout-minutes"]!;
     expect(skann).toBeGreaterThan(15); // trivys egen grense

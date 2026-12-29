@@ -1,5 +1,5 @@
 /**
- * Fyller inn nais/varsler.yaml og nais/yggdrasil/varsler.yaml slik deployen
+ * Fyller inn varsler.yaml for hver app slik deployen
  * gjør, og kjører `promtool check rules` og `promtool test rules` på dem i
  * Docker. Testseriene står i scripts/varsler.promtool.yaml.
  *
@@ -24,14 +24,14 @@ function promtool(...args: string[]): boolean {
 
 let grønn = false;
 try {
-  for (const [mappe, navn] of [["nais", "muninn"], ["nais/yggdrasil", "yggdrasil"]] as const) {
+  for (const [mappe, navn] of [["nais", "muninn"], ["nais/yggdrasil", "yggdrasil"], ["nais/jira-sok", "jira-sok"]] as const) {
     const vars = JSON.parse(readFileSync(path.join(rot, mappe, "vars.json"), "utf8")) as Record<string, string>;
     const ressurs = Bun.YAML.parse(fyllMal(readFileSync(path.join(rot, mappe, "varsler.yaml"), "utf8"), vars)) as { spec: unknown };
     // promtool leser reglene, ikke Kubernetes-ressursen. JSON er gyldig YAML.
     writeFileSync(path.join(tmp, `${navn}.yaml`), JSON.stringify(ressurs.spec, null, 2));
   }
   copyFileSync(path.join(import.meta.dir, "varsler.promtool.yaml"), path.join(tmp, "test.yaml"));
-  grønn = promtool("check", "rules", "muninn.yaml", "yggdrasil.yaml") && promtool("test", "rules", "test.yaml");
+  grønn = promtool("check", "rules", "muninn.yaml", "yggdrasil.yaml", "jira-sok.yaml") && promtool("test", "rules", "test.yaml");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

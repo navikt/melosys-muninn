@@ -1,0 +1,47 @@
+# Alerts for melosys-jira-sok, applied by deploy-jira-sok.yml together with
+# app.yaml. The notes in nais/varsler.yaml (the backslash, the restart
+# conditions, what a missing series does) hold here too.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ app_name }}-varsler
+  namespace: {{ namespace }}
+  labels:
+    team: {{ team }}
+spec:
+  groups:
+    - name: {{ app_name }}
+      rules:
+        # The same rule as for the other apps.
+        - alert: MelosysJiraSokStarterPaaNytt
+          expr: >-
+            max by (namespace, pod, container) (
+            increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[1h]) > 2.5
+            or (increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[6h]) > 3.5 and increase({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"}[2h]) > 0)
+            )
+            and max by (namespace, pod, container) ({__name__=~"kube_pod_(init_)?container_status_restarts_total", namespace="{{ namespace }}", pod=~"{{ app_name }}-[^-aeiou]+-[^-aeiou]+"})
+          keep_firing_for: 2h
+          labels:
+            namespace: {{ namespace }}
+            severity: warning
+          annotations:
+            summary: "Containeren \{{ $labels.container }} i {{ app_name }} starter på nytt igjen og igjen"
+            consequence: "Melosys-boten kan mangle Jira-søket. Chat og fagwiki virker."
+            action: "Les loggen fra før siste omstart: `kubectl --context prod-gcp -n {{ namespace }} logs \{{ $labels.pod }} -c \{{ $labels.container }} --previous`. Resten av stegene, også tilbakerulling, står i lenken. Varselet kan stå i opptil fire timer etter siste omstart."
+            runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"
+        # A rollout keeps the old pod until the new one is ready, so 5m is silent
+        # for a deploy. It leaves room for a pod moved to another node: 62 s of
+        # startup probe (app.yaml) and a readiness interval of 10 s.
+        - alert: MelosysJiraSokIngenKlarPod
+          expr: >-
+            max by (namespace, deployment) (kube_deployment_status_replicas_available{namespace="{{ namespace }}", deployment="{{ app_name }}"}) == 0
+            or absent(kube_deployment_status_replicas_available{namespace="{{ namespace }}", deployment="{{ app_name }}"})
+          for: 5m
+          labels:
+            namespace: {{ namespace }}
+            severity: warning
+          annotations:
+            summary: "{{ app_name }} har ikke hatt en klar pod på fem minutter, eller målingen mangler"
+            consequence: "Er poden nede, mangler Melosys-boten Jira-søket. Chat og fagwiki virker."
+            action: "Se hva som gjelder: `kubectl --context prod-gcp -n {{ namespace }} get deploy,pod -l app={{ app_name }}`. Har deploymenten READY 1/1, er appen klar, og bare målingen mangler. Ellers: følg stegene i lenken."
+            runbook_url: "https://github.com/navikt/melosys-muninn/blob/main/README.md#alerts"

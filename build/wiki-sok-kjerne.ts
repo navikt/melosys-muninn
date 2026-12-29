@@ -486,7 +486,7 @@ export function søk(rot: string | undefined, env: Record<string, string | undef
   return { tekst: `${hode(String(totalt), tekst)}${treff.join("\n")}${flere > 0 ? søkHale(String(flere)) : ""}${merknad}`, feil: false };
 }
 
-const STOPPORD = new Set(
+export const STOPPORD = new Set(
   ("og i på til av for med som er en et ei den det de der når hvis om at å ikke noe nav har hva hvordan hvor hvilke hvilken " +
     "skal kan vil må blir ble bli være vært tas fra eller men seg sin sitt sine ved under etter over per mellom dette denne " +
     "disse også bare alle annen annet andre jeg du vi dere meg oss da så nå").split(" "),
@@ -494,7 +494,7 @@ const STOPPORD = new Set(
 /** Lengste endelse først. Ordet beholder minst fire tegn, så korte ord ikke blir til et vilkårlig prefiks. */
 const ENDELSER = ["ene", "ane", "ende", "ets", "ens", "er", "en", "et", "ar", "e", "a"];
 
-function stamme(ord: string): string {
+export function stamme(ord: string): string {
   for (const e of ENDELSER) if (ord.endsWith(e) && ord.length - e.length >= 4) return ord.slice(0, -e.length);
   return ord;
 }

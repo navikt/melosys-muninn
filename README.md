@@ -29,6 +29,18 @@ melosys-api (Java and Kotlin) and melosys-web (TypeScript, with its `.js` and
 is about muninn. The image, its checks, the first-deploy runbook and how the
 bot is connected: `docs/yggdrasil.md`.
 
+## A third app: melosys-jira-sok
+
+The repo also holds and deploys **melosys-jira-sok**, a small search over the
+team's Jira issues for the melosys bot, over MCP. All of its code is here
+(`build/jira-sok*.ts`), with no dependencies. It has its own manifest
+(`nais/jira-sok/`), Dockerfile (`build/Dockerfile.jira-sok`), Trivy exception
+list (`build/trivy-unntak-jira-sok.json`) and workflow
+(`.github/workflows/deploy-jira-sok.yml`, which deploys `main`). It has no
+ingress and no database, takes traffic only from melosys-muninn, and reads one
+file from a private bucket. The bot is not connected to it yet. What it does,
+how the file gets there and the first-deploy runbook: `docs/jira-sok.md`.
+
 ## Why `CLAUDE.md` and `claude-cli` appear in this repo
 
 muninn is the upstream application, and these are its identifiers — not a
@@ -53,7 +65,7 @@ to prevent.
 |---|---|
 | `nais/app.yaml` | The Application manifest. Templated with `{{ }}`; every comment in it explains a constraint that is easy to "simplify" into an outage. |
 | `nais/vars.json` | The values. Ships full of `REPLACE_ME_` — see `docs/PREREQUISITES.md`. |
-| `nais/varsler.yaml`, `nais/yggdrasil/varsler.yaml` | The alert rules, one file per app, applied by that app's deploy workflow. See "Alerts" below. |
+| `nais/varsler.yaml`, `nais/yggdrasil/varsler.yaml`, `nais/jira-sok/varsler.yaml` | The alert rules, one file per app, applied by that app's deploy workflow. See "Alerts" below. |
 | `bots/melosys/` | The bot: persona, `config.json`, and a `.mcp.json` with two servers: `yggdrasil`, the code tools at `http://melosys-yggdrasil/mcp` (see `docs/yggdrasil.md`), and one that starts the fag wiki search server (`wiki-sok`) with every key the deployment spec and its `envFrom` secrets set blanked, except its three `WIKI_*` keys; what Kubernetes, the image and muninn add is not blanked, and the server deletes all but those three from its own environment at start. Copied into `bots/` in the build context. See `docs/bot-folder-notes.md` §4. |
 | `.github/workflows/deploy.yml` | Check out muninn at a pinned ref → resolve it to a SHA → assign the Vertex base URL → overlay → build and push → pull the digest → assert → scan → deploy. |
 | `build/Dockerfile.nais` + `build/nais-entrypoint.ts` | The deployed image: Docker Hardened Images Bun, no shell, and a shell-free entrypoint. See `docs/runtime-image.md`. |
@@ -64,13 +76,16 @@ to prevent.
 | `build/Dockerfile.yggdrasil` | The yggdrasil image: the DHI Bun base with `git` and `rg` copied in and the embedding model baked. |
 | `build/trivy-unntak-yggdrasil.json` | The yggdrasil image's Trivy exception list, read by `deploy-yggdrasil.yml`. |
 | `.github/workflows/deploy-yggdrasil.yml` | Check out yggdrasil at a tag or full SHA → resolve it to a SHA → build and push → pull the digest → check → scan → deploy. |
-| `.github/workflows/trivy-vakt.yml` | Every Monday: scan the deployed image of both apps with the deploy gate's rules, and open or update one issue per app. See `docs/runtime-image.md`, "The weekly scan". |
+| `.github/workflows/trivy-vakt.yml` | Every Monday: scan the deployed image of every app with the deploy gate's rules, and open or update one issue per app. See `docs/runtime-image.md`, "The weekly scan". |
 | `.github/dependabot.yml` | Weekly version updates for the GitHub Actions. |
 | `docs/yggdrasil.md` | What melosys-yggdrasil is, what its deploy checks, and the first-deploy runbook. |
 | `.github/workflows/step-zero.yml` | Builds the echo image → pushes it → applies the stub. Deliberately separate from `deploy.yml`, which refuses while `vars.json` holds a `REPLACE_ME`. |
 | `build/echo/` | The WebSocket echo image step zero deploys. Built by the workflow above; it has nothing to do with the muninn build. |
 | `scripts/publiser-felles-wiki.ts` | The curator's publish and retract script for the felles-wiki bucket: path, size and identifier checks, then an upload of the scanned bytes (`gcloud storage cp -`); `--fjern` deletes. A page goes up with the data files its `<Query>`, `<CaseBoard>`, `<DeltaTable>`, `<Diagram>` and `<Steps>` name, and each archify diagram's HTML sibling (a port of muninn's rule, tested against a copy of muninn's `src/wiki/page-file-refs.cases.json`); a CSV column with a NAV ident is dropped from the uploaded copy, and the copy is scanned again. A root `.work-map.json` goes up only as an areas map (`kind: "areas"`, the pod's version, and every top-level field of muninn's `areasMapSchema` with its type, including the small `windows` and `workWiki` objects and a finite number where a number goes; the areas, issues and pages inside are not checked) marked `"aliasert": true`, the aliased copy from the fag wiki publishing and never the laptop's map, scanned value by value. The fag quiz bank, `.quiz/<name>.md` one level deep at the root (the shape muninn's mirror admits), goes up scanned like a page but with no page-only rule (culled, data files, image warning, reader address). A root `.efforts.json` (the effort rail without prose, from muninn's work map) goes up first by name (`--bucket <bucket> -- <wiki-root> .efforts.json`, which lists the bucket, marks every effort the bucket's copy lacks or names otherwise, and asks), then follows each page run that uploads a page, `--synk` and `--fjern`, built for the pages in the bucket, checked and scanned; a page run, `--synk` and an upload by name never put it or an areas map into a bucket that holds the other (`--fjern` of a page still rewrites an effort file that is already there). `--fjern --bucket <bucket> -- .efforts.json` deletes it. Its seven steps are tested against a copy of muninn's `src/wiki/work-map/efforts-file.cases.json`; see docs/PREREQUISITES.md, «The effort file». |
 | `scripts/publiser-jira.ts` | Builds the file with the team's Jira issues from Huginn's collection, refuses it if anything in it is shaped like a fødselsnummer (`build/identnummer.ts`), and uploads it to the bucket in `build/jira-fil.ts`, which is also the file's format. See `docs/jira-sok.md`. |
+| `build/jira-sok.ts` + `jira-sok-hent.ts` + `jira-sok-indeks.ts` + `jira-sok-kjerne.ts` | The Jira search server: `/mcp` with the tools `jira_sok` and `jira_les`, the reader of the bucket, the index in memory, and the tools with the masking of identity numbers. See `docs/jira-sok.md`. |
+| `nais/jira-sok/`, `build/Dockerfile.jira-sok`, `build/trivy-unntak-jira-sok.json`, `.github/workflows/deploy-jira-sok.yml` | The third app's manifest, values and alert rules, its image, its Trivy exception list and its deploy. |
+| `scripts/jira-sok-bildesjekk.sh` | Starts the Jira search image as the pod does, with a made-up issue, and calls both tools. Run by the deploy; also works on a locally built image. |
 | `build/svar-skanner.ts` | The answer scanner muninn loads through `WIKI_ANSWER_SCANNER`: `scanAnswer` runs the publish script's scanner over an answer to a `<Question>` card. It passes e-mail addresses and NAV idents, always refuses a fødselsnummer, D-nummer or H-nummer, and passes an organisasjonsnummer, which is public. Same rule as the script uses for pages. The workflow copies it and the script into the image under `/app/nais-skanner/`, and checks that it loads there. |
 | `build/wiki-sok.ts` + `wiki-sok-env.ts` + `wiki-sok-kjerne.ts` | The fag wiki search server: an MCP server over stdio with two tools, `fagwiki_sok` (literal search over the `.md` pages) and `fagwiki_les` (one page, up to 400 lines). It serves its root only when the root is in both `WIKI_MODEL_ROOTS` and `WIKI_READONLY_ROOTS` (both tools answer with an error otherwise) and, on Linux, is reached without a symlink anywhere in its path: when the root exists and is reached through a symlink, both tools answer with an error; when the path cannot be resolved (a dangling symlink, or a symlinked parent whose root does not exist yet), they treat it as a root that does not exist yet (search answers that the wiki is loading) until the target exists, and answer with the error from then on. It refuses every path outside it, and answers that the wiki is loading until `index.md` and 90 % of the pages it links are present. Links to the reader are absolute when `WIKI_READER_BASE_URL` is set. The value must start with `http://` or `https://` (either case) directly followed by the host, may have a path, and must not contain a username, password, `?`, `#` or whitespace; a value that breaks one of these rules, or that `new URL` cannot parse, makes both tools answer with an error, except an empty `@` or `:@` before the host, which is accepted and dropped. An accepted value is normalised by `new URL` (lower-case host, default port dropped, `\` in the path becomes `/`). Unset gives relative links. The chat makes a link only of `[text](url)` or `<url>`, never of a bare URL, so a link is clickable only when the model writes it as a markdown link. The workflow copies it under `/app/nais-skanner/build/` and runs `scripts/wiki-sok-bildesjekk.sh` against the pushed image, which also starts it from `bots/melosys/.mcp.json` through muninn's `connectToServer`. `bots/melosys/.mcp.json` starts it on `/tmp/wikis/melosys-fagwiki`; it gets its three values from the pod, where `nais/app.yaml` sets `WIKI_MODEL_ROOTS` to that root and `WIKI_READER_BASE_URL` to `{{ ingress }}` as it sets `MUNINN_ALLOWED_ORIGINS`. A deploy step fails when a bot runs `wiki-sok` and `nais/app.yaml` has no `WIKI_READER_BASE_URL` entry whose value is `"{{ ingress }}"` or an `https://` URL, when the server's root argument is not a whole entry of both `WIKI_MODEL_ROOTS` and `WIKI_READONLY_ROOTS` there, or when a `.mcp.json` `env` sets `WIKI_READER_BASE_URL`. The persona tells the model to write links as markdown links (see `docs/bot-folder-notes.md` §4). |
 | Tests | `bun test scripts/ build/` runs the tests (no install step; Bun only). The `bun-test` job in `fnr-guard.yml` runs them on every pull request and fails on any skipped test except the three that need `MUNINN_KILDE`. |
@@ -230,9 +245,10 @@ deploy of that app, not with the merge.
 
 | Alert | Fires when | Severity |
 |---|---|---|
-| `MelosysMuninnStarterPaaNytt`, `MelosysYggdrasilStarterPaaNytt` | one container in the app's pod, the login proxy and other sidecars included, has restarted three times in an hour, or four times in six hours | warning |
+| `MelosysMuninnStarterPaaNytt`, `MelosysYggdrasilStarterPaaNytt`, `MelosysJiraSokStarterPaaNytt` | one container in the app's pod, the login proxy and other sidecars included, has restarted three times in an hour, or four times in six hours | warning |
 | `MelosysMuninnIngenKlarPod` | no pod has been ready for 5 minutes, the deployment is scaled to zero or gone, or the metric is missing | critical |
 | `MelosysYggdrasilIngenKlarPod` | the same for 45 minutes | warning |
+| `MelosysJiraSokIngenKlarPod` | the same for 5 minutes | warning |
 
 The wait in the table is also roughly the time from the outage to the message.
 A restart alert names the container and the pod. It stays on for two hours
@@ -253,7 +269,8 @@ ready and never restarts, while the old one serves.
 
 The commands need `kubectl` with context `prod-gcp`, naisdevice and a logged-in
 `gh`. `scripts/deploy.sh` runs from a clone of this repo and also needs `git`,
-`jq` and `shasum`. `<app>` is `melosys-muninn` or `melosys-yggdrasil`.
+`jq` and `shasum`. `<app>` is `melosys-muninn`, `melosys-yggdrasil` or
+`melosys-jira-sok`.
 
 **1. See what is wrong.**
 
@@ -274,12 +291,12 @@ name. Without `--previous` you get the running container's log.
 ```sh
 kubectl --context prod-gcp -n teammelosys logs <pod> -c <container> --previous
 kubectl --context prod-gcp -n teammelosys describe pod <pod>
-kubectl --context prod-gcp -n teammelosys get sqlinstance <app>
+kubectl --context prod-gcp -n teammelosys get sqlinstance <app>   # not melosys-jira-sok, which has no database
 ```
 
 In `describe`, "Last State" says how the container stopped; `OOMKilled` means it
-ran out of memory (`resources` in the app's `app.yaml`). Both apps need their
-database to get ready, so `sqlinstance` must show `READY True`. A yggdrasil pod
+ran out of memory (`resources` in the app's `app.yaml`). muninn and yggdrasil
+need their database to get ready, so `sqlinstance` must show `READY True`. A yggdrasil pod
 that logs `Indexed …` is still building its index and gets ready by itself.
 
 **3. Roll back, when it started with a deploy.** List the last green runs, and
@@ -358,7 +375,18 @@ There is no script for this deploy:
 gh workflow run deploy-yggdrasil.yml -R navikt/melosys-muninn --ref main -f yggdrasil_ref=<sha> -f cluster=prod-gcp
 ```
 
-Both deploys take the manifest from this repo's `main`, and muninn's also takes
+**melosys-jira-sok.** Its code is in this repo, so a rollback is a revert here,
+merged, and then a new deploy:
+
+```sh
+gh workflow run deploy-jira-sok.yml -R navikt/melosys-muninn --ref main -f cluster=prod-gcp
+```
+
+A bad Jira file is not a deploy problem: see `docs/jira-sok.md`, "Taking issues
+out". Leaving the app down is safe; chat, the wikis and the code tools work
+without it.
+
+All deploys take the manifest from this repo's `main`, and muninn's also takes
 the bot folder. A fault that came with a change here therefore needs a revert
 here, merged, and then a deploy of the same SHA.
 
@@ -378,8 +406,8 @@ the default route, so without the rest its alerts go nowhere.
    in the cluster, so the value must be unique to the team. The guide reads the
    Slack webhook from a Secret named `slack-webhook`, key `apiUrl`; check that it
    exists in `teammelosys`.
-   Both deploys apply the file, so do not use `{{ app_name }}` in it: that gives
-   two configs and two messages per alert.
+   Every deploy applies the file, so do not use `{{ app_name }}` in it: that gives
+   one config per app and as many messages per alert.
 2. Put a backslash before every `{{` in its Alertmanager templates, as in
    `nais/varsler.yaml`; nais/deploy fills in this file too. Then change three
    lines of the guide's example. Its `text` reads annotations our rules do not
@@ -392,13 +420,12 @@ the default route, so without the rest its alerts go nowhere.
 
    Set `repeatInterval: 4h`; the example's `2m` repeats the message every two
    minutes.
-3. Give every rule in `nais/varsler.yaml` and `nais/yggdrasil/varsler.yaml` both
-   labels: `alert_type: custom` and the one the route matches. Keep `namespace`.
-4. Add the new file (`deploy/nais/alertmanagerconfig.yaml`) to `RESOURCE` in both
-   `deploy.yml` and `deploy-yggdrasil.yml`, before `varsler.yaml`.
+3. Give every rule in the three `varsler.yaml` files both labels: `alert_type: custom` and the one the route matches. Keep `namespace`.
+4. Add the new file (`deploy/nais/alertmanagerconfig.yaml`) to `RESOURCE` in the
+   three deploy workflows, before `varsler.yaml`.
 5. Two tests pin what you changed, and CI is red until they follow: the
    `RESOURCE` test in `scripts/varsler.test.ts`, and `exp_labels` in
    `scripts/varsler.promtool.yaml`, which needs both new labels.
-6. Merge, then deploy both apps.
+6. Merge, then deploy every app.
 
 Firing alerts are listed at <https://alertmanager.prod-gcp.nav.cloud.nais.io>.
