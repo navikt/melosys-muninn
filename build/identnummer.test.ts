@@ -259,6 +259,8 @@ describe("harIdentnummer", () => {
   ])("et tidsstempel i en logg er ikke et nummer: %s", (_, skriv) => {
     const rader = Array.from({ length: 3000 }, (_, i) => `${skriv(new Date(Date.UTC(2020, 0, 1) + i * 71_234_561).toISOString())} INFO oppdiktet`);
     expect(rader.filter(harIdentnummer)).toEqual([]);
+    const bak = [" - app - INFO", '"', ")", ",", ".", " |", "]", ": ", '","nivå":1', ""];
+    expect(rader.flatMap((r) => bak.map((b) => r.replace(" INFO oppdiktet", b))).filter(harIdentnummer)).toEqual([]);
   });
 
   test("et nummer rett bak et tidsstempel finnes, også når det er delt på en uvanlig måte", () => {
@@ -266,6 +268,12 @@ describe("harIdentnummer", () => {
     for (const t of ["2026-01-02 10:11:12,", "2026-01-02 10:11:12.345 ", "2026-01-02T10:11:12.345+01:00 ", "2026-01-02T10:11:12Z ", "2026-01-02 10:11:12-"]) {
       expect(ikkeFunnet([n, `${n.slice(0, 6)};${n.slice(6)}`, `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`, `${n.slice(0, 4)} ${n.slice(4, 6)} ${n.slice(6)}`].map((s, i): [string, string] => [`${t} ${i}`, t + s]))).toEqual([]);
     }
+  });
+
+  test("et nummer som begynner i brøken bak sekundene, finnes", () => {
+    const n = lagNummer("150385");
+    const [a, b] = [n.slice(0, 3), n.slice(3)];
+    expect(ikkeFunnet([`${a} | ${b}`, `${a} ${b}`, `${a}&nbsp;${b}`, `${a}</td><td>${b}`].map((s): [string, string] => [s.replace(/\d/g, "9"), `2026-01-02 10:11:12,${s}`]))).toEqual([]);
   });
 
   test("lang tekst tar kort tid", () => {

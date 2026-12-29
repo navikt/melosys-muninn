@@ -80,7 +80,7 @@ export const utenKlokkeslett = (t: string) => new Set([t.replace(KLOKKESLETT, " 
  * sammen med tallene rundt, og omtrent hvert 200. tidsstempel ble da et gyldig nummer.
  * Kuttes bare når det som følger, ikke kan være resten av et nummer.
  */
-const TID_I_TIDSSTEMPEL = /(?<=(?<!\d)\d{4}-\d\d-\d\d)[T ]\d\d:\d\d:\d\d(?:[.,]\d{3}(?=\s+[\p{L}[]|\s*$)|(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d)(?!\s?\d))/gu;
+const TID_I_TIDSSTEMPEL = /(?<=(?<!\d)\d{4}-\d\d-\d\d)[T ]\d\d:\d\d:\d\d(?:(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d(?!\s?\d))|[.,]\d{3}(?!\s*[<&]|[^\p{L}\d]{0,10}\d))/gu;
 
 interface Gruppe { tall: string; start: number; slutt: number }
 
