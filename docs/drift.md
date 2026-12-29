@@ -21,8 +21,12 @@ tilbakerulling. Velg først hva som passer:
   SHA. Revert PR-en, merge, og deploy samme SHA på nytt.
 - **Det begynte uten en deploy:** følg steg 1 og 2. Ikke deploy med mindre de sier det. Spør nais-teamet hvis databasen
   eller plattformen er årsaken.
-- **Wikiene virker, men chatten svarer med feilen HTTP 400 på alt etter en deploy:** kodeverktøyene kan være årsaken.
-  Følg punkt 8 under [Connecting the melosys bot](yggdrasil.md#connecting-the-melosys-bot). Bruk SHA-en som er i prod.
+- **Wikiene virker, men chatten svarer med feilen HTTP 400 på alt etter en deploy:** kodeverktøyene eller
+  Jira-verktøyene kan være årsaken. Loggen til muninn viser bare koden og statusen, ikke hva som ble avvist. Ta ut det
+  siste som ble lagt til eller endret av de to: punkt 8 under [Connecting the melosys
+  bot](yggdrasil.md#connecting-the-melosys-bot) for kodeverktøyene, eller [Connecting the
+  bot](jira-sok.md#connecting-the-bot) for Jira. Vet du ikke hvilket det er, ta ut begge i samme PR, og legg dem tilbake
+  hver for seg. Bruk SHA-en som er i prod.
 - **Sjekken av svarene mot fagwikien svikter eller villeder:** ta linjen med `answerSources` ut av
   `bots/melosys/config.json`, merge, og deploy SHA-en som er i prod på nytt. Ta gjerne avsnittet om sjekken ut av
   `bots/melosys/welcome.md` i samme PR. Boten svarer som før, men svarene blir ikke sjekket, og merkene på eldre svar
@@ -31,9 +35,11 @@ tilbakerulling. Velg først hva som passer:
   merker fra de siste 30 dagene på `/answer-checks`.
 - **Bare yggdrasil er nede:** la den være nede. Chatten og wikiene virker uten, og boten har beskjed om å si at den
   ikke kan slå opp kode. Etter en deploy kan den bygge indeksen på nytt. Det kan ta halvannen time.
-- **Bare Jira-søket er nede:** la det være nede. Alt annet virker uten.
+- **Bare Jira-søket er nede:** la det være nede. Alt annet virker uten, og boten har beskjed om å si at den ikke fikk
+  slått opp i Jira.
 - **Boten viser noe fra Jira som ikke skulle vært der:** slett filen med kommandoen under [Taking issues
-  out](jira-sok.md#taking-issues-out). Søket slutter å svare innen ti minutter, uten deploy.
+  out](jira-sok.md#taking-issues-out). Søket slutter å svare innen ti minutter, uten deploy. Svaret som viste det, ligger
+  fortsatt i samtalen. Avsnittet sier også hva du gjør med det.
 
 En tilbakerulling bygger bildet på nytt og skanner det mot dagens liste over sårbarheter. Den kan derfor bli rød på en
 SHA som var grønn sist.

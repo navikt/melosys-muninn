@@ -121,6 +121,16 @@ gcloud storage rm gs://melosys-jira-sok/jira.json
 The app drops the whole index within ten minutes and says that Jira is not
 loaded.
 
+**An answer that already showed the text:** neither command changes it. It stays
+in the person's thread for up to 90 days. Ask the person to delete the thread in
+the chat, which deletes its messages at once. The main thread, «Hovedsamtale» in
+the chat, cannot be deleted there; its messages go when their 90 days are up.
+Copies stay after the messages are gone, by a delete or by age: the prompt
+snapshots for 3 days, the backups, and a Jira draft made from the thread.
+`docs/PREREQUISITES.md`, "Chat-text retention", has more of them and the times
+that are known, and links to muninn's full list. So do not report the text as
+gone.
+
 **Check that it worked**, both times:
 
 ```sh
@@ -149,9 +159,10 @@ gets a file. No alert is sent.
    kubectl --context prod-gcp -n teammelosys logs deploy/melosys-jira-sok -c melosys-jira-sok
    ```
 
-   The log must say `Det ligger ingen Jira-fil i bøtta`. `bøtta svarte 403` just
-   after the first deploy means that access is not in place yet; the app tries
-   again every minute.
+   The log must say `Det ligger ingen Jira-fil i bøtta`. `metadatatjenesten
+   svarte 404` or `403`, or `bøtta svarte 403`, just after the first deploy means
+   that access is not in place yet; the app tries again every minute. On
+   2026-12-29 it took two minutes.
 3. Give the curator write access to the bucket. A project owner or editor has it
    already. Otherwise one of them runs:
 
@@ -162,6 +173,27 @@ gets a file. No alert is sent.
 
 4. Wait for the TryggNok. Then publish the file, as above, and see `Lastet
    Jira-filen` in the log.
+
+### Connecting the bot
+
+The bot has the app as the server `jira-sok` in `bots/melosys/.mcp.json`, and
+`nais/app.yaml` has the outbound rule. Both reach prod with the next muninn
+deploy, `scripts/deploy.sh <full sha>`; `docs/bot-folder-notes.md` §4 has the
+details. Merge the entry after the first upload: until then every Jira call
+answers that Jira is not loaded, and an answer that made one is not checked
+against the fag wiki.
+
+After the deploy, ask in `/chat`:
+
+1. A question about the fag. It must be answered from the fag wiki, with its
+   check, as before. HTTP 400 means that the model refused a tool description,
+   and then every question fails. The muninn log gives only the code and the
+   status, not which tool it was. Take the `jira-sok` entry out of `.mcp.json`
+   and the test of it out of `scripts/jira-sok-kobling.test.ts`, merge, and
+   deploy the same SHA again.
+2. A question about why something was made. The answer must link to the issue and
+   give the date of the copy.
+3. A code question. It must use the code tools, as before.
 
 The weekly scan (`docs/runtime-image.md`) opens an issue for this app if it runs
 before the first deploy, because it then finds no deployed image.

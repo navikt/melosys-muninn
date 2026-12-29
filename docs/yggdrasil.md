@@ -301,8 +301,8 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
    `diverged`): deploy the commit on `main` instead. A ref GitHub does not
    find (a mistyped or too-short SHA, a deleted branch) prints a JSON body
    with `"status":"404"` and `gh: Not Found (HTTP 404)`, and exits 1.
-4. Right after the deploy, ask the melosys bot any question in `/chat`, a
-   fag-wiki question will do. yggdrasil is ready since step 1, so this turn
+4. Right after the deploy, ask the melosys bot a question about the fag in
+   `/chat`, not one about code. yggdrasil is ready since step 1, so this turn
    connects it and sends its ten tools to Vertex; the muninn log
    (`kubectl --context prod-gcp -n teammelosys logs -l app=melosys-muninn
    --tail=200`) shows a `Loaded 10 tools from MCP server` line for
@@ -337,17 +337,22 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
    melosys-eessi `8bfe9aa`: 20 callers, 7 in `src/main` and 13 in `src/test`
    (melosys-eessi's `exclude` keeps test code in the index).
 
-   If the turn answers with an error instead (HTTP 400 from the model), read
-   the muninn log for the Vertex error: a rejected function declaration means
-   the deployed ref lacks muninn#960, or that its stripping does not cover
-   what Vertex refuses. Then every melosys turn fails, not only code
-   questions (see above): go to step 8. Redeploying an older muninn ref does
-   not help: the image still carries the `yggdrasil` entry.
+   If the turn answers with an error instead (HTTP 400 from the model), every
+   melosys turn may fail, not only code questions (see above). A rejected
+   function declaration means that the deployed ref lacks muninn#960, or that
+   its stripping does not cover what Vertex refuses. The muninn log gives only
+   the code and the status, not which declaration it was. If a question about
+   the fag fails too, go to step 8. If only the code question fails, the tool
+   descriptions were accepted: do not roll back, chat works otherwise. Ask it
+   again in a new conversation. If it still fails, note the time and the status
+   from the log, and leave step 7 until the cause is found.
+   Redeploying an older muninn ref does not help a rejected declaration: the
+   image still carries the `yggdrasil` entry.
 7. Redeploy yggdrasil (the same dispatch), wait for readiness, and ask one more
    code question in `/chat` without restarting muninn. It must answer from the
    tools: muninn opens a new session when the old one answers 404.
-8. Rollback, only when step 4 or 6 answers HTTP 400. Take the `yggdrasil`
-   entry out of the image:
+8. Rollback, only when a question about the fag answers HTTP 400 (step 4 or
+   6). Take the `yggdrasil` entry out of the image:
 
    1. On melosys-muninn `main` (a PR, merged), delete the `yggdrasil` entry
       from `bots/melosys/.mcp.json`. In the same commit, delete the whole
@@ -356,8 +361,10 @@ entry. So deploy muninn `main` at or after `de254bc`, never an older ref.
       Do not use `describe.skip`, because CI refuses a skipped test.
    2. Redeploy muninn with the ref step 2 noted, `scripts/deploy.sh <full
       sha>`. The new pod's `.mcp.json` has no `yggdrasil` server, so muninn
-      never connects it and sends only the fag-wiki tools. The persona still
-      describes the code tools; the bot has none to call.
+      never connects it and sends only the tools of the servers that are left:
+      the fag wiki's and Jira's. If HTTP 400 goes on, take `jira-sok` out too
+      ([Connecting the bot](jira-sok.md#connecting-the-bot)). The persona
+      still describes the code tools; the bot has none to call.
 
    Two things that look quicker do not help. `/api/mcp/disconnect` (bot
    `melosys`, server `yggdrasil`) holds the tools back only until five

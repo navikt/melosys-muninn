@@ -932,7 +932,7 @@ cannot be read.
 
 What is not checked:
 
-- **An answer that also used a code tool.** A code tool that answered with an
+- **An answer that also used a code tool or a Jira tool.** Such a tool that answered with an
   error of its own, such as an unknown repo, counts as used. A call that failed
   before the tool could answer does not count: the tool server did not reply, it
   replied with a protocol error, or there is no such tool.
@@ -1091,10 +1091,11 @@ first. Only the write proof in step 5 below calls the script directly.
 
 - **prod-gcp, since 2026-10.** v1 ran in dev-gcp as `melosys-muninn-q2`.
   Each chat message is deleted after 90 days; see "Chat-text retention" below.
-- **Two tool servers, the fag wiki search and the code tools.** No huginn on
-  nais, so the bot's sources are the fag wiki above and the public repos
-  melosys-yggdrasil indexes, and its persona says so. See
-  `bot-folder-notes.md` §4 and `yggdrasil.md`.
+- **Three tool servers: the fag wiki search, the code tools and the Jira
+  search.** No huginn on nais, so the bot's sources are the fag wiki above, the
+  public repos melosys-yggdrasil indexes and the issues in melosys-jira-sok, and
+  its persona says so. See `bot-folder-notes.md` §4, `yggdrasil.md` and
+  `jira-sok.md`.
 - **One replica.** A correctness constraint, not capacity. The rollout is
   surge-first: during a deploy two pods run while the new one boots, and both
   serve for a few seconds. See the comment in `nais/app.yaml`.
