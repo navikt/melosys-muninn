@@ -159,7 +159,7 @@ describe("et nummer som er sluppet gjennom publiseringen", () => {
     ["i en kodet lenke", `https://eksempel.no/?q=%22${FNR}%22`, SKJULT_LINJE],
   ])("%s blir borte fra begge verktøyene, uten å stå i loggen", async (_, skrevet, erstattet) => {
     const { linjer, logg } = logger();
-    const ix = lesIndeks(JSON.stringify(filMed([sak(1, { tittel: `Oppdiktet ${skrevet.replace("\n", " ")}`, tekst: `Gjelder trekkspill\n${skrevet}` })])), logg);
+    const ix = lesIndeks(JSON.stringify(filMed([sak(1, { tittel: `Oppdiktet ${skrevet.replaceAll("\n", " ")}`, tekst: `Gjelder trekkspill\n${skrevet}` })])), logg);
     const lest = (await verktøy("jira_les", { sak: "MELOSYS-1" }, ix)).content[0]!.text;
     expect(lest).toEndWith(`Gjelder trekkspill\n${erstattet}`);
     const søkt = (await verktøy("jira_sok", { tekst: "trekkspill" }, ix)).content[0]!.text;

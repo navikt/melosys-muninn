@@ -263,6 +263,7 @@ describe("harIdentnummer", () => {
   ])("et tidsstempel i en logg er ikke et nummer: %s", (_, skriv) => {
     const rader = Array.from({ length: 3000 }, (_, i) => `${skriv(new Date(Date.UTC(2020, 0, 1) + i * 71_234_561).toISOString())} INFO oppdiktet`);
     expect(rader.filter(harIdentnummer)).toEqual([]);
+    expect(harIdentnummer(rader.join("\n"))).toBe(false);
     const bak = [" - app - INFO", '"', ")", ",", ".", " |", "]", ": ", '","nivå":1', ""];
     expect(rader.flatMap((r) => bak.map((b) => r.replace(" INFO oppdiktet", b))).filter(harIdentnummer)).toEqual([]);
   });
@@ -271,8 +272,8 @@ describe("harIdentnummer", () => {
     const n = lagNummer("150385");
     const del = (...lengder: number[]) => (skille: string) => { let i = 0; return [...lengder.map((l) => n.slice(i, (i += l))), n.slice(i)].join(skille); };
     // Et tidsstempel som selv ligner et nummer, behandles for seg. Dag og time prøves til det finnes ett som ender på `slutt`, fra sekundene.
-    const ligner = (slutt: string) => {
-      for (let i = 0; i < 5000; i++) {
+    const ligner = (slutt: string, fra = 0) => {
+      for (let i = fra; i < fra + 5000; i++) {
         const t = new Date(Date.UTC(2020, 0, 1) + i * 71_234_561).toISOString().replace("T", " ").slice(0, 17) + slutt;
         if (skannJson(t).some((f) => !f.ident)) return t;
       }
@@ -289,12 +290,20 @@ describe("harIdentnummer", () => {
       ["fra brøken og over i det som ligner en tidssone", `${ligner(`12.${n.slice(0, 3)}-${n.slice(3, 7)}`)}-${n.slice(7)}`],
     );
     rader.push(["fra sekundene", `${ligner(`${n.slice(0, 2)}.${n.slice(2, 5)}`)} | ${n.slice(5)}`]);
-    // Et nummer som slutter i året til tidsstempelet.
-    const t = ligner("12.345");
-    const år = t.slice(0, 4);
-    const slutt = Array.from({ length: 1000 }, (_, i) => `${String((i % 28) + 1).padStart(2, "0")}03${(i % 90) + 10}`)
-      .map((dato) => lagNummer(dato, Number(`5${år.slice(0, 2)}`))).find((m) => m.endsWith(år));
-    rader.push(["foran og inn i året", `${slutt!.slice(0, 7)} | ${t}`]);
+    // Et nummer som slutter i året, måneden eller dagen til tidsstempelet, og som skanneren finner når datoen står alene.
+    for (const sifre of [4, 6, 8]) {
+      let funnet: string | undefined;
+      for (let fra = 0; !funnet && fra < 5000; fra += 50) {
+        const t = ligner("12.345", fra);
+        const slutt = t.slice(0, 10).replaceAll("-", "").slice(0, sifre);
+        const plass = 11 - sifre;
+        // 487 sprer prøvene over dagene når det er for mange til å prøve alle.
+        const start = Array.from({ length: Math.min(10 ** plass, 20_000) }, (_, i) => String(i * (sifre === 4 ? 487 : 1)).padStart(plass, "0"))
+          .find((a) => erIdentnummer(a + slutt) && skannJson(`${a} | ${t.slice(0, 10)}`).some((f) => !f.ident));
+        if (start) funnet = `${start} | ${t}`;
+      }
+      rader.push([`foran og inn i datoen, ${sifre} sifre`, funnet!]);
+    }
     expect(ikkeFunnet(rader)).toEqual([]);
   });
 

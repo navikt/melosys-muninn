@@ -26,8 +26,8 @@ What stops the upload:
   text. A long id that happens to have a valid date and check digits stops it
   too. So can a log line where other numbers follow the time stamp, such as a
   status and a duration (`200 12ms`) or a process id: up to 8 in 100 of them do.
-  Of time stamps with 5, 7 or 9 decimals and nothing after them, up to 4 in 100
-  do.
+  A number before the time stamp can do the same, and so can a time stamp alone
+  when it has 5, 7 or 9 decimals or a space before the time zone.
 
   The birth date can be written with a two-digit year (day, month, year) or a
   full year (day or year first), with or without separators. Between it and the
@@ -130,8 +130,9 @@ kubectl --context prod-gcp -n teammelosys logs deploy/melosys-jira-sok -c melosy
 After your change there must be a line with `Lastet Jira-filen` and the number of
 issues the script printed, or with `Det ligger ingen Jira-fil i bøtta` when you
 deleted the file. `Fikk ikke hentet Jira-filen` means that the app got no usable
-file, and `grunn` says why: no access to the bucket, or a file it cannot use,
-which must be published again. The app then keeps the old issues for about an
+file, and `grunn` says why. An unusable file (`filen er …`) must be published
+again, and `bøtta svarte 403` means no access. A time-out or an error from Google
+passes by itself. The app then keeps the old issues for about an
 hour and tries again every minute or so. After that it drops them all, until it
 gets a file. No alert is sent.
 
