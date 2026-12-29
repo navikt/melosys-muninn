@@ -18,6 +18,7 @@ const rå = les("bots", "melosys", "CLAUDE.md");
 const flat = (t: string) => t.replace(/\s+/g, " ");
 const persona = flat(rå);
 const del = (fra: string, til: string) => flat(rå.slice(rå.indexOf(fra), rå.indexOf(til)));
+const fagdel = del("## Slik bruker du fagwikien", "## Slik bruker du kodeverktøyene");
 const jiradel = del("## Slik bruker du Jira", "## Når verktøyet ikke virker");
 const feildel = del("Jira har også sin egen regel.", "## Hvordan du skal oppføre deg når du ikke vet");
 
@@ -61,7 +62,8 @@ describe("bots/melosys/CLAUDE.md: Jira", () => {
     expect(feildel).toContain("si at **du ikke fikk slått opp i Jira akkurat nå**");
     expect(feildel).toContain("Prøv ikke Jira flere ganger i det svaret.");
     // Uten grensen lette boten i opptil 100 sekunder etter noe som bare står i Jira.
-    expect(feildel).toContain("søk høyst to ganger i fagwikien og ikke i koden");
+    expect(feildel).toContain("søk høyst to ganger i fagwikien, også om reglene over ber om flere ordformer, og ikke i koden");
+    expect(fagdel).toContain("Er Jira nede, søker du høyst to ganger i fagwikien; se «Når verktøyet ikke virker».");
   });
 
   // Et kall til Jira gjør at muninn ikke sjekker svaret mot fagwikien.
@@ -69,12 +71,37 @@ describe("bots/melosys/CLAUDE.md: Jira", () => {
     expect(jiradel).toContain("Spør noen hvordan noe virker eller hva regelen er, bruker du fagwikien og ikke Jira.");
   });
 
+  test("spørsmål om en sak, om hvorfor, om planer og om kjente feil går til Jira", () => {
+    expect(jiradel).toContain(
+      "Bruk Jira når spørsmålet gjelder en bestemt sak (et MELOSYS-nummer), hvorfor noe ble laget eller endret, hva som ble bestemt, hva som er planlagt, eller om en feil er kjent.",
+    );
+    expect(fagdel).toContain("Spør noen om en Jira-sak eller om historien bak noe, gå rett til «Slik bruker du Jira».");
+    expect(fagdel).toContain("- **Spørsmålet gjelder en Jira-sak eller historien bak noe**: da gjelder «Slik bruker du Jira»");
+  });
+
+  test("boten sender ingen til Jira før den har søkt der selv", () => {
+    expect(fagdel).toContain("Finner du ikke noe etter søk med flere ordformer, søk i Jira. Finner du det ikke der heller, si at **fagwikien ikke dekker dette**");
+    expect(jiradel).toContain("Søk også i fagwikien, som er delvis skrevet fra Jira.");
+  });
+
+  test("lenker til sakene, og et MELOSYS-nummer kan komme fra Jira", () => {
+    expect(jiradel).toContain("**Avslutt med lenkene** til sakene du brukte, under «Kilder»");
+    expect(jiradel).toContain("Adressen er den verktøyet ga for saken, tegn for tegn.");
+    expect(persona).toMatch(/Et saksnummer \(også et MELOSYS-nummer\)[^.]*eller i et svar fra Jira- eller kodeverktøyene i dette svaret/);
+  });
+
+  test("et forslag er ikke en beslutning, og «Ferdig» er ikke alltid i produksjon", () => {
+    expect(jiradel).toContain("**Skill mellom forslag, beslutning og ferdig arbeid.**");
+    expect(jiradel).toContain("«Ferdig» betyr ikke alltid at det er i produksjon.");
+  });
+
   test("et utdrag er ikke nok: saken leses før boten svarer på innholdet", () => {
     expect(jiradel).toContain("**Les saken med `jira_les` før du svarer på noe om innholdet.**");
   });
 
-  test("sier status, når saken ble endret, og datoen for kopien", () => {
+  test("sier status, når saken ble endret og datoen for kopien, og gjetter ikke hvem en kode er", () => {
     expect(jiradel).toContain("Si hvilken status saken har, og når den sist ble endret.");
+    expect(jiradel).toContain("Ikke gjett hvem det er.");
     expect(jiradel).toContain("**Si hvor fersk kopien er**, med datoen fra verktøyets svar.");
     expect(svar("jira_les", { sak: "MELOSYS-1" })).toContain(`Kopien av Jira har endringer til og med ${sak.endret}.`);
   });
@@ -94,7 +121,8 @@ describe("bots/melosys/CLAUDE.md: Jira", () => {
   });
 
   test("ingen setning sier at boten ikke har Jira", () => {
-    expect(persona).not.toMatch(/Ingen Jira\b/i);
+    for (const s of persona.split(/(?<=[.:])\s/).filter((s) => /\bJira\b/.test(s)))
+      expect(s, s).not.toMatch(/\bingen Jira\b|\bikke (har )?tilgang til\b|\bhar ikke Jira\b|\bkan ikke (søke|slå opp|lese) i Jira\b/i);
     expect(persona).toContain("Du har **tre verktøysett**");
   });
 });
