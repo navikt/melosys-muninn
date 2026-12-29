@@ -1,7 +1,7 @@
 /**
  * Holder indeksen lik filen i bøtta. En ny fil leses ferdig og sjekkes før den
  * tar over. Er filen slettet, slutter søket å svare. Ved alle andre feil brukes
- * den forrige indeksen videre, men ikke lenger enn en time.
+ * den forrige indeksen videre, men ikke stort lenger enn en time.
  */
 import { JIRA_OBJEKT, lesJiraFil, MAKS_FIL_BYTE } from "./jira-fil.ts";
 import { type Indeks, lagIndeks } from "./jira-sok-indeks.ts";
@@ -50,6 +50,8 @@ export class Kilde {
   forsøkt = false;
   #generasjon: string | null = null;
   #sistLest = 0;
+  /** Hvordan forrige forsøk gikk, så loggen sier fra når noe endrer seg. */
+  #forrige: "fil" | "ingen fil" | "feil" | null = null;
   constructor(private readonly valg: Kildevalg) {}
 
   /** Ser etter en ny fil. Svarer med hvor lenge det er til neste gang. */
@@ -59,6 +61,7 @@ export class Kilde {
       this.#sistLest = Date.now();
       return INTERVALL_MS;
     } catch (e) {
+      this.#forrige = "feil";
       if (Date.now() - this.#sistLest > MAKS_UTEN_LESING_MS) this.#tøm();
       // Meldingene er skrevet her og i lesJiraFil, eller kommer fra fetch, og har ikke innhold fra filen.
       this.valg.logg("warn", "Fikk ikke hentet Jira-filen", { grunn: (e as Error).message, bruker_forrige: this.indeks !== null });
@@ -81,14 +84,19 @@ export class Kilde {
 
     const om = await this.#get(`${bøtte}/o/${JIRA_OBJEKT}?fields=generation,size`, 30_000, hode);
     if (om.status === 404) {
-      if (this.indeks || !this.forsøkt) this.valg.logg("info", "Det ligger ingen Jira-fil i bøtta");
+      if (this.#forrige !== "ingen fil") this.valg.logg("info", "Det ligger ingen Jira-fil i bøtta");
+      this.#forrige = "ingen fil";
       this.#tøm();
       return;
     }
     if (!om.ok) throw new Error(`filen svarte ${om.status}`);
     const { generation, size } = (await om.json()) as { generation?: unknown; size?: unknown };
     if (typeof generation !== "string" || !/^\d+$/.test(generation)) throw new Error("filen har ingen generasjon");
-    if (generation === this.#generasjon) return;
+    if (generation === this.#generasjon) {
+      if (this.#forrige === "feil") this.valg.logg("info", "Får lest bøtta igjen, og filen er den samme", { generasjon: generation });
+      this.#forrige = "fil";
+      return;
+    }
     if (!(Number(size) <= MAKS_FIL_BYTE)) throw new Error("filen er for stor");
 
     const innhold = await this.#get(`${bøtte}/o/${JIRA_OBJEKT}?alt=media&generation=${generation}`, 120_000, hode);
@@ -96,6 +104,7 @@ export class Kilde {
     const indeks = lesIndeks(await innhold.text(), this.valg.logg);
     this.indeks = indeks;
     this.#generasjon = generation;
+    this.#forrige = "fil";
     this.valg.logg("info", "Lastet Jira-filen", { saker: indeks.saker.length, siste_endring: indeks.sisteEndring, generasjon: generation });
   }
 

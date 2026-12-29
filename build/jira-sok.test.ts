@@ -427,6 +427,50 @@ describe("filen i bøtta", () => {
     }
   });
 
+  test("loggen sier fra hver gang tilstanden endrer seg, og bare da", async () => {
+    expect(MAKS_UTEN_LESING_MS).toBe(3_600_000);
+    const start = Date.now();
+    const utfall = {
+      "samme fil": () => ({}), "ny fil": (n: number) => ({ generasjon: String(100 + n) }),
+      "ingen fil": () => ({ generasjon: null }), "feil": () => ({ status: 403 }),
+    };
+    const [LASTET, INGEN, IGJEN, FEIL] = ["Lastet Jira-filen", "Det ligger ingen Jira-fil i bøtta", "Får lest bøtta igjen, og filen er den samme", "Fikk ikke hentet Jira-filen"];
+    const tabell: Record<string, { før: (keyof typeof utfall)[]; pause?: number; linjer: Partial<Record<keyof typeof utfall, string[]>> }> = {
+      "ingen": { før: [], linjer: { "ny fil": [LASTET], "ingen fil": [INGEN], "feil": [FEIL] } },
+      "fil": { før: ["samme fil"], linjer: { "samme fil": [], "ny fil": [LASTET], "ingen fil": [INGEN], "feil": [FEIL] } },
+      "fil etter ingen fil": { før: ["ingen fil", "samme fil"], linjer: { "samme fil": [], "ingen fil": [INGEN] } },
+      "fil etter feil": { før: ["samme fil", "feil", "samme fil"], linjer: { "samme fil": [], "ingen fil": [INGEN] } },
+      "ingen fil": { før: ["ingen fil"], linjer: { "ny fil": [LASTET], "ingen fil": [], "feil": [FEIL] } },
+      "feil ved første forsøk": { før: ["feil"], linjer: { "ny fil": [LASTET], "ingen fil": [INGEN], "feil": [FEIL] } },
+      "feil etter ingen fil": { før: ["ingen fil", "feil"], linjer: { "ny fil": [LASTET], "ingen fil": [INGEN], "feil": [FEIL] } },
+      "feil, og søket står": { før: ["samme fil", "feil"], linjer: { "samme fil": [IGJEN], "ny fil": [LASTET], "ingen fil": [INGEN], "feil": [FEIL] } },
+      "feil, og søket er tømt": { før: ["samme fil", "feil"], pause: MAKS_UTEN_LESING_MS + 1, linjer: { "samme fil": [LASTET], "ny fil": [LASTET], "ingen fil": [INGEN], "feil": [FEIL] } },
+    };
+    try {
+      for (const [navn, { før, pause = 0, linjer: ventet }] of Object.entries(tabell)) {
+        const fått: typeof ventet = {};
+        for (const nå of Object.keys(ventet) as (keyof typeof utfall)[]) {
+          setSystemTime(start);
+          const { g, kilde, linjer } = google();
+          const steg = async (u: keyof typeof utfall, n: number) => {
+            Object.assign(g, { generasjon: "1", status: 200 }, utfall[u](n));
+            await kilde.sjekk();
+          };
+          for (const [i, u] of før.entries()) {
+            if (i > 0) setSystemTime(start + pause);
+            await steg(u, i);
+          }
+          const antall = linjer.length;
+          await steg(nå, 9);
+          fått[nå] = linjer.slice(antall).map((l) => l.melding);
+        }
+        expect([navn, fått]).toEqual([navn, ventet]);
+      }
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("en fil som ikke lot seg lese, leses på nytt neste gang selv om den ikke er byttet", async () => {
     const { g, kilde } = google();
     await kilde.sjekk();

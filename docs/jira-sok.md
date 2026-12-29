@@ -85,7 +85,7 @@ image as the other apps.
   has the issue key, never the number.
 - **A new file is picked up within ten minutes.** The index is built in memory
   and takes over when it is complete. If the new file cannot be read, the old
-  index stays for up to an hour, and the app tries again every minute.
+  index stays for about an hour, and the app tries again every minute or so.
 - **The log never has the questions or the text of an issue.**
 
 The search is by words, not by meaning: BM25 with the title weighted, a light
@@ -129,10 +129,11 @@ kubectl --context prod-gcp -n teammelosys logs deploy/melosys-jira-sok -c melosy
 
 After your change there must be a line with `Lastet Jira-filen` and the number of
 issues the script printed, or with `Det ligger ingen Jira-fil i bøtta` when you
-deleted the file. `Fikk ikke hentet Jira-filen` means that the app cannot read the
-bucket. It then keeps the old issues for up to an hour while it tries again every
-minute. After that it drops them all, until it can read the bucket. No alert is
-sent.
+deleted the file. `Fikk ikke hentet Jira-filen` means that the app got no usable
+file, and `grunn` says why: no access to the bucket, or a file it cannot use,
+which must be published again. The app then keeps the old issues for about an
+hour and tries again every minute or so. After that it drops them all, until it
+gets a file. No alert is sent.
 
 ### First deploy
 
