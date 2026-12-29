@@ -10,7 +10,7 @@ import path from "node:path";
 import type { Sak } from "../build/jira-fil.ts";
 import { MASKE } from "../build/identnummer.ts";
 import { lagIndeks } from "../build/jira-sok-indeks.ts";
-import { IKKE_LASTET, kallVerktøy, VERKTØY } from "../build/jira-sok-kjerne.ts";
+import { IKKE_LASTET, kallVerktøy, SKJULT_LINJE, SKJULT_SVAR, svarPåMelding, VERKTØY } from "../build/jira-sok-kjerne.ts";
 
 const rot = path.join(import.meta.dir, "..");
 const les = (...del: string[]) => readFileSync(path.join(rot, ...del), "utf8");
@@ -79,9 +79,18 @@ describe("bots/melosys/CLAUDE.md: Jira", () => {
     expect(svar("jira_les", { sak: "MELOSYS-1" })).toContain(`Kopien av Jira har endringer til og med ${sak.endret}.`);
   });
 
-  test("opplysninger om en person i en sak gjengis ikke, og skjulte numre forblir skjult", () => {
-    expect(jiradel).toContain(`Et nummer som er skjult («${MASKE}»), skal være skjult.`);
+  // Lenketeksten er ellers tittelen på saken, og appen skjuler bare numre, ikke navn.
+  test("opplysninger om en person gjengis ikke, heller ikke fra tittelen", () => {
     expect(jiradel).toContain("Gjengi aldri opplysninger om en enkeltperson fra en sak");
+    expect(jiradel).toContain("Står det noe om en enkeltperson i tittelen, er lenketeksten bare saksnummeret.");
+  });
+
+  test("siterer det appen skriver når noe er skjult eller kuttet", () => {
+    const lang = lagIndeks({ versjon: 1, sisteEndring: sak.endret, saker: [{ ...sak, tekst: "trekkspill ".repeat(4000) }] });
+    const kall = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "jira_les", arguments: { sak: sak.sak } } };
+    const kuttet = (svarPåMelding(kall, lang, () => {}) as unknown as { result: { content: { text: string }[] } }).result.content[0]!.text.split("\n").at(-1)!;
+    expect(kuttet).toMatch(/kuttet/);
+    for (const t of [MASKE, SKJULT_LINJE, SKJULT_SVAR, kuttet]) expect(jiradel).toContain(`«${t}»`);
   });
 
   test("ingen setning sier at boten ikke har Jira", () => {
