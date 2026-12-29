@@ -40,7 +40,8 @@ holds code that runs in production. It contains:
   all copied into the muninn image, and the step-zero echo server
   (`build/echo/server.ts`), the stub's whole image;
 - in `scripts/`, the wiki publishing script (`scripts/publiser-felles-wiki.ts`,
-  also copied into the muninn image), the deploy helper `scripts/deploy.sh`,
+  also copied into the muninn image), the Jira publishing script
+  (`scripts/publiser-jira.ts`), the deploy helper `scripts/deploy.sh`,
   and tests;
 - five GitHub Actions workflows: `deploy.yml`, `deploy-yggdrasil.yml`,
   `step-zero.yml`, `fnr-guard.yml` and `trivy-vakt.yml`.
