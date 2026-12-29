@@ -1,6 +1,7 @@
 # Drift og feilsøking
 
-Repoet deployer to apper: `melosys-muninn` (chatten og wikiene) og `melosys-yggdrasil` (kodesøket boten bruker).
+Repoet deployer tre apper: `melosys-muninn` (chatten og wikiene), `melosys-yggdrasil` (kodesøket boten bruker) og
+`melosys-jira-sok` (søket i teamets Jira-saker).
 
 - **Appen virker ikke?** Les [det første avsnittet](#appen-virker-ikke).
 - **Kjøringen er rød?** Les [om røde kjøringer](#kjøringen-er-rød).
@@ -30,6 +31,9 @@ tilbakerulling. Velg først hva som passer:
   merker fra de siste 30 dagene på `/answer-checks`.
 - **Bare yggdrasil er nede:** la den være nede. Chatten og wikiene virker uten, og boten har beskjed om å si at den
   ikke kan slå opp kode. Etter en deploy kan den bygge indeksen på nytt. Det kan ta halvannen time.
+- **Bare Jira-søket er nede:** la det være nede. Alt annet virker uten.
+- **Boten viser noe fra Jira som ikke skulle vært der:** slett filen med kommandoen under [Taking issues
+  out](jira-sok.md#taking-issues-out). Søket slutter å svare innen ti minutter, uten deploy.
 
 En tilbakerulling bygger bildet på nytt og skanner det mot dagens liste over sårbarheter. Den kan derfor bli rød på en
 SHA som var grønn sist.
@@ -44,6 +48,8 @@ seg](db-setup.md#migrations-while-the-old-pod-writes). Sjekk at ingen annen depl
 1. Åpne [deploy](https://github.com/navikt/melosys-muninn/actions/workflows/deploy.yml) (muninn) eller
    [deploy-yggdrasil](https://github.com/navikt/melosys-muninn/actions/workflows/deploy-yggdrasil.yml).
 2. Trykk **Run workflow**. La grenen stå på `main`, lim inn SHA-en, og la `prod-gcp` stå.
+   Jira-søket har ingen SHA å velge: [deploy-jira-sok](https://github.com/navikt/melosys-muninn/actions/workflows/deploy-jira-sok.yml)
+   deployer det som ligger på `main`.
 3. Blir kjøringen grønn, still boten et spørsmål på <https://melosys-muninn.ansatt.nav.no/chat>.
 
 **Fra terminalen (bare muninn).** Du trenger en klone av repoet, `gh` (innlogget), `git`, `jq`, `shasum`, `kubectl`

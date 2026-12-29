@@ -74,6 +74,9 @@ export function tilSak(d: Dokument, lesKilde: (id: string) => string): Sak | nul
   };
 }
 
+/** For å kjenne igjen en tittel som er skrevet med andre mellomrom eller store bokstaver. */
+const likt = (t: string) => t.replace(/\s+/g, " ").toLowerCase();
+
 /** Sakene uten de i `uten`. En epic som er tatt ut, etterlater bare nøkkelen i sakene under den. */
 export function utelat(saker: Sak[], uten: Set<string>): Sak[] {
   return saker.filter((s) => !uten.has(s.sak)).map((s) => {
@@ -232,8 +235,9 @@ export function kjør(argv: string[], o: Omgivelser, minstSaker = MINST_SAKER): 
   }
   o.ut(`${fil.saker.length} saker, ${(bytes.length / 1e6).toFixed(1)} MB, siste endring ${fil.sisteEndring}. ${lest.utelatt} dokumenter uten MELOSYS-nøkkel er utelatt.`);
   for (const u of valg.uten) {
-    const { tittel } = lest.saker.find((s) => s.sak === u)!;
-    const rest = fil.saker.filter((s) => s.tekst.includes(tittel) || s.tittel.includes(tittel)).map((s) => s.sak);
+    // Epicen kan ha hatt et annet navn da sakene under den ble hentet.
+    const titler = lest.saker.flatMap((s) => (s.sak === u ? [s.tittel] : s.epic === u && s.epicTittel !== null ? [s.epicTittel] : [])).map(likt);
+    const rest = fil.saker.filter((s) => titler.some((x) => likt(s.tekst).includes(x))).map((s) => s.sak);
     o.ut(`Utelatt med --uten: ${u}.${rest.length > 0 ? ` Tittelen står fortsatt i ${rest.join(", ")}.` : ""}`);
   }
 

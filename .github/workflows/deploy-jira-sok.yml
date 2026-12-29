@@ -1,0 +1,223 @@
+name: deploy-jira-sok
+
+# Builds melosys-jira-sok from THIS repo's main with build/Dockerfile.jira-sok,
+# pushes it to the team's GAR, checks and scans the pushed digest, and deploys
+# that digest to prod-gcp. It never touches the Jira issues: they are in a
+# bucket, uploaded by scripts/publiser-jira.ts (docs/jira-sok.md).
+#
+# The guards follow deploy.yml's, which carries their history
+# (docs/pipeline-guards.md): dispatch only, no placeholder in the vars file,
+# every check on the pushed digest, and the same Trivy gate with its own
+# exception list. There is no ref to choose: the code is in this repo, and a
+# rollback is a revert.
+#
+# `workflow_dispatch` ONLY. A pull request from a fork therefore can never run
+# this and never sees a secret. Do not add a `pull_request` trigger.
+
+on:
+  workflow_dispatch:
+    inputs:
+      cluster:
+        description: "nais cluster"
+        required: true
+        default: prod-gcp
+        type: choice
+        options: [prod-gcp]
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  # Pinned by digest: the scanner decides whether a deploy happens. The same
+  # pin as deploy.yml.
+  TRIVY_IMAGE: aquasec/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    # Trivy's own timeout is 15 min and nais/deploy waits up to 10 min.
+    timeout-minutes: 45
+    steps:
+      # A run can be dispatched from any branch, and that branch's code would be
+      # the image.
+      - name: Only main is deployed
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          [ "$REF" = "refs/heads/main" ] || { echo "::error::this deploys main, not $REF"; exit 1; }
+
+      - name: Check out this repo
+        uses: actions/checkout@v7
+        with:
+          path: deploy
+
+      - name: No placeholder survives in the vars file
+        run: |
+          jq -e -s 'length == 1 and (.[0] | type == "object")' deploy/nais/jira-sok/vars.json > /dev/null || {
+            echo "::error::nais/jira-sok/vars.json is not exactly one JSON object"; exit 1
+          }
+          UNFILLED=$(jq -r '
+            to_entries
+            | map(select(.key | startswith("_") | not))
+            | map(select(.value | tostring | test("REPLACE_ME")))
+            | map(.key) | join(", ")
+          ' deploy/nais/jira-sok/vars.json)
+          if [ -n "$UNFILLED" ]; then
+            echo "::error::nais/jira-sok/vars.json still has placeholders: $UNFILLED"; exit 1
+          fi
+
+      - name: The vars have a usable shape
+        run: |
+          BAD=$(jq -r '
+            . as $doc
+            | ["app_name", "namespace", "team", "jira_bucket", "project_number"]
+            | map(select(
+                ($doc[.] | type) != "string"
+                or $doc[.] == "null"
+                or ($doc[.] | test("\\A[a-z0-9]([a-z0-9-]*[a-z0-9])?\\z") | not)
+              ))
+            | join(", ")
+          ' deploy/nais/jira-sok/vars.json)
+          if [ -n "$BAD" ]; then
+            echo "::error::not a usable value in nais/jira-sok/vars.json: $BAD — expected lowercase letters, digits and inner hyphens only"; exit 1
+          fi
+          TEAM=$(jq -r '.team' deploy/nais/jira-sok/vars.json)
+          echo "TEAM=$TEAM" >> "$GITHUB_ENV"
+
+      # ONE build, and it pushes. Every check below runs against the pushed
+      # digest, and the deploy uses that same reference. `dockerfile` is
+      # relative to the workspace; the base image is digest-pinned inside it.
+      - name: Build and push the image
+        id: docker-push
+        uses: nais/docker-build-push@v1
+        with:
+          team: ${{ env.TEAM }}
+          docker_context: ./deploy
+          dockerfile: deploy/build/Dockerfile.jira-sok
+          image_suffix: jira-sok
+          tag: jira-sok-${{ github.sha }}
+          salsa: true
+
+      - name: Pull the pushed image by digest
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: |
+          case "$IMG" in
+            *@sha256:*) ;;
+            *) echo "::error::the push produced no digest reference: '$IMG'"; exit 1 ;;
+          esac
+          docker pull "$IMG" || { echo "::error::could not pull $IMG back from GAR"; exit 1; }
+
+      # The runtime has NO SHELL. A shell or curl appearing means the image
+      # stopped being the DHI base.
+      - name: The image carries no shell or curl
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: |
+          rc=0
+          FOUND=$(docker run --rm --entrypoint bun "$IMG" -e '
+            const fs = require("fs");
+            const dirs = (process.env.PATH ?? "").split(":");
+            const found = ["sh", "bash", "curl"]
+              .filter((b) => dirs.some((d) => fs.existsSync(`${d}/${b}`)));
+            if (found.length) { console.log(found.join(" ")); process.exit(1); }
+          ') || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            [ -n "$FOUND" ] && { echo "::error::the image carries: $FOUND"; exit 1; }
+            echo "::error::could not run bun in $IMG (exit $rc)"; exit 1
+          fi
+
+      # As the image's own user (65532) and WITHOUT --read-only, so this tests
+      # ownership, not the pod's filesystem flag.
+      - name: The app user cannot write under /app
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: |
+          rc=0
+          OUT=$(docker run --rm --entrypoint bun "$IMG" -e '
+            const fs = require("fs");
+            const writable = [];
+            const walk = (p) => {
+              try { fs.accessSync(p, fs.constants.W_OK); writable.push(p); } catch {}
+              if (fs.lstatSync(p).isDirectory()) for (const e of fs.readdirSync(p)) walk(`${p}/${e}`);
+            };
+            walk("/app");
+            if (writable.length) { console.log(`${writable.length} writable, e.g. ${writable.slice(0, 5).join(" ")}`); process.exit(1); }
+          ') || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            [ -n "$OUT" ] && { echo "::error::the app user can write under /app: $OUT"; exit 1; }
+            echo "::error::could not run bun in $IMG (exit $rc)"; exit 1
+          fi
+
+      # The server itself in the pushed artifact, under the pod's constraints: a
+      # read-only root filesystem, /tmp as the only writable path, UID 1069 with
+      # no passwd entry, and no network. It searches a made-up issue.
+      - name: The server answers in the image
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: deploy/scripts/jira-sok-bildesjekk.sh "$IMG"
+
+      # deploy.yml's gate with this image's own exception list. Stops on ANY
+      # Critical and on a High with a fixed version, unless an unexpired entry
+      # of build/trivy-unntak-jira-sok.json names the (CVE, package) pair; a
+      # Critical is never exempt. Tested by
+      # scripts/deploy-trivy-unntak-vakt.test.ts, which runs this body.
+      - name: Scan the pushed image; stop on Critical and fixable High
+        env:
+          IMG: ${{ steps.docker-push.outputs.image }}
+        run: |
+          DIR="$RUNNER_TEMP/trivy"
+          mkdir -p "$DIR/cache" || { echo "::error::could not create $DIR"; exit 1; }
+          docker save "$IMG" -o "$DIR/image.tar" || { echo "::error::could not export $IMG for scanning"; exit 1; }
+          docker run --rm -v "$DIR:/work" -v "$DIR/cache:/root/.cache" "$TRIVY_IMAGE" \
+            image --input /work/image.tar --scanners vuln --format json --output /work/report.json --timeout 15m || {
+            echo "::error::trivy failed — no report, so no deploy"; exit 1
+          }
+          docker run --rm -v "$DIR/cache:/root/.cache" "$TRIVY_IMAGE" version --format json > "$DIR/version.json" || {
+            echo "::error::could not read trivy's database metadata"; exit 1
+          }
+          jq -r '"trivy \(.Version), vulnerability DB updated \(.VulnerabilityDB.UpdatedAt)"' "$DIR/version.json"
+
+          jq -e -s 'length == 1 and (.[0].Metadata.OS.Family // "" | length > 0) and (.[0].Results // [] | length > 0)' "$DIR/report.json" > /dev/null || {
+            echo "::error::the trivy report is empty or detected no OS — refusing to treat it as clean"; exit 1
+          }
+          jq -r '.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or .Severity == "HIGH")
+                 | [.Severity, .PkgName, .InstalledVersion, .VulnerabilityID, (.FixedVersion // "" | if . == "" then "no fix" else . end)] | @tsv' \
+            "$DIR/report.json"
+          EVAL=$(jq -c --arg today "$(date -u +%F)" --slurpfile unntak deploy/build/trivy-unntak-jira-sok.json \
+                 -f deploy/build/trivy-vurdering.jq "$DIR/report.json") || {
+            echo "::error::could not evaluate the trivy report against deploy/build/trivy-unntak-jira-sok.json — is the list missing or not valid JSON?"; exit 1
+          }
+          PROBLEMS=$(printf '%s' "$EVAL" | jq -r '.problems[]') || { echo "::error::could not read the evaluation"; exit 1; }
+          if [ -n "$PROBLEMS" ]; then
+            printf '%s\n' "$PROBLEMS" | while IFS= read -r p; do echo "::error::deploy/build/trivy-unntak-jira-sok.json: $p"; done
+            exit 1
+          fi
+          printf '%s' "$EVAL" | jq -r '.accepted[]' || { echo "::error::could not read the evaluation"; exit 1; }
+          BLOCKING=$(printf '%s' "$EVAL" | jq -er '.blocking') || { echo "::error::could not read the evaluation"; exit 1; }
+          if [ "$BLOCKING" -ne 0 ]; then
+            echo "::error::$BLOCKING Critical or fixable High finding(s) in $IMG — not deploying"; exit 1
+          fi
+          echo "no Critical and no fixable High in $IMG"
+
+      - name: Keep the scan report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-jira-sok-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/trivy/report.json
+            ${{ runner.temp }}/trivy/version.json
+          if-no-files-found: ignore
+
+      - name: Deploy to nais
+        uses: nais/deploy/actions/deploy@v2
+        env:
+          CLUSTER: ${{ inputs.cluster }}
+          RESOURCE: deploy/nais/jira-sok/app.yaml,deploy/nais/jira-sok/varsler.yaml
+          VARS: deploy/nais/jira-sok/vars.json
+          # The same digest reference every check above pulled and scanned.
+          IMAGE: ${{ steps.docker-push.outputs.image }}
+          VAR: "jira_sok_ref=${{ github.sha }}"

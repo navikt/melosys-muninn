@@ -58,11 +58,12 @@ digest equals the upstream one. To move to a new DHI release:
 
 4. Update both `FROM` lines in the Dockerfile of the image you are moving and
    open a pull request. The deploy's scan decides whether the new base ships.
-   `build/Dockerfile.nais` (muninn) and `build/Dockerfile.yggdrasil`
-   (melosys-yggdrasil) pin the same mirror by their own digests, so a move
-   targets one file and one exception list (`build/trivy-unntak.json` or
-   `build/trivy-unntak-yggdrasil.json`); the other keeps its pins until it is
-   moved on purpose. The yggdrasil image is described in
+   `build/Dockerfile.nais` (muninn), `build/Dockerfile.yggdrasil`
+   (melosys-yggdrasil) and `build/Dockerfile.jira-sok` (melosys-jira-sok, one
+   `FROM` line) pin the same mirror by their own digests, so a move targets one
+   file and one exception list (`build/trivy-unntak.json`,
+   `build/trivy-unntak-yggdrasil.json` or `build/trivy-unntak-jira-sok.json`);
+   the others keep their pins until they are moved on purpose. The yggdrasil image is described in
    [yggdrasil.md](yggdrasil.md).
 5. If the new base carries the fix for every listed finding, empty that image's
    exception list and set `baseHarFiksene: true` for it in
@@ -108,7 +109,7 @@ On macOS, `sha256sum` is `/sbin/sha256sum`. A missing `scripts.start` makes `jq 
 
 ## The weekly scan
 
-`.github/workflows/trivy-vakt.yml` scans the deployed image of both apps every
+`.github/workflows/trivy-vakt.yml` scans the deployed image of every app every
 Monday with the gate's scanner, rules and exception lists. It opens one issue
 per app when the gate would now stop on that image, when an exception ends
 within 14 days or has ended, when it is uncertain which image runs, or when the

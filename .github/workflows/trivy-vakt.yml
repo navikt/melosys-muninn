@@ -61,6 +61,11 @@ jobs:
             image_name: melosys-muninn-yggdrasil
             vars: deploy/nais/yggdrasil/vars.json
             unntak: build/trivy-unntak-yggdrasil.json
+          - app: melosys-jira-sok
+            deploy_workflow: deploy-jira-sok.yml
+            image_name: melosys-muninn-jira-sok
+            vars: deploy/nais/jira-sok/vars.json
+            unntak: build/trivy-unntak-jira-sok.json
     env:
       APP: ${{ matrix.app }}
       UNNTAK: ${{ matrix.unntak }}

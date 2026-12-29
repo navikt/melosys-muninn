@@ -1,0 +1,20 @@
+# melosys-jira-sok on Docker Hardened Images (DHI) Bun, Debian 13. The build
+# context is this repo. The app has no dependencies, so there is no install and
+# no build stage: the image is the base and the source files below.
+#
+# Same DHI release as the two other images, pinned here by its own digest: a
+# move for this image edits THIS file only. See docs/runtime-image.md.
+FROM europe-north1-docker.pkg.dev/nais-management-233d/teammelosys/dhi-bun:1.4.2-debian13.7@sha256:be53b056dc651b7c83471e90fdb69c9614c83d5860e21b944df436bc6d86b5ba
+
+# Listed one by one, so a file nothing here imports does not ship.
+# scripts/deploy-jira-sok-vakt.test.ts compares the list with the imports.
+# COPY before WORKDIR: a WORKDIR created first is owned by the image user
+# (65532), so the app could write into /app. Created by COPY, /app is root's.
+COPY build/jira-sok.ts build/jira-sok-kjerne.ts build/jira-sok-indeks.ts build/jira-sok-hent.ts build/jira-fil.ts build/identnummer.ts build/wiki-sok-kjerne.ts /app/build/
+# The wikis' scanner for identity numbers lives in the publish script.
+COPY scripts/publiser-felles-wiki.ts /app/scripts/
+WORKDIR /app
+
+EXPOSE 8080
+
+ENTRYPOINT ["bun", "/app/build/jira-sok.ts"]

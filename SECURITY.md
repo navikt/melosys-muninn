@@ -21,13 +21,13 @@ but a hidden checksum in it gives a short list of findings away
 
 ## What is in scope
 
-This repository is the **deploy repository** for two applications, and it also
+This repository is the **deploy repository** for three applications, and it also
 holds code that runs in production. It contains:
 
-- three nais `Application` manifests, each with its own variables file:
+- four nais `Application` manifests, each with its own variables file:
   `nais/app.yaml` + `nais/vars.json` (melosys-muninn),
   `nais/yggdrasil/app.yaml` + `nais/yggdrasil/vars.json` (melosys-yggdrasil),
-  and `nais/step-zero/stub.yaml` + `nais/step-zero/vars-step-zero.json`, a
+  `nais/jira-sok/app.yaml` + `nais/jira-sok/vars.json` (melosys-jira-sok), and `nais/step-zero/stub.yaml` + `nais/step-zero/vars-step-zero.json`, a
   WebSocket echo stub that takes melosys-muninn's name and replaces the running
   app when `.github/workflows/step-zero.yml` is dispatched;
 - a schema-provisioning `Naisjob` and its `NetworkPolicy`
@@ -37,14 +37,17 @@ holds code that runs in production. It contains:
   in production**: the muninn container entrypoint (`build/nais-entrypoint.ts`),
   the fag wiki search MCP server (`build/wiki-sok.ts`, `build/wiki-sok-env.ts`,
   `build/wiki-sok-kjerne.ts`) and the answer scanner (`build/svar-skanner.ts`),
-  all copied into the muninn image, and the step-zero echo server
-  (`build/echo/server.ts`), the stub's whole image;
+  all copied into the muninn image; the Jira search server (`build/jira-sok*.ts`,
+  `build/jira-fil.ts`, `build/identnummer.ts`), which with the fag wiki search's
+  `build/wiki-sok-kjerne.ts` and the publishing script below is the whole of the
+  melosys-jira-sok image; and the step-zero echo server (`build/echo/server.ts`),
+  the stub's whole image;
 - in `scripts/`, the wiki publishing script (`scripts/publiser-felles-wiki.ts`,
-  also copied into the muninn image), the Jira publishing script
+  also copied into the muninn and melosys-jira-sok images), the Jira publishing script
   (`scripts/publiser-jira.ts`), the deploy helper `scripts/deploy.sh`,
   and tests;
-- five GitHub Actions workflows: `deploy.yml`, `deploy-yggdrasil.yml`,
-  `step-zero.yml`, `fnr-guard.yml` and `trivy-vakt.yml`.
+- six GitHub Actions workflows: `deploy.yml`, `deploy-yggdrasil.yml`,
+  `deploy-jira-sok.yml`, `step-zero.yml`, `fnr-guard.yml` and `trivy-vakt.yml`.
 
 muninn and yggdrasil themselves are built from their own public repositories.
 No ref is pinned in this repo: each deploy run is dispatched by hand with the
@@ -59,7 +62,8 @@ commit SHA before it builds:
   `YGGDRASIL_REPO` in `.github/workflows/deploy-yggdrasil.yml`
   (`RuneLind/yggdrasil`), at the `yggdrasil_ref` input, with nothing copied in.
 
-The step-zero echo image is built from `build/echo/` in this repo.
+The melosys-jira-sok image and the step-zero echo image are built from this
+repo alone.
 
 So a report about this repository is usually one of:
 
@@ -70,7 +74,8 @@ So a report about this repository is usually one of:
 - a supply-chain concern in the pipeline: how a dispatched muninn or yggdrasil
   ref is checked and resolved, the actions it uses, or what lands in the images,
 - a vulnerability in the code this repo holds: the entrypoint, the wiki search
-  server, the answer scanner, the publishing script or the echo server above.
+  server, the Jira search server, the answer scanner, the publishing scripts or
+  the echo server above.
 
 A vulnerability in muninn's or yggdrasil's own code belongs in that
 application's repository: `RuneLind/muninn` for melosys-muninn,
@@ -79,8 +84,8 @@ copies into an image belongs here, even when it runs inside muninn.
 
 ## What is deliberately *not* a secret here
 
-Everything in `nais/vars.json`, `nais/yggdrasil/vars.json` and
-`nais/step-zero/vars-step-zero.json` is infrastructure naming — app names,
+Everything in `nais/vars.json`, `nais/yggdrasil/vars.json`,
+`nais/jira-sok/vars.json` and `nais/step-zero/vars-step-zero.json` is infrastructure naming — app names,
 namespace, team, an ingress hostname, the Entra tenant, a group object id, a
 GCP project id and its project number, a region, Cloud SQL database names and
 tiers, GCS bucket names, and the name (not the content) of the admin secret.
@@ -89,7 +94,8 @@ group membership and GCP IAM, not by the obscurity of an identifier.
 
 There is **no model credential anywhere in this repo**. The muninn pod
 authenticates to Vertex AI with its own workload-identity service account;
-yggdrasil calls no model (its embedding model is in the image).
+yggdrasil calls no model (its embedding model is in the image), and
+melosys-jira-sok calls none.
 
 Two lists must never be committed here, because each names people: the
 **admin `oid` list** (`MUNINN_ADMIN_IDENTS`; an `oid` is a stable personal
@@ -101,7 +107,7 @@ convenience.
 
 ## Scope of the deployment itself
 
-Both applications deploy to **prod-gcp** (muninn ran in dev-gcp until 2026-10).
+All three applications deploy to **prod-gcp** (muninn ran in dev-gcp until 2026-10).
 Colleague chat content is personopplysninger and lands in three tables in
 muninn's Cloud SQL database: `messages` and `activity_log`, keyed to a NAVident,
 and `answer_source_checks`, which holds the claims of each checked answer and
@@ -112,3 +118,6 @@ Each message is deleted there 90 days after it was written, and its row in
 copies have their own windows, and the backups keep deleted rows longer: see
 [Chat-text retention](docs/PREREQUISITES.md#chat-text-retention). yggdrasil's
 own Cloud SQL instance holds only its index of public repositories.
+melosys-jira-sok has no database; the Jira issues it searches are in one private
+bucket, scanned for fødselsnumre before upload and masked again by the app
+(`docs/jira-sok.md`).

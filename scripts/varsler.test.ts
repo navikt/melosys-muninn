@@ -1,4 +1,4 @@
-// Varslene i nais/varsler.yaml og nais/yggdrasil/varsler.yaml: deploy-stegene
+// Varslene i nais/varsler.yaml og de to andre appenes varsler.yaml: deploy-stegene
 // tar dem med, malen overlever utfyllingen, ventetidene følger probene og målte deployer, og
 // tekstene har hele kommandoer. Selve uttrykkene prøves av scripts/varsler-promtool.ts.
 import { describe, expect, test } from "bun:test";
@@ -32,6 +32,7 @@ interface Probe {
 const APPER = [
   { app: "melosys-muninn", mappe: "nais", arbeidsflyt: "deploy.yml" },
   { app: "melosys-yggdrasil", mappe: "nais/yggdrasil", arbeidsflyt: "deploy-yggdrasil.yml" },
+  { app: "melosys-jira-sok", mappe: "nais/jira-sok", arbeidsflyt: "deploy-jira-sok.yml" },
 ];
 
 const vars = (mappe: string) => JSON.parse(les(`${mappe}/vars.json`)) as Record<string, string>;
@@ -142,12 +143,12 @@ test("README sier at en manglende måling gir samme varsel", () => {
   );
 });
 
-test("omstartsregelen er den samme for begge appene", () => {
-  const [a, b] = APPER.map(({ app, mappe }) => {
+test("omstartsregelen er den samme for alle appene", () => {
+  const [a, ...andre] = APPER.map(({ app, mappe }) => {
     const { expr, keep_firing_for } = regel(mappe, "StarterPaaNytt");
     return { expr: expr.replaceAll(app, "APP"), keep_firing_for };
   });
-  expect(a).toEqual(b!);
+  for (const b of andre) expect(b).toEqual(a!);
 });
 
 test("en Prometheus-mal uten omvendt skråstrek stopper utfyllingen", () => {
@@ -155,7 +156,7 @@ test("en Prometheus-mal uten omvendt skråstrek stopper utfyllingen", () => {
   expect(fyllMal('{a="{{ b }}"} \\{{ $labels.pod }}', { b: "c" })).toBe('{a="c"} {{ $labels.pod }}');
 });
 
-test("«Alerts» i README har tilbakerulling for begge appene", () => {
+test("«Alerts» i README har tilbakerulling for hver app", () => {
   const alerts = les("README.md").split("\n## Alerts\n")[1]!;
   expect(alerts).toContain("\nscripts/deploy.sh <sha>\n");
   expect(alerts).toContain(

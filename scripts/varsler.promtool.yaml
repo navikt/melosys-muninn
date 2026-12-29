@@ -1,7 +1,7 @@
 # Tests for the alert rules, run by scripts/varsler-promtool.ts. One sample a
 # minute; `_` is a missing sample, `stale` the end of a series. Only the alert
 # names and labels are compared, through the ALERTS series.
-rule_files: [muninn.yaml, yggdrasil.yaml]
+rule_files: [muninn.yaml, yggdrasil.yaml, jira-sok.yaml]
 evaluation_interval: 1m
 
 tests:
@@ -12,6 +12,10 @@ tests:
         values: "1x400"
       - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-yggdrasil"}'
         values: "1x400"
+      - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-jira-sok"}'
+        values: "1x400"
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-jira-sok-5c8d7f6b9c-q4r2z", container="melosys-jira-sok"}'
+        values: "0x400"
       - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-muninn-7d9f6c5b4d-x2v8k", container="melosys-muninn"}'
         values: "0x400"
       - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-yggdrasil-76bf44c964-wb5sg", container="melosys-yggdrasil"}'
@@ -106,6 +110,33 @@ tests:
           - labels: '{alertname="MelosysYggdrasilStarterPaaNytt", alertstate="firing", pod="melosys-yggdrasil-76bf44c964-wb5sg"}'
             value: 1
 
+  - name: an unready jira-sok pod fires after five minutes, as a warning
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="teammelosys", deployment="melosys-jira-sok"}'
+        values: "1x9 0x2 1x9 0x20 1x10"
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="MelosysJiraSokIngenKlarPod", alertstate="firing"}[27m])
+        eval_time: 27m
+        exp_samples: []
+      - expr: count by (alertname, alertstate, deployment, severity) (ALERTS{alertname="MelosysJiraSokIngenKlarPod"})
+        eval_time: 28m
+        exp_samples:
+          - labels: '{alertname="MelosysJiraSokIngenKlarPod", alertstate="firing", deployment="melosys-jira-sok", severity="warning"}'
+            value: 1
+
+  - name: a restart loop in jira-sok fires for its own pod
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="teammelosys", pod="melosys-jira-sok-5c8d7f6b9c-q4r2z", container="melosys-jira-sok"}'
+        values: "0x10 1x10 2x10 3x10 4x10 5x10"
+    promql_expr_test:
+      - expr: count by (alertname, alertstate, pod) (ALERTS{alertname=~".*StarterPaaNytt"})
+        eval_time: 35m
+        exp_samples:
+          - labels: '{alertname="MelosysJiraSokStarterPaaNytt", alertstate="firing", pod="melosys-jira-sok-5c8d7f6b9c-q4r2z"}'
+            value: 1
+
   - name: an unready muninn pod fires after five minutes, not after a short gap
     interval: 1m
     input_series:
@@ -135,10 +166,14 @@ tests:
         exp_samples:
           - labels: '{alertname="MelosysMuninnIngenKlarPod", namespace="teammelosys", deployment="melosys-muninn"}'
             value: 1
+          - labels: '{alertname="MelosysJiraSokIngenKlarPod", namespace="teammelosys", deployment="melosys-jira-sok"}'
+            value: 1
       - expr: count by (alertname, namespace, deployment) (ALERTS{alertstate="firing"})
         eval_time: 46m
         exp_samples:
           - labels: '{alertname="MelosysMuninnIngenKlarPod", namespace="teammelosys", deployment="melosys-muninn"}'
+            value: 1
+          - labels: '{alertname="MelosysJiraSokIngenKlarPod", namespace="teammelosys", deployment="melosys-jira-sok"}'
             value: 1
           - labels: '{alertname="MelosysYggdrasilIngenKlarPod", namespace="teammelosys", deployment="melosys-yggdrasil"}'
             value: 1

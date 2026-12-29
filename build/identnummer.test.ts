@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { erIdentnummer, harIdentnummer, kandidater, KLOKKESLETT, MASKE, maskerIdentnumre } from "./identnummer.ts";
+import { skannJson } from "../scripts/publiser-felles-wiki.ts";
+import { erIdentnummer, harIdentnummer, kandidater, MASKE, maskerIdentnumre, utenKlokkeslett } from "./identnummer.ts";
 import { lagNummer, lagNummer2032 } from "./identnummer-fixtur.ts";
 
 const FNR = lagNummer("150385");
@@ -95,6 +96,7 @@ describe("harIdentnummer", () => {
     ["DD MM ÅÅ", (d, m, å) => `${d} ${m} ${å}`, "to sifre"],
     ["DD/MM-ÅÅ", (d, m, å) => `${d}/${m}-${å}`, "to sifre"],
     ["DDMMÅÅÅÅ", (d, m, å) => `${d}${m}19${å}`, "fire sifre"],
+    ["DDMM20ÅÅ", (d, m, å) => `${d}${m}20${å}`, "fire sifre"],
     ["DD.MM.ÅÅÅÅ", (d, m, å) => `${d}.${m}.19${å}`, "fire sifre"],
     ["DD. MM. ÅÅÅÅ", (d, m, å) => `${d}. ${m}. 20${å}`, "fire sifre"],
     ["ÅÅÅÅMMDD", (d, m, å) => `19${å}${m}${d}`, "fire sifre"],
@@ -120,10 +122,15 @@ describe("harIdentnummer", () => {
     ["(pnr: ", " (pnr: "],
     ["personnummer", " og personnummer: "],
     ["fnr", " fnr "],
+    ["PNR med store bokstaver", " PNR "],
     ["fødselsnr", " fødselsnr. "],
     ["ident", " ident: "],
     ["klokkeslett", " 00:00:00 "],
     ["klokkeslett i ISO-dato", "T10:11:12.345Z "],
+    ["klokkeslett uten sekunder", " 00:00;"],
+    ["klokkeslett uten null foran", " 0:00:00;"],
+    ["klokkeslett med tidssone", "T00:00:00+01:00 "],
+    ["klokkeslett med tidssone uten kolon", "T00:00:00.000+0000 "],
   ];
   const ORD_MELLOM: [string, string][] = [["andre ord", " som er lagt til på "], ["tretti tegn", " ord".repeat(7) + ": "]];
   const PERSONNUMMER: [string, (p: string) => string][] = [
@@ -133,6 +140,7 @@ describe("harIdentnummer", () => {
   ];
   const KODET: [string, (t: string) => string][] = [
     ["som det er", (t) => `Før ${t} etter`],
+    ["rett bak en kodet å", (t) => `?q=${encodeURIComponent("på")}${t}`],
     ["%22", (t) => `?q=%22${t}%22`],
     ["%2522", (t) => `?q=%2522${t}%2522`],
     ["%252522", (t) => `?q=%252522${t}%252522`],
@@ -178,6 +186,15 @@ describe("harIdentnummer", () => {
     expect(ikkeFunnet(rader)).toEqual([]);
   });
 
+  test("hver dato rett bak et klokkeslett i kolonnen før", () => {
+    for (const [, nummer] of TYPER) {
+      const [d, m, å, p] = deler(nummer);
+      const rader = DATO.flatMap(([dn, dato]) => [",", ".", ";"].flatMap((s) => [",", ";", " pnr "].map((t): [string, string] => [`${dn} etter ${s} før ${t}`, `2026-01-02 10:11:12${s}${dato(d, m, å)}${t}${p}`])));
+      expect(ikkeFunnet(rader)).toEqual([]);
+    }
+  });
+
+  // Testnumrene i Tenor og numre fra 2032 finnes bare når delingen følger dato og personnummer.
   test("et linjeskift hvor som helst i et fødselsnummer", () => {
     for (const nummer of TYPER.slice(0, 4).map(([, n]) => n)) {
       const [d, m, å, p] = deler(nummer);
@@ -190,6 +207,15 @@ describe("harIdentnummer", () => {
   test("dag og måned uten null foran", () => {
     const n = lagNummer("050385");
     expect(ikkeFunnet([["med år", `5.3.1985 ${n.slice(6)}`], ["kort år", `5.3.85 ${n.slice(6)}`], ["år først", `1985-3-5 ${n.slice(6)}`], ["tallfelt", `{"fnr": ${n.slice(1)}}`]])).toEqual([]);
+    const t = n.slice(1);
+    expect(ikkeFunnet([["SQL", `VALUES (1,${t},'Ola')`], ["liste", `[${t},${t}]`], ["CSV", `1,${t},Ola`], ["foran et tall", `${t},7`], ["flyttall", `${t}.0`]])).toEqual([]);
+  });
+
+  test("et punkt i en liste rett foran en dato leses ikke som et klokkeslett", () => {
+    for (const [, nummer] of TYPER) {
+      const [d, m, å, p] = deler(nummer);
+      expect(harIdentnummer(`1:${d}.${m}.19${å} ${p}`)).toBe(true);
+    }
   });
 
   test("et klokkeslett som kan være en dato, skjuler ikke et fødselsnummer", () => {
@@ -205,6 +231,9 @@ describe("harIdentnummer", () => {
     ["en dato med hele året og et tall elleve tegn unna", `15.03.1985${" ".repeat(11)}${p}`],
     ["en kort dato og et tall 31 tegn unna", `15.03.85${"x".repeat(31)}${p}`],
     ["et tall mellom", `150385 7 ${p}`],
+    ["et årstall som ikke er 1900 eller 2000", `15032185 ${p}`],
+    ["dag langt fra måned", `15 ------ 03 85 ${p}`],
+    ["måned langt fra år", `15 03 ------ 85 ${p}`],
     ["ord mellom dag, måned og år", `15 og 03 og 85 ${p}`],
     ["et tall med desimaler", `${lagNummer("050385").slice(1)}.5`],
     ["desimaler", `7.${lagNummer("050385").slice(1)}`],
@@ -217,7 +246,76 @@ describe("harIdentnummer", () => {
   test("klokkeslett i en logg blir ikke til tall mellom dato og nummer i den generelle letingen", () => {
     const rader = Array.from({ length: 2000 }, (_, i) => new Date(Date.UTC(2026, 0, 1) + i * 43_217_123).toISOString());
     const tekster = rader.map((t) => `${t} feil ${t.slice(0, 10)} ${t.slice(11, 23)}`);
-    expect(tekster.flatMap((t) => [...kandidater(t.replace(KLOKKESLETT, " "))])).toEqual([]);
+    expect(tekster.flatMap((t) => [...utenKlokkeslett(t)].flatMap((u) => [...kandidater(u)]))).toEqual([]);
+  });
+
+  test.each<[string, (iso: string) => string]>([
+    ["Z", (t) => t],
+    ["+01:00", (t) => t.replace("Z", "+01:00")],
+    ["+0100", (t) => t.replace("Z", "+0100")],
+    ["mellomrom", (t) => t.replace("T", " ").replace("Z", "")],
+    ["mellomrom og komma", (t) => t.replace("T", " ").replace(".", ",").replace("Z", "")],
+    ["fire desimaler", (t) => t.replace("Z", `${t.slice(18, 19)}Z`)],
+    ["fem desimaler", (t) => t.replace("Z", `${t.slice(17, 19)}Z`)],
+    ["mikrosekunder", (t) => t.replace("Z", `${t.slice(14, 16)}${t.slice(18, 19)}Z`)],
+    ["mikrosekunder og +01:00", (t) => t.replace("Z", `${t.slice(14, 16)}${t.slice(18, 19)}+01:00`)],
+    ["åtte desimaler og +0100", (t) => t.replace("Z", `${t.slice(14, 16)}${t.slice(17, 19)}${t.slice(20, 21)}+0100`)],
+  ])("et tidsstempel i en logg er ikke et nummer: %s", (_, skriv) => {
+    const rader = Array.from({ length: 3000 }, (_, i) => `${skriv(new Date(Date.UTC(2020, 0, 1) + i * 71_234_561).toISOString())} INFO oppdiktet`);
+    expect(rader.filter(harIdentnummer)).toEqual([]);
+    expect(harIdentnummer(rader.join("\n"))).toBe(false);
+    const bak = [" - app - INFO", '"', ")", ",", ".", " |", "]", ": ", '","nivå":1', ""];
+    expect(rader.flatMap((r) => bak.map((b) => r.replace(" INFO oppdiktet", b))).filter(harIdentnummer)).toEqual([]);
+  });
+
+  test("et nummer rett bak et tidsstempel, eller som begynner i det, finnes", () => {
+    const n = lagNummer("150385");
+    const del = (...lengder: number[]) => (skille: string) => { let i = 0; return [...lengder.map((l) => n.slice(i, (i += l))), n.slice(i)].join(skille); };
+    // Et tidsstempel som selv ligner et nummer, behandles for seg. Dag og time prøves til det finnes ett som ender på `slutt`, fra sekundene.
+    const ligner = (slutt: string, fra = 0) => {
+      for (let i = fra; i < fra + 5000; i++) {
+        const t = new Date(Date.UTC(2020, 0, 1) + i * 71_234_561).toISOString().replace("T", " ").slice(0, 17) + slutt;
+        if (skannJson(t).some((f) => !f.ident)) return t;
+      }
+      throw new Error("fant ikke noe tidsstempel");
+    };
+    const foran = [
+      "2026-01-02 10:11:12,", "2026-01-02 10:11:12.345 ", "2026-01-02T10:11:12.345+01:00 ", "2026-01-02T10:11:12Z ", "2026-01-02 10:11:12-", "2026-01-02 10:11:12+", "2026-01-02 10:11:12.345-",
+      `${ligner("12.345")} `, `${ligner("12.345")}-`, `${ligner("12.345+0100")} `, "2026-01-02T10:11:12.345678901Z ",
+    ];
+    const skiller = [" ", "-", ".", " | ", "&nbsp;", "</td><td>", " | <b>", "-<b>", " |&nbsp;", " ".repeat(12), `\n${" ".repeat(10)}`];
+    const rader = foran.flatMap((f) => [del(), del(6), del(3), del(3, 3), del(4), del(4, 2)].flatMap((d, i) => skiller.map((s): [string, string] => [`${f} ${i} ${JSON.stringify(s)}`, f + d(s)])));
+    rader.push(
+      ["fra minuttene", `2026-01-02 10:${n.slice(0, 2)}:${n.slice(2, 4)} | ${n.slice(4)}`],
+      ["fra brøken og over i det som ligner en tidssone", `${ligner(`12.${n.slice(0, 3)}-${n.slice(3, 7)}`)}-${n.slice(7)}`],
+    );
+    rader.push(["fra sekundene", `${ligner(`${n.slice(0, 2)}.${n.slice(2, 5)}`)} | ${n.slice(5)}`]);
+    // Et nummer som slutter i året, måneden eller dagen til tidsstempelet, og som skanneren finner når datoen står alene.
+    for (const sifre of [4, 6, 8]) {
+      let funnet: string | undefined;
+      for (let fra = 0; !funnet && fra < 5000; fra += 50) {
+        const t = ligner("12.345", fra);
+        const slutt = t.slice(0, 10).replaceAll("-", "").slice(0, sifre);
+        const plass = 11 - sifre;
+        // 487 sprer prøvene over dagene når det er for mange til å prøve alle.
+        const start = Array.from({ length: Math.min(10 ** plass, 20_000) }, (_, i) => String(i * (sifre === 4 ? 487 : 1)).padStart(plass, "0"))
+          .find((a) => erIdentnummer(a + slutt) && skannJson(`${a} | ${t.slice(0, 10)}`).some((f) => !f.ident));
+        if (start) funnet = `${start} | ${t}`;
+      }
+      rader.push([`foran og inn i datoen, ${sifre} sifre`, funnet!]);
+    }
+    expect(ikkeFunnet(rader)).toEqual([]);
+  });
+
+  // Listen «Not found» i docs/jira-sok.md sier det samme.
+  test("grensene som er beskrevet", () => {
+    const n = lagNummer("050385");
+    const kodet = [`%${[...n].map((c) => c.charCodeAt(0).toString(16)).join("%")}`];
+    while (kodet.length < 5) kodet.push(kodet.at(-1)!.replaceAll("%", "%25"));
+    expect(kodet.map(harIdentnummer)).toEqual([true, true, true, false, false]);
+    const tusen = (t: string) => t.replace(/\B(?=(\d{3})+$)/g, ",");
+    expect([n, n.slice(1)].map((t) => harIdentnummer(tusen(t)))).toEqual([true, false]);
+    expect([lagNummer("158385"), lagNummer2032("150385")].map((t) => harIdentnummer(tusen(t)))).toEqual([false, false]);
   });
 
   test("lang tekst tar kort tid", () => {

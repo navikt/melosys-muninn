@@ -21,6 +21,7 @@ function utdragFra(arbeidsflyt: string) {
 const ARBEIDSFLYTER = [
   { arbeidsflyt: "deploy.yml", listenavn: "trivy-unntak.json", baseHarFiksene: false },
   { arbeidsflyt: "deploy-yggdrasil.yml", listenavn: "trivy-unntak-yggdrasil.json", baseHarFiksene: false },
+  { arbeidsflyt: "deploy-jira-sok.yml", listenavn: "trivy-unntak-jira-sok.json", baseHarFiksene: false },
 ].map((a) => {
   const utdrag = utdragFra(a.arbeidsflyt);
   return { ...a, utdrag, skall: utdrag.replace(/^ {10}/gm, "") };
@@ -220,14 +221,14 @@ describe.skipIf(!harVerktøy).each(ARBEIDSFLYTER)("$arbeidsflyt: trivy-unntak", 
   });
 });
 
-// Steget er kopiert til deploy-yggdrasil.yml. Kopien skal bare skille seg i
-// hvilken liste den leser, så en retting i det ene steget må gjøres i begge.
+// Steget er kopiert til de to andre deployene. En kopi skal bare skille seg i
+// hvilken liste den leser, så en retting i ett steg må gjøres i alle.
 // Hele steget sammenlignes, alle nøkler: `run`, `env` (IMG) og også nøkler som
 // slår porten av uten å røre skallet, som `if` og `continue-on-error`.
 const SKANNESTEG = "Scan the pushed image; stop on Critical and fixable High";
-describe("deploy-yggdrasil.yml: trivy-steget", () => {
+describe("trivy-steget i de andre deployene", () => {
   test("er deploy.yml-steget med sin egen liste", () => {
-    const [muninn, ygg] = ARBEIDSFLYTER.map((a) => {
+    const [muninn, ...andre] = ARBEIDSFLYTER.map((a) => {
       const yml = readFileSync(path.join(rot, ".github", "workflows", a.arbeidsflyt), "utf8");
       const jobb = (Bun.YAML.parse(yml) as { jobs: Record<string, { steps: { name?: string }[] }> }).jobs["build-and-deploy"]!;
       const steg = jobb.steps.filter((s) => s.name === SKANNESTEG);
@@ -237,7 +238,9 @@ describe("deploy-yggdrasil.yml: trivy-steget", () => {
     expect(String(muninn!.steg.run)).toContain("--scanners vuln");
     expect(String(muninn!.steg.run)).toContain("the trivy report is empty or detected no OS");
     expect(muninn!.steg.env).toEqual({ IMG: "${{ steps.docker-push.outputs.image }}" });
-    const yggMedMuninnsListe = JSON.parse(JSON.stringify(ygg!.steg).replaceAll(ygg!.listenavn, muninn!.listenavn));
-    expect(yggMedMuninnsListe).toEqual(muninn!.steg);
+    expect(andre).toHaveLength(2);
+    for (const a of andre) {
+      expect(JSON.parse(JSON.stringify(a.steg).replaceAll(a.listenavn, muninn!.listenavn))).toEqual(muninn!.steg);
+    }
   });
 });
