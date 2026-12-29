@@ -186,10 +186,10 @@ export function svarPåMelding(melding: unknown, indeks: Indeks | null, logg: Lo
   const rpcFeil = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
   if (typeof melding !== "object" || melding === null || Array.isArray(melding)) return rpcFeil(null, -32600, "Forventet én JSON-RPC-melding");
   const { id, method, params } = melding as { id?: unknown; method?: unknown; params?: Record<string, unknown> };
-  if (id !== undefined && typeof id !== "string" && typeof id !== "number") return rpcFeil(null, -32600, "Meldingen har en ugyldig id");
+  if (id !== undefined && typeof id !== "string" && !Number.isFinite(id)) return rpcFeil(null, -32600, "Meldingen har en ugyldig id");
   // Et svar fra klienten har id, men ikke method.
   if (method === undefined && id !== undefined) return null;
-  if (typeof method !== "string") return rpcFeil(null, -32600, "Meldingen mangler method");
+  if (typeof method !== "string") return rpcFeil(null, -32600, "Meldingen mangler method, eller den er ikke tekst");
   if (id === undefined) return null;
   const svar = (result: object) => ({ jsonrpc: "2.0", id, result });
   if (method === "initialize") {

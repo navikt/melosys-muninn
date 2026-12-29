@@ -233,10 +233,6 @@ describe("MCP over HTTP", () => {
     ["en liste med bare et varsel", [{ jsonrpc: "2.0", method: "notifications/initialized" }], 400, -32600],
     ["null", null, 400, -32600],
     ["uten method", {}, 400, -32600],
-    ["tom id", { ...rpc("ping"), id: null }, 400, -32600],
-    ["tom id uten method", { jsonrpc: "2.0", id: null }, 400, -32600],
-    ["id som ikke er tekst eller tall", { ...rpc("ping"), id: {} }, 400, -32600],
-    ["method som ikke er tekst", { ...rpc("ping"), method: 3 }, 400, -32600],
     ["ukjent metode", rpc("resources/list"), 200, -32601],
     ["ukjent verktøy", rpc("tools/call", { name: "slett" }), 200, -32602],
   ])("%s gir en JSON-RPC-feil", async (_, kropp, status, kode) => {
@@ -247,6 +243,23 @@ describe("MCP over HTTP", () => {
   test("en versjon serveren ikke kan, gir 400", async () => {
     const status = async (versjon?: string) => (await svar(new Request("http://x/mcp", { method: "POST", headers: versjon === undefined ? {} : { "MCP-Protocol-Version": versjon }, body: JSON.stringify(rpc("ping")) }), { indeks: IX, forsøkt: true }, () => {})).status;
     expect(await Promise.all([undefined, "2025-11-25", "2025-06-18", "2025-03-26", "1.0"].map(status))).toEqual([200, 200, 200, 400, 400]);
+  });
+
+  // `undefined` er et felt som mangler. 1e999 er gyldig JSON og leses som uendelig.
+  test("bare gyldige meldinger kjøres", async () => {
+    const status = async (id: string | undefined, method: string | undefined) => {
+      const felt = [`"jsonrpc":"2.0"`, ...(id === undefined ? [] : [`"id":${id}`]), ...(method === undefined ? [] : [`"method":${method}`])];
+      const r = await svar(new Request("http://x/mcp", { method: "POST", body: `{${felt.join()}}` }), { indeks: IX, forsøkt: true }, () => {});
+      return [r.status, r.status === 400 ? ((await r.json()) as any).error.code : r.status === 200 ? Object.keys((await r.json()) as object).join() : await r.text()];
+    };
+    const ugyldig = [400, -32600];
+    for (const id of [`"a"`, `""`, "0", "7", "-1.5"]) {
+      expect([id, await status(id, `"ping"`), await status(id, undefined), await status(id, "3"), await status(id, "null")]).toEqual([id, [200, "jsonrpc,id,result"], [202, ""], ugyldig, ugyldig]);
+    }
+    expect([await status(undefined, `"ping"`), await status(undefined, undefined), await status(undefined, "3")]).toEqual([[202, ""], ugyldig, ugyldig]);
+    for (const id of ["null", "1e999", "-1e999", "true", "false", "[]", "{}"]) {
+      expect([id, await status(id, `"ping"`), await status(id, undefined), await status(id, "3")]).toEqual([id, ugyldig, ugyldig, ugyldig]);
+    }
   });
 
   test("svaret sier om kallet var feil", async () => {
@@ -295,13 +308,14 @@ test("et kall som er i gang når stoppsignalet kommer, får svar før serveren s
     const kobling = connect(port, "127.0.0.1");
     let mottatt = "";
     kobling.on("data", (d) => (mottatt += d));
-    kobling.write(`POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: ${kropp.length}\r\n\r\n${kropp.slice(0, 5)}`);
-    await Bun.sleep(200);
+    // Med Expect svarer serveren «100 Continue» når den har lest hodet. Da er kallet i gang.
+    kobling.write(`POST /mcp HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: ${kropp.length}\r\n\r\n`);
+    while (!mottatt.includes("100 Continue")) await Bun.sleep(5);
     server.kill("SIGTERM");
     await Bun.sleep(200);
-    kobling.write(kropp.slice(5));
+    kobling.write(kropp);
     expect(await server.exited).toBe(0);
-    expect(mottatt).toStartWith("HTTP/1.1 200");
+    expect(mottatt).toContain("HTTP/1.1 200");
   } finally {
     server.kill("SIGKILL");
     rmSync(mappe, { recursive: true, force: true });
