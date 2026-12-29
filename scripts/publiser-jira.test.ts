@@ -133,9 +133,9 @@ describe("en ren samling", () => {
     const [fil, lenke, mål] = ["gammel.json", "lenke.json", "mål.json"].map((n) => path.join(tmp, n)) as [string, string, string];
     writeFileSync(fil, "gammelt", { mode: 0o644 });
     symlinkSync(mål, lenke);
-    for (const f of [fil, lenke]) {
+    for (const f of [fil, lenke, tmp]) {
       const r = kall(["--ut", f, samling()]);
-      expect([r.kode, r.ut.includes("finnes fra før")]).toEqual([3, true]);
+      expect([r.kode, r.ut.split("\n").at(-1)]).toEqual([3, `Feil: ${f} finnes fra før. Velg et annet navn.`]);
     }
     expect([readFileSync(fil, "utf8"), existsSync(mål)]).toEqual(["gammelt", false]);
   });
@@ -152,6 +152,9 @@ describe("en ren samling", () => {
       expect([r.kode, existsSync(f)]).toEqual([2, false]);
       expect(r.ut).toContain("kan ikke ligge i et git-repo");
     }
+    // Bak en symlenke betyr `..` mappen over den lenken peker på, for den som skriver filen.
+    expect(kall(["--ut", `${inngang}/../y-${navn}.json`, samling()]).kode).toBe(0);
+    expect([existsSync(path.join(repo, `y-${navn}.json`)), existsSync(path.join(tmp, `y-${navn}.json`))]).toEqual([false, true]);
   });
 
   test("en feilet opplasting gir feilkode", () => {

@@ -163,7 +163,8 @@ function lesArgs(argv: string[]): { mappe: string; dryRun: boolean; ut: string |
     else if (a === "--ut") {
       const v = argv[++i];
       if (!v || v.startsWith("-")) return null;
-      ut = v;
+      // `lenke/../fil` skal bety det samme her og når filen skrives.
+      ut = path.resolve(v);
     } else if (a === "--uten") {
       const v = argv[++i];
       if (!v || !SAKSNØKKEL.test(v)) return null;
@@ -176,7 +177,7 @@ function lesArgs(argv: string[]): { mappe: string; dryRun: boolean; ut: string |
 
 /** Mappen filen skal ligge i, er i et git-repo. Dette repoet er åpent og finnes gjerne utsjekket flere steder. */
 function iGit(fil: string): boolean {
-  let mappe = realpathSync(path.dirname(path.resolve(fil)));
+  let mappe = realpathSync(path.dirname(fil));
   while (!existsSync(path.join(mappe, ".git"))) {
     const over = path.dirname(mappe);
     if (over === mappe) return false;
@@ -247,7 +248,7 @@ export function kjør(argv: string[], o: Omgivelser, minstSaker = MINST_SAKER): 
       // `wx` skriver bare en ny fil: en gammel ville beholdt rettighetene sine, og en symlenke kan peke inn i et repo.
       writeFileSync(valg.ut, bytes, { mode: 0o600, flag: "wx" });
     } catch (e) {
-      o.feil((e as { code?: string }).code === "EEXIST" ? `Feil: ${valg.ut} finnes fra før. Slett den først.` : `Feil: kunne ikke skrive ${valg.ut}.`);
+      o.feil((e as { code?: string }).code === "EEXIST" ? `Feil: ${valg.ut} finnes fra før. Velg et annet navn.` : `Feil: kunne ikke skrive ${valg.ut}.`);
       return EXIT_FEILET;
     }
     o.ut(`Skrev ${valg.ut}. Ingenting er lastet opp.`);
